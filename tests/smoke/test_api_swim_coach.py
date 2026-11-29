@@ -521,3 +521,90 @@ def test_old_draft_question_claim_is_filtered_from_narrative(setup, monkeypatch)
         update["status"] == "error" and update["code"] == "swim_coach_unverified_claim"
     )
     assert drafts.get_draft(db, empty["import_id"]) == existing
+
+
+@pytest.mark.parametrize("provider_class", [DeepSeekProvider, DeepSeekResponsesProvider])
+@pytest.mark.parametrize("clarify", [False, True])
+def test_parse_button_requires_a_deepseek_tool(setup, monkeypatch, provider_class, clarify):
+    client, db, _ = setup
+    empty = capture(db)
+    settings = SimpleNamespace(
+        DEEPSEEK_API_KEY=None, DEEPSEEK_MODEL="offline", DEEPSEEK_BASE_URL="https://provider.invalid",
+        AI_RESPONSE_MAX_TOKENS=1800, AI_TOOLS_TEMPERATURE=0, AI_DEEPSEEK_THINKING=True,
+    )
+    provider = provider_class(settings=settings)
+    provider.api_key = "offline-only"
+    outbound = []
+    name, arguments = (
+        ("ask_swim_import_question", {"question": "Длина бассейна 25 м?"})
+        if clarify else ("parse_swim_import", {"content": content()})
+    )
+
+    def create(**kwargs):
+        outbound.append(kwargs)
+        tool = kwargs.get("tool_choice") == "required"
+        if provider_class is DeepSeekResponsesProvider:
+            items = [SimpleNamespace(type="function_call", call_id="call1",
+                                     name=name, arguments=json.dumps(arguments))] if tool else []
+            return SimpleNamespace(output=items, output_text="Plain conversation" if not tool else "")
+        calls = [SimpleNamespace(id="call1", function=SimpleNamespace(
+            name=name, arguments=json.dumps(arguments),
+        ))] if tool else []
+        return SimpleNamespace(choices=[SimpleNamespace(
+            message=SimpleNamespace(content="" if tool else "Plain conversation", tool_calls=calls),
+        )])
+
+    endpoint = SimpleNamespace(create=create)
+    provider.client = SimpleNamespace(chat=SimpleNamespace(completions=endpoint), responses=endpoint)
+    monkeypatch.setattr(coach, "resolve_provider", lambda _: provider)
+
+    out = events(client.post("/api/coach/swim-import", json=request(empty, intent="parse")))
+    update = next(event for event in out if event["type"] == "swim_import")
+    assert (update["status"], update["code"], update["revision"]) == (
+        ("unparsed", None, 0) if clarify else ("draft", None, 1)
+    )
+    (chosen,) = outbound
+    assert chosen["tool_choice"] == "required"
+    assert {item.get("function", item)["name"] for item in chosen["tools"]} == {
+        "parse_swim_import", "ask_swim_import_question",
+    }
+    if provider_class is DeepSeekResponsesProvider:
+        assert chosen["reasoning"] == {"effort": "none"}
+    else:
+        assert chosen["extra_body"] == {"thinking": {"type": "disabled"}}
+    assert drafts.get_draft(db, empty["import_id"])["revision"] == (0 if clarify else 1)
+
+
+def test_parse_button_refuses_an_unoffered_tool(setup, monkeypatch):
+    client, db, _ = setup
+    empty = capture(db)
+
+    class OffContractProvider(Provider):
+        supports_required_tool_choice = True
+
+        def generate_with_tools(self, messages, tools, system_prompt="", *, require_tool=False):
+            assert require_tool
+            return {**call("get_swim_import", {}), "tool_calls": [
+                *call("parse_swim_import", {"content": content()})["tool_calls"],
+                *call("get_swim_import", {})["tool_calls"],
+            ]}
+
+    monkeypatch.setattr(coach, "resolve_provider", lambda _: OffContractProvider())
+    out = events(client.post("/api/coach/swim-import", json=request(empty, intent="parse")))
+    update = next(event for event in out if event["type"] == "swim_import")
+    assert (update["status"], update["revision"]) == ("error", 0)
+    assert not any(event["type"] == "tool_call" for event in out)
+
+
+def test_parse_button_does_not_start_provider_for_an_existing_structure(setup, monkeypatch):
+    client, db, _ = setup
+    drafted = parse(db, capture(db))
+
+    def forbid(_):
+        pytest.fail("provider must not be loaded for a previously parsed draft")
+
+    monkeypatch.setattr(coach, "resolve_provider", forbid)
+    response = client.post("/api/coach/swim-import", json=request(drafted, intent="parse"))
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "swim_coach_already_parsed"
+    assert drafts.get_draft(db, drafted["import_id"])["revision"] == drafted["revision"]

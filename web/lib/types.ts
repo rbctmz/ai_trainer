@@ -3316,6 +3316,7 @@ export interface SwimImportPreviewResponse {
 
 // M2C (#771): import-only Coach authority; an update is always a draft.
 export interface SwimCoachTurnRequest {
+  intent?: "dialogue" | "parse";
   message: string;
   import_id: string;
   expected_revision: number;
