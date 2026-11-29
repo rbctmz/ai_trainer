@@ -1209,3 +1209,25 @@ lengths matched. Before the change the detail API took 4.93–5.23 s across
 two reads. The retained Coach draft was still at revision 0. The DeepSeek
 Chat Completions and Responses regression tests used provider doubles. A
 live retry on the saved source is pending.
+
+## Class B Post-Merge Record — PR #805 / issue #804 (2026-11-29)
+
+[PR #805](https://github.com/rbctmz/ai_trainer/pull/805) merged as `96c2d08`
+at 18:43:52 UTC. PR cycle time was 18m 12s. Calendar lead time for
+[#804](https://github.com/rbctmz/ai_trainer/issues/804) was 21m 09s.
+GitHub closed the issue on merge.
+
+One native review of `c6e8f65` reported zero findings and zero open threads.
+The owner accepted the reviewed head. The readiness gate passed before
+the SHA-bound merge. [Native review](https://github.com/rbctmz/ai_trainer/pull/805#issuecomment-7260652443)
+
+The synthetic DeepSeek response reproduced a rejected parse at revision 0.
+The regression checked that the log contains the field path and static
+validation rule, with no source or untrusted values. The 64 focused tests,
+Ruff and contract freshness passed. Contributor-safe pytest, web contract,
+Playwright and secret scan passed on GitHub. [CI](https://github.com/rbctmz/ai_trainer/actions/runs/46295169301)
+
+After a fast-forward to `96c2d08`, the local Coach page and draft endpoint
+returned HTTP 200. The retained source was present at revision 0 and the
+draft had no document. The owner-authorized DeepSeek retry before this PR
+confirmed argument rejection. The post-merge verification used reads only.
