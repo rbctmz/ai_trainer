@@ -596,6 +596,67 @@ def test_parse_button_refuses_an_unoffered_tool(setup, monkeypatch):
     assert not any(event["type"] == "tool_call" for event in out)
 
 
+def test_invalid_deepseek_parse_logs_only_schema_details(setup, monkeypatch, caplog):
+    client, db, _ = setup
+    empty = capture(db, text="PRIVATE_SOURCE_CANARY")
+    raw = content()
+    raw["workouts"][0]["steps"] = [
+        {
+            "kind": "rest",
+            "id": "pause",
+            "mode": "open",
+            "seconds": {"minimum": 15, "maximum": 15},
+            "instructions": "PRIVATE_ARGUMENT_CANARY",
+        }
+    ]
+    arguments = {"content": raw, "PRIVATE_FIELD_CANARY": True}
+    provider = DeepSeekProvider(
+        settings=SimpleNamespace(
+            DEEPSEEK_API_KEY=None,
+            DEEPSEEK_MODEL="offline",
+            DEEPSEEK_BASE_URL="https://provider.invalid",
+            AI_RESPONSE_MAX_TOKENS=1800,
+            AI_TOOLS_TEMPERATURE=0,
+        )
+    )
+    provider.api_key = "offline-only"
+    outbound = []
+
+    def create(**kwargs):
+        outbound.append(kwargs)
+        function = SimpleNamespace(
+            name="parse_swim_import", arguments=json.dumps(arguments)
+        )
+        message = SimpleNamespace(
+            content="", tool_calls=[SimpleNamespace(id="call1", function=function)]
+        )
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+    provider.client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=create)),
+    )
+    monkeypatch.setattr(coach, "resolve_provider", lambda _: provider)
+
+    command = request(empty, intent="parse")
+    response = client.post("/api/coach/swim-import", json=command)
+    out = events(response)
+    update = next(event for event in out if event["type"] == "swim_import")
+    assert update["status"] == "error"
+    assert update["code"] == "swim_coach_tool_failed"
+    assert update["revision"] == 0 and update["readback_status"] == "current"
+    assert len(outbound) == 1
+    assert outbound[0]["tool_choice"] == "required"
+    assert drafts.get_draft(db, empty["import_id"]) == empty
+    assert "parse_swim_import" in caplog.text
+    assert command["request_id"] in caplog.text
+    assert "content.workouts.0.steps.0.rest" in caplog.text
+    assert "value_error" in caplog.text
+    assert "open rest has no prescribed seconds" in caplog.text
+    assert "extra_forbidden" in caplog.text
+    assert "PRIVATE_" not in caplog.text
+    assert "PRIVATE_" not in response.text
+
+
 def test_parse_button_does_not_start_provider_for_an_existing_structure(setup, monkeypatch):
     client, db, _ = setup
     drafted = parse(db, capture(db))

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from functools import cache
+import logging
 import re
 import unicodedata
 from typing import Annotated, Any, Union
@@ -31,6 +33,65 @@ from models.swim_import import (
 )
 from models.swim_program import DocumentPart, canonical_json
 from services import swim_imports
+
+
+logger = logging.getLogger(__name__)
+
+# Only static messages raised by the argument models may reach the log.
+_KNOWN_VALIDATION_RULES = frozenset({
+    "attempt count limit exceeded",
+    "breath count limit exceeded",
+    "equipment must be unique",
+    "fixed rest requires equal second bounds",
+    "last_rest policy requires a trailing rest node",
+    "nonblank name without NUL required",
+    "nonblank question required",
+    "nonblank text without NUL required",
+    "open rest has no prescribed seconds",
+    "pool requires its length; open water has no pool length",
+    "range must be ordered",
+    "repeat count limit exceeded",
+    "source span must be increasing",
+    "timed rest requires seconds without breath conversion",
+})
+
+
+@cache
+def _schema_path_names(model: type[DocumentPart]) -> frozenset[str]:
+    names: set[str] = set()
+    pending = [model.model_json_schema()]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            names.update(value.get("properties", {}))
+            names.update(value.get("discriminator", {}).get("mapping", {}))
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+    return frozenset(names)
+
+
+def _validation_diagnostics(
+    model: type[DocumentPart],
+    exc: ValidationError,
+) -> list[dict[str, str]]:
+    names = _schema_path_names(model)
+    details = []
+    for error in exc.errors(include_input=False, include_url=False)[:8]:
+        error_type, location = error["type"], error["loc"]
+        if error_type == "extra_forbidden":
+            location = (*location[:-1], "<unknown-field>")
+        path = ".".join(
+            str(part) if isinstance(part, int) or part in names else "<unknown-field>"
+            for part in location
+        )
+        detail = {"path": path or "<arguments>", "type": error_type}
+        cause = error.get("ctx", {}).get("error")
+        rule = str(cause) if isinstance(cause, ValueError) else None
+        if rule is not None and rule in _KNOWN_VALIDATION_RULES:
+            detail["rule"] = rule
+        details.append(detail)
+    return details
 
 
 _COMPLETION_CLAIM = re.compile(
@@ -215,7 +276,14 @@ class SwimCoachTools:
                     return {"success": False, "error": "swim_coach_read_limit"}
                 result = self._read(tool_name, arguments)
             envelope = {"success": True, "result": result}
-        except ValidationError:
+        except ValidationError as exc:
+            logger.warning(
+                "Swim Coach rejected tool arguments tool=%s request_id=%s error_count=%d details=%s",
+                tool_name,
+                self.request_id,
+                exc.error_count(),
+                _validation_diagnostics(model, exc),
+            )
             envelope = {"success": False, "error": "swim_coach_invalid_arguments"}
         except (
             SwimCoachToolError,
