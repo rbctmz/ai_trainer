@@ -5,6 +5,7 @@ import { CycleState } from "@/components/planning/CyclePanel";
 import Link from "next/link";
 import useSWR from "swr";
 import { fetcher, putJSON } from "@/lib/api";
+import { metres } from "@/components/swim/ProgramStructure";
 import { workoutLabel, decisionText } from "@/components/today/displayText";
 import { showDevTools } from "@/lib/flags";
 import type {
@@ -50,6 +51,8 @@ export default function TodayPage() {
   const decisionStory = data?.decision_story;
   const readiness = data?.readiness ?? null;
   const session = data?.session ?? null;
+  const authoredSwim = data?.authored_swim;
+  const trainerSessions = authoredSwim?.assignments ?? [];
   const proposal = data?.pending_proposal ?? null;
   const forecast = data?.forecast?.prediction ?? null;
   const yesterday = data?.yesterday;
@@ -96,13 +99,37 @@ export default function TodayPage() {
     </>;
   }
 
+  const trainerWorkouts = trainerSessions.length > 0 ? (
+    <ul aria-label="Тренировки тренера на сегодня" className="mt-2 space-y-3">
+      {trainerSessions.map(row => (
+        <li key={row.assignment_id}>
+          <Link href="/planning/swim" className="break-words text-xl font-semibold text-ink underline underline-offset-2">
+            {row.title}
+          </Link>
+          <p className="mt-0.5 text-sm text-ink-soft">
+            {[
+              row.environment === "open_water" ? "Открытая вода" : "Плавание",
+              row.distance_meters != null ? metres(row.distance_meters) : null,
+              row.pool_length_meters != null ? `бассейн ${metres(row.pool_length_meters)}` : null,
+            ].filter(Boolean).join(" · ")}
+          </p>
+          {row.date_review_reason ? <p className="mt-1 text-sm text-tone-warning">{row.date_review_reason}</p> : null}
+        </li>
+      ))}
+    </ul>
+  ) : authoredSwim?.state === "unavailable" ? (
+    <p className="mt-2 text-sm text-ink-soft">Календарь плавания временно недоступен.</p>
+  ) : null;
+
   const workout = state !== "no_plan" ? (
     <div className="min-w-0">
       <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-soft">
         Сегодня по плану
       </h2>
+      {trainerWorkouts}
       {session ? (
-        <div className="mt-1">
+        <div className={trainerWorkouts ? "mt-4 border-t border-surface-border pt-3" : "mt-1"}>
+          {trainerWorkouts ? <p className="mb-1 text-xs text-ink-soft">Автоматический план</p> : null}
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xl font-semibold text-ink">{workoutLabel(session.name)}</span>
             {session.is_key ? (
@@ -170,7 +197,7 @@ export default function TodayPage() {
             <TodaySessionPlan sessionId={sharedResultId}><TodaySteps steps={session.steps || []} /></TodaySessionPlan>
           )}
         </div>
-      ) : (
+      ) : trainerWorkouts ? null : (
         <p className="mt-1 text-sm text-ink-soft">
           Плановой сессии нет — день отдыха.
         </p>
@@ -253,6 +280,7 @@ export default function TodayPage() {
                   nextAction={decisionStory.next_action}
                   readiness={readiness}
                   sessionName={session?.name}
+                  trainerWorkouts={trainerWorkouts}
                   onExpand={() => setExpanded(true)}
                 />
               ) : null}

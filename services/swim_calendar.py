@@ -88,6 +88,7 @@ def _project(conn, row: SwimCalendarAssignment) -> dict:
 
 def read_calendar(
     db: Database, *, checkpoint_id: int | None = None, include_current_protection: bool = False,
+    on_date: date | None = None,
 ) -> dict:
     """Read current or explicitly requested cycle-owned checkpoint."""
     with _transaction(db) as conn:
@@ -107,6 +108,8 @@ def read_calendar(
         if not isinstance(snapshot, dict):
             raise _error("swim_calendar_corrupt", "Версия цикла повреждена.", 503)
         assigned = calendar_assignments(snapshot)
+        if on_date is not None:
+            assigned = [row for row in assigned if row.date == on_date]
         projected = [_project(conn, row) for row in assigned]
         if assigned and assess_current:
             context = read_write_context(conn, allow_inactive=True)

@@ -1513,3 +1513,48 @@ def test_today_snapshot_carries_device_sync_hint_for_recovery_replan(tmp_path) -
     assert hint is not None
     assert hint["reason"] == "recovery_replan"
     assert hint["at"][:10] == today_iso
+
+
+@pytest.mark.parametrize("generated", [True, False])
+def test_today_reads_confirmed_trainer_swim_from_selected_checkpoint(tmp_path, monkeypatch, generated):
+    from uuid import uuid4
+
+    from api.routers.today import today_view
+    from data.swim_program_store import confirm_preview, create_preview
+    from models.swim_calendar import SwimCalendarRequest
+    from services.swim_calendar import confirm_calendar, preview_calendar
+    from tests.smoke._swim_program_fixtures import example_program
+
+    today = date(2026, 10, 2)
+    pin_day(monkeypatch, today)
+    goal_plan = _goal_plan(today) if generated else _empty_activation_plan(today)
+    db = Database(str(tmp_path / "authored-swim.db"))
+    seed_checkpoint(db, build_planning_checkpoint(goal_plan))
+    _patch_report(monkeypatch, _report(today))
+    _patch_snapshot(monkeypatch, _snapshot())
+    saved = confirm_preview(db, create_preview(db, example_program(), base_revision=0)["preview_id"])
+
+    def preview(operation):
+        return preview_calendar(db, SwimCalendarRequest.model_validate({
+            "request_id": str(uuid4()), "expected_checkpoint_id": db.get_current_planning_checkpoint()["id"],
+            "operation": operation,
+        }))
+
+    draft = preview({"kind": "place", "program_id": saved["program_id"], "program_revision": 1,
+                     "dates": {"one": today.isoformat()}})
+    assert today_view(db=db).get("authored_swim") is None
+    confirm_calendar(db, draft["preview_id"])
+    payload = today_view(db=db)
+    assert (payload["session"] is not None) is generated
+    assert payload["authored_swim"]["state"] == "available"
+    (swim,) = payload["authored_swim"]["assignments"]
+    assert (swim["title"], swim["distance_meters"], swim["tss"]) == ("Example one", 2200, None)
+    swap = preview({"kind": "substitute", "assignment_id": swim["assignment_id"],
+                    "program_id": saved["program_id"], "program_revision": 1, "workout_id": "two"})
+    assert today_view(db=db)["authored_swim"]["assignments"][0]["title"] == "Example one"
+    confirm_calendar(db, swap["preview_id"])
+    assert today_view(db=db)["authored_swim"]["assignments"][0]["title"] == "Example two"
+    move = preview({"kind": "move", "assignment_id": swim["assignment_id"],
+                    "date": (today + timedelta(days=1)).isoformat()})
+    confirm_calendar(db, move["preview_id"])
+    assert today_view(db=db).get("authored_swim") is None

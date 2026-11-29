@@ -1,6 +1,7 @@
 """One explicitly confirmed Garmin send for a pinned authored assignment."""
 
-from datetime import datetime, timedelta, timezone
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone
 import json
 import re
 import sqlite3
@@ -12,6 +13,7 @@ from models.garmin_swim_delivery import project_garmin_swim
 from models.planning_build_confirmation import (
     PlanningBuildPreviewError, canonical_json, fingerprint, utc_text,
 )
+from models.swim_calendar import SwimCalendarAssignment, calendar_assignments
 from models.swim_delivery import SwimDeliveryUnsupported
 from services import garmin_swim_mcp
 from services.snapshot_runtime import mark_committed
@@ -159,6 +161,61 @@ def read_garmin_swim(db: Database, assignment_id: UUID, *, demo: bool) -> dict:
         row = _attempt(conn, str(assignment_id))
         receipt = None if row is None else json.loads(row["receipt_json"]) if row["receipt_json"] else _receipt(_binding(row))
     return {"enabled": not demo and not Settings.ACCEPTANCE_MODE and garmin_swim_mcp.configured_script() is not None, "receipt": receipt}
+
+
+def fact_delivery_candidates(
+    db: Database, canonical_activity_id: str, day: date,
+) -> tuple[int | None, dict[int, tuple[SwimCalendarAssignment, list]]]:
+    """Return unique verified deliveries that could have generated this Garmin activity."""
+    with _transaction(db) as conn:
+        links = conn.execute(
+            """SELECT provider_activity_id, match_status FROM activity_provider_links
+               WHERE canonical_activity_id=? AND provider='garmin'
+               LIMIT 2""",
+            (canonical_activity_id,),
+        ).fetchall()
+        if (len(links) != 1 or links[0]["match_status"] == "ambiguous"
+                or not re.fullmatch(r"[1-9][0-9]{0,18}", str(links[0]["provider_activity_id"]))):
+            return None, {}
+        provider_id = int(links[0]["provider_activity_id"])
+        head = db._get_current_planning_checkpoint(conn) or {}
+        try:
+            moved = {
+                row.assignment_id: row
+                for row in calendar_assignments(head.get("goal_plan_snapshot") or {})
+                if row.date == day
+            }
+        except PlanningBuildPreviewError:
+            moved = {}
+        candidates = {}
+        counts: Counter[int] = Counter()
+        for row in conn.execute(
+            "SELECT * FROM garmin_swim_delivery_previews WHERE attempted=1 AND receipt_json IS NOT NULL",
+        ):
+            try:
+                receipt = json.loads(row["receipt_json"])
+                workout_id = receipt["workout_id"]
+                if (type(workout_id) is not int or not 0 < workout_id < 2**63
+                        or receipt.get("workout_verified") is not True
+                        or receipt.get("status") not in {"workout_verified", "scheduled"}):
+                    continue
+                counts[workout_id] += 1
+                binding = _binding(row)
+                assignment = SwimCalendarAssignment.model_validate(binding["public"]["assignment"])
+                steps = binding["spec"]["steps"]
+                if (receipt.get("preview_id") != row["preview_id"]
+                        or receipt.get("assignment_id") != row["assignment_id"]
+                        or row["assignment_id"] != str(assignment.assignment_id)
+                        or receipt.get("target_date") != assignment.date.isoformat()
+                        or binding["spec"]["schedule_date"] != assignment.date.isoformat()
+                        or not isinstance(steps, list)):
+                    continue
+                effective = assignment.model_copy(update={"date": day})
+                if assignment.date == day or moved.get(assignment.assignment_id) == effective:
+                    candidates[workout_id] = effective, steps
+            except (PlanningBuildPreviewError, ValueError, KeyError, TypeError):
+                continue
+    return provider_id, {key: value for key, value in candidates.items() if counts[key] == 1}
 
 
 def _read_draft(stored: dict) -> dict | None:

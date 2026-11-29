@@ -262,7 +262,9 @@ def get_activity_card(
     item["coach_notes"] = db.get_activity_coach_notes(activity_id)
     item["intervals"] = fetch_activity_intervals(db, activity_id)
     if item["sport"] == "swim":
-        item["swim_series_fact"] = read_swim_series_fact(db, item["intervals"])
+        item["swim_series_fact"] = read_swim_series_fact(
+            db, item["intervals"], activity_id=activity_id, activity_date=item["date"],
+        )
     item["power_curve"] = fetch_activity_power_curve(db, activity_id)
     planned_match = db.get_plan_actual_match_for_activity(activity_id)
     item["session_id"] = None

@@ -1,6 +1,7 @@
 """Compare authored pool steps with ordered observations from one source."""
 
 from dataclasses import dataclass
+from itertools import groupby
 from math import inf
 from typing import Mapping, Sequence
 
@@ -24,10 +25,12 @@ class SwimStepFact:
     active_seconds: float | None = None
     rest_seconds: float | None = None
     elapsed_seconds: float | None = None
+    observed_distance_meters: float | None = None
 
     @property
     def pace_seconds_per_100m(self) -> float | None:
-        if not self.planned.distance_meters or not self.active_seconds:
+        if (not self.planned.distance_meters or not self.active_seconds
+                or self.observed_distance_meters != self.planned.distance_meters):
             return None
         return round(self.active_seconds * 100 / self.planned.distance_meters, 1)
 
@@ -86,7 +89,8 @@ def _match_step(
     elapsed = _clock_sum([row.elapsed_seconds for row in matching])
     active = _clock_sum([_observed(row.active_seconds, row.elapsed_seconds) for row in matching])
     rest = _clock_sum([_observed(row.rest_seconds, row.elapsed_seconds) for row in matching])
-    return SwimStepFact(step, tuple(range(start, end)), active, rest, elapsed)
+    distance = _clock_sum([row.distance_meters for row in matching])
+    return SwimStepFact(step, tuple(range(start, end)), active, rest, elapsed, distance)
 
 
 def _summarize_rounds(matches: Sequence[SwimStepFact]) -> tuple[SwimRoundFact, ...]:
@@ -132,12 +136,71 @@ def compare_swim_series(
             matches.append(_match_step(step, observations, cursor, end))
             cursor = end
 
+    return _series_fact(matches, len(observations) - cursor)
+
+
+def _series_fact(matches: list[SwimStepFact], unassigned: int) -> SwimSeriesFact:
     swims = [match for match in matches if match.planned.distance_meters]
     return SwimSeriesFact(
         tuple(matches), _summarize_rounds(matches), len(swims),
-        sum(bool(match.observation_indices) for match in swims),
-        len(observations) - cursor,
+        sum(match.observed_distance_meters == match.planned.distance_meters for match in swims),
+        unassigned,
     )
+
+
+def _garmin_indices(native_steps: Sequence[Mapping]) -> list[int]:
+    """Garmin indexes the FIT exercise steps; a repeat marker follows its children."""
+    result = []
+    index = 0
+    for step in native_steps:
+        if step["type"] == "repeat":
+            count = len(step["steps"])
+            children = list(range(index, index + count))
+            result.extend(children * (step["repetitions"] - 1))
+            result.extend(children[:-1] if step["skip_last_rest"] else children)
+            index += count + 1
+        else:
+            result.append(index)
+            index += 1
+    return result
+
+
+def compare_garmin_series(
+    planned: SwimDeliveryWorkout, observations: Sequence[SwimObservation],
+    native_steps: Sequence[Mapping], lap_indices: Sequence[int | None],
+) -> SwimSeriesFact:
+    """Use proven native step boundaries and leave the unindexed suffix unresolved."""
+    expected = _garmin_indices(native_steps)
+    indices = list(lap_indices)
+    while indices and indices[-1] is None:
+        indices.pop()
+    groups = [(key, len(list(group))) for key, group in groupby(indices)]
+    if (len(observations) != len(lap_indices) or len(expected) != len(planned.steps)
+            or [key for key, _ in groups] != expected[:len(groups)]):
+        return _series_fact([SwimStepFact(step) for step in planned.steps], len(observations))
+
+    # An adjacent native repeat can have the same index as the last recorded
+    # group. Its lengths alone cannot tell how many repetitions ran.
+    if groups and len(groups) < len(expected) and groups[-1][0] == expected[len(groups)]:
+        groups.pop()
+
+    cursor = 0
+    matches = []
+    for step, (_, size) in zip(planned.steps[:len(groups)], groups, strict=True):
+        actual = observations[cursor:cursor + size]
+        if step.distance_meters and all(
+            _measurement(row.distance_meters) and row.distance_meters > 0
+            and row.distance_meters % planned.pool_length_meters == 0 for row in actual
+        ):
+            matches.append(_match_step(step, observations, cursor, cursor + size))
+        elif not step.distance_meters and all(row.rest_seconds is not None for row in actual):
+            matches.append(_match_step(step, observations, cursor, cursor + size))
+        else:
+            matches.append(SwimStepFact(step))
+        cursor += size
+    matches.extend(SwimStepFact(step) for step in planned.steps[len(groups):])
+    unassigned = len(observations) - sum(len(match.observation_indices) for match in matches)
+    return _series_fact(matches, unassigned)
 
 
 def swim_observations(

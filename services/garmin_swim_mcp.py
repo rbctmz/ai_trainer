@@ -55,12 +55,30 @@ def scheduled_on(workout_id: int, day: str) -> bool:
     try:
         if script is None or type(workout_id) is not int or workout_id <= 0 or date.fromisoformat(day).isoformat() != day:
             return False
-        return asyncio.run(_read_day(script, workout_id, day))
+        result = asyncio.run(_read_tool(script, "get_scheduled_workouts", {"start_date": day, "end_date": day}))
+        return _verify_day(result, workout_id, day)
     except (OSError, RuntimeError, TimeoutError, ValueError, KeyError, TypeError):
         return False
 
 
-async def _read_day(script: Path, workout_id: int, day: str) -> bool:
+def read_activity(action: Literal["get_activity", "get_activity_splits"], activity_id: int) -> dict | None:
+    """Read only the two Garmin objects needed to prove the workout-to-activity link."""
+    script = configured_script()
+    if (script is None or Settings.ACCEPTANCE_MODE
+            or action not in {"get_activity", "get_activity_splits"}
+            or type(activity_id) is not int or not 0 < activity_id < 2**63):
+        return None
+    try:
+        result = asyncio.run(_read_tool(script, action, {"activity_id": activity_id}))
+        (payload,) = _read_payloads(result)
+        if isinstance(payload, dict) and payload.get("activityId") == activity_id:
+            return payload
+    except (OSError, RuntimeError, TimeoutError, ValueError, KeyError, TypeError):
+        return None
+    return None
+
+
+async def _read_tool(script: Path, action: str, arguments: dict) -> object:
     process = await asyncio.create_subprocess_exec(
         sys.executable, str(script), stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
@@ -87,9 +105,7 @@ async def _read_day(script: Path, workout_id: int, day: str) -> bool:
             await send("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
                                      "clientInfo": {"name": "AI Trainer", "version": "1"}}, 1)
             await send("notifications/initialized", {})
-            result = await send("tools/call", {"name": "get_scheduled_workouts",
-                                                "arguments": {"start_date": day, "end_date": day}}, 2)
-        return _verify_day(result, workout_id, day)
+            return await send("tools/call", {"name": action, "arguments": arguments}, 2)
     finally:
         process.stdin.close()
         try:
@@ -100,18 +116,23 @@ async def _read_day(script: Path, workout_id: int, day: str) -> bool:
             await process.wait()
 
 
-def _verify_day(result: object, workout_id: int, day: str) -> bool:
+def _read_payloads(result: object) -> list:
     if not isinstance(result, dict) or result.get("isError") or not isinstance(result.get("content"), list):
-        return False
-    matches = 0
+        return []
+    payloads = []
     for block in result["content"]:
         if not isinstance(block, dict) or block.get("type") != "text":
             continue
         try:
-            data = json.loads(block["text"])
+            payloads.append(json.loads(block["text"]))
         except (ValueError, KeyError, TypeError):
             continue
-        matches += sum(isinstance(item, dict) and item.get("workoutId") == workout_id
-                       and item.get("scheduleDate") == day
-                       for item in (data if isinstance(data, list) else [data]))
-    return matches == 1
+    return payloads
+
+
+def _verify_day(result: object, workout_id: int, day: str) -> bool:
+    return sum(
+        isinstance(item, dict) and item.get("workoutId") == workout_id and item.get("scheduleDate") == day
+        for payload in _read_payloads(result)
+        for item in (payload if isinstance(payload, list) else [payload])
+    ) == 1

@@ -23,6 +23,7 @@ from uuid import UUID  # noqa: E402
 from tests.smoke._swim_import_fixtures import exact_program_v2  # noqa: E402
 from services import garmin_swim_mcp, swim_delivery  # noqa: E402
 from tests.swim_delivery_fixtures import GarminSandbox, IntervalsSandbox  # noqa: E402
+from utils.athlete_time import athlete_local_date  # noqa: E402
 
 
 class SyntheticNativeProvider:
@@ -95,3 +96,20 @@ garmin_swim_mcp.scheduled_on = garmin_transport.scheduled_on
 @app.get("/_e2e/garmin-swim-delivery-state")
 def garmin_swim_delivery_state():
     return {"creates": garmin_transport.calls.count("send_swim_workout")}
+
+
+def synthetic_garmin_activity(action: str, activity_id: int) -> dict | None:
+    if activity_id != 987654:
+        return None
+    if action == "get_activity":
+        return {"activityId": activity_id, "metadataDTO": {"associatedWorkoutId": 123},
+                "summaryDTO": {"startTimeLocal": f"{athlete_local_date()}T12:30:00"}}
+    return {"activityId": activity_id, "lapDTOs": [
+        {"wktIndex": 0, "wktStepIndex": step, "distance": metres,
+         "movingDuration": active, "elapsedDuration": elapsed}
+        for step, metres, active, elapsed in [(0, 50, 50, 50), (1, 0, 0, 30),
+                                              (0, 25, 40, 40), (3, 25, 25, 25)]
+    ]}
+
+
+garmin_swim_mcp.read_activity = synthetic_garmin_activity

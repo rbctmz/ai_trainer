@@ -62,10 +62,11 @@ function actionNotice(nextAction: NextAction): string {
   return decisionText(notice);
 }
 
-export function TodayDecisionStoryCompact({ nextAction, sessionName, onExpand }: {
+export function TodayDecisionStoryCompact({ nextAction, sessionName, trainerWorkouts, onExpand }: {
   nextAction: NextAction;
   readiness?: TodayReadiness | null;
   sessionName?: string;
+  trainerWorkouts?: ReactNode;
   onExpand: () => void;
 }) {
   const notice = actionNotice(nextAction);
@@ -74,7 +75,10 @@ export function TodayDecisionStoryCompact({ nextAction, sessionName, onExpand }:
       <div>
         <div className="order-2 sm:order-1">
           <p className="text-xs font-semibold uppercase tracking-wide text-ink-soft">Сегодня по плану</p>
-          <h2 className="mt-2 text-xl font-semibold text-ink">{sessionName ? workoutLabel(sessionName) : "План на сегодня"}</h2>
+          {trainerWorkouts}
+          {trainerWorkouts ? (
+            sessionName ? <p className="mt-3 text-sm text-ink-soft">Автоматический план · {workoutLabel(sessionName)}</p> : null
+          ) : <h2 className="mt-2 text-xl font-semibold text-ink">{sessionName ? workoutLabel(sessionName) : "План на сегодня"}</h2>}
           {notice ? <p className="mt-3 text-sm leading-relaxed text-ink-soft">{notice}</p> : null}
           <button type="button" onClick={onExpand} className="mt-4 rounded text-sm font-medium text-ink underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">Показать тренировку и показатели</button>
         </div>

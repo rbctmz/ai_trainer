@@ -315,6 +315,7 @@ export interface SwimSeriesFactStep {
   instructions: string;
   equipment: string[];
   planned_distance_meters: number;
+  observed_distance_meters?: number | null;
   planned_rest_mode: "fixed" | "approximate" | "open" | null;
   planned_rest_seconds: number[] | null;
   planned_rest_breaths: number[] | null;
@@ -1924,7 +1925,12 @@ export interface WeekByWeekPlan {
       };
   weeks: WeekByWeekWeek[];
   data_quality?: { status?: string; reasons?: string[] };
-  authored_swim?: { state: "available" | "unavailable"; assignments: SwimCalendarRow[] };
+  authored_swim?: AuthoredSwimAgenda;
+}
+
+export interface AuthoredSwimAgenda {
+  state: "available" | "unavailable";
+  assignments: SwimCalendarRow[];
 }
 
 export interface SwimCalendarRow {
@@ -2779,6 +2785,7 @@ export interface TodayResponse {
   readiness: TodayReadiness | null;
   readiness_source: string;
   session: TodaySession | null;
+  authored_swim?: AuthoredSwimAgenda;
   authored_swim_review_dates?: string[];
   device_sync_hint?: { reason: string; at: string } | null;
   gate: TodayGate;

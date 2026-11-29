@@ -62,6 +62,15 @@ def test_trainer_workout_confirmation_and_move_appear_in_plan(web_stack, width, 
     rows = page.request.get(f"{base}/api/planning/swim-calendar?demo=1").json()["assignments"]
     assert len(rows) == 1 and rows[0]["date"] == today.isoformat()
     first_checkpoint = db.get_current_planning_checkpoint()["id"]
+    page.goto(f"{web_stack.web_base}/today")
+    trainer = page.get_by_role("list", name="Тренировки тренера на сегодня")
+    expect(trainer.get_by_role("link", name="Example one", exact=True)).to_be_visible()
+    expect(trainer).to_contain_text("2 200 м")
+    expect(trainer).not_to_contain_text("0 TSS")
+    if evidence_dir:
+        page.get_by_role("region", name="Сводка на сегодня").screenshot(
+            path=Path(evidence_dir) / f"today-authored-{theme}-{width}.png"
+        )
     page.goto(f"{web_stack.web_base}/planning")
     assert page.evaluate("document.documentElement.classList.contains('dark')") == (theme == "dark")
     page.get_by_role("button", name="Недели", exact=True).click()
@@ -79,6 +88,8 @@ def test_trainer_workout_confirmation_and_move_appear_in_plan(web_stack, width, 
     expect(page.get_by_role("status").filter(has_text="Календарь обновлён")).to_be_visible()
     after = page.request.get(f"{base}/api/planning/swim-calendar?demo=1").json()["assignments"]
     assert after == [{**rows[0], "date": tomorrow.isoformat()}]
+    today_after_move = page.request.get(f"{base}/api/today?demo=1")
+    assert today_after_move.ok and not today_after_move.json().get("authored_swim")
     history = page.request.get(f"{base}/api/planning/history?demo=1")
     assert history.status == 200, history.text()
     assert any(item["checkpoint_id"] == first_checkpoint for item in history.json()["items"])

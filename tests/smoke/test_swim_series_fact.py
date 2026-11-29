@@ -111,3 +111,86 @@ def test_unproven_distance_stops_alignment(distance):
     assert result.matched_swims == 1
     assert result.steps[0].observation_indices == tuple(range(20))
     assert all(not m.observation_indices for m in result.steps[1:])
+
+
+def test_garmin_native_steps_keep_partial_drill_from_consuming_later_rounds():
+    from models.garmin_swim_delivery import project_garmin_swim
+    from models.swim_series_fact import compare_garmin_series
+    from tests.smoke._swim_program_fixtures import swim
+    from tests.swim_delivery_fixtures import garmin_repeat_program
+
+    from datetime import date
+
+    raw = garmin_repeat_program()
+    raw["workouts"][0]["steps"].insert(0, swim("warmup", 300, stroke="drill"))
+    document = validate_program_document(raw)
+    plan = project_swim_delivery(document, "one")
+    spec = project_garmin_swim(document, "one", date(2026, 10, 17))
+    actual = (
+        SwimObservation(25, 575, None, 575),
+        SwimObservation(25, 42, None, 42),
+        SwimObservation(0, 0, 30, 30),
+        SwimObservation(25, 43, None, 43),
+        SwimObservation(25, 35, None, 35),
+        SwimObservation(0, 0, 6, 6),
+    )
+    result = compare_garmin_series(plan, actual, spec["steps"], [0, 1, 2, 1, 4, None])
+
+    assert (result.matched_swims, result.planned_swims, result.unassigned_observations) == (3, 4, 1)
+    assert result.steps[0].observed_distance_meters == 25
+    assert result.steps[0].elapsed_seconds == 575
+    assert result.steps[0].pace_seconds_per_100m is None
+    assert result.steps[2].rest_seconds == 30
+    assert result.steps[-1].observation_indices == (4,)
+
+    ambiguous = compare_garmin_series(plan, actual, spec["steps"], [0, 1, 1, 1, 4, None])
+    assert ambiguous.matched_swims == 0
+    assert ambiguous.unassigned_observations == len(actual)
+
+
+@pytest.mark.parametrize("with_unindexed_cooldown", [False, True])
+def test_garmin_preserves_confirmed_prefix_when_end_is_missing(with_unindexed_cooldown):
+    from datetime import date
+
+    from models.garmin_swim_delivery import project_garmin_swim
+    from models.swim_series_fact import compare_garmin_series
+    from tests.swim_delivery_fixtures import garmin_repeat_program
+
+    document = validate_program_document(garmin_repeat_program())
+    plan = project_swim_delivery(document, "one")
+    spec = project_garmin_swim(document, "one", date(2026, 10, 17))
+    observations = _observations(plan)
+    indices = [0, 1, 0]
+    if with_unindexed_cooldown:
+        indices.append(None)
+    result = compare_garmin_series(plan, observations[:len(indices)], spec["steps"], indices)
+
+    assert result.matched_swims == 2
+    assert [step.observation_indices for step in result.steps] == [(0,), (1,), (2,), ()]
+    assert result.steps[1].rest_seconds == 30
+    assert result.unassigned_observations == int(with_unindexed_cooldown)
+
+
+def test_truncated_garmin_index_does_not_guess_between_adjacent_repeats():
+    from datetime import date
+
+    from models.garmin_swim_delivery import project_garmin_swim
+    from models.swim_series_fact import compare_garmin_series
+    from tests.smoke._swim_program_fixtures import swim
+    from tests.swim_delivery_fixtures import garmin_repeat_program
+
+    raw = garmin_repeat_program()
+    steps = raw["workouts"][0]["steps"]
+    steps[0]["last_rest"] = "unspecified"
+    steps[0]["steps"].pop()
+    steps.insert(0, swim("warmup", 25))
+    document = validate_program_document(raw)
+    plan = project_swim_delivery(document, "one")
+    spec = project_garmin_swim(document, "one", date(2026, 10, 17))
+
+    result = compare_garmin_series(plan, _observations(plan)[:2], spec["steps"], [0, 1])
+
+    assert result.matched_swims == 1
+    assert result.steps[0].observation_indices == (0,)
+    assert all(not step.observation_indices for step in result.steps[1:])
+    assert result.unassigned_observations == 1
