@@ -188,3 +188,7 @@ The latest progress and pending CI/review gates are tracked above.
 
 Проверки: RED и GREEN существующего test_api_today.py, контракты TypeScript,
 lint, build и test_swim_calendar_ui.py на мобильной и настольной ширине.
+
+[PR #798](https://github.com/rbctmz/ai_trainer/pull/798) слит в `ceccdf8`.
+#797 закрыта. После обновления штатный API локального приложения вернул
+назначение тренера для даты экрана «Сегодня».

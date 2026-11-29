@@ -1160,3 +1160,30 @@ and the Today page returned HTTP 200. At 07:17 UTC, the local check reported
 `ready` with `backup_retention_failed`. The current snapshot was eligible
 for cloud upload while history maintenance still exceeded the local deadline.
 Cloud.ru readback on that installation was pending at this checkpoint.
+
+## Class A/B Post-Merge Record — PR #798 / issues #765 and #797 (2026-11-29)
+
+[PR #798](https://github.com/rbctmz/ai_trainer/pull/798) merged as `ceccdf8`
+at 15:56:12 UTC. PR cycle time was 2h 33m 07s. Issue calendar lead times were
+13d 1h 01m 36s for [#765](https://github.com/rbctmz/ai_trainer/issues/765) and
+2h 49m 58s for [#797](https://github.com/rbctmz/ai_trainer/issues/797). All
+timings reflect calendar durations. GitHub closed both issues.
+
+The first native review found one blocking P2. An activity ending early could
+lose confirmed earlier step matches. `b86e442` preserved the proven prefix
+and added regression coverage for a missing or unindexed ending and for
+ambiguous adjacent repeats. The second round reviewed that delta, reported
+no new findings, and left zero open threads. P0 and P1 counts were zero.
+The owner accepted the exact head. GitHub reported CLEAN before the
+SHA-bound merge. [Review](https://github.com/rbctmz/ai_trainer/pull/798#discussion_r4731562304)
+
+The final 156 focused Python tests and Ruff passed. Local Chromium passed six
+scenarios. Next.js lint and build passed. The full local run on the first
+candidate had 4865 passes and one backup lock timing failure. That test passed
+on a separate rerun. The final GitHub Python, contract, and Playwright jobs
+passed. Secret scan was green. [Final CI](https://github.com/rbctmz/ai_trainer/actions/runs/46267652477)
+
+The local installation was fast-forwarded to `ceccdf8`. The Today page and
+its API returned HTTP 200 and showed the confirmed authored assignment.
+The activity API returned Garmin series with an explicitly partial warm-up.
+The post-merge check used normal read requests.
