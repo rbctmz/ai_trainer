@@ -11,6 +11,7 @@ from typing import Annotated, Any, Union
 from uuid import UUID
 
 from pydantic import Field, StrictInt, StrictStr, ValidationError, field_validator
+from pydantic_core import ErrorDetails
 
 from data import swim_exercise_store as exercises
 from data import swim_import_store as drafts
@@ -32,10 +33,12 @@ from models.swim_import import (
     SetTitle,
 )
 from models.swim_program import DocumentPart, canonical_json
+from models.swim_program_v2 import WORKOUT_CONTEXT_ERROR, WORKOUT_CONTEXT_RULE
 from services import swim_imports
 
 
 logger = logging.getLogger(__name__)
+SWIM_COACH_CONTEXT_REQUIRED = "swim_coach_workout_context_required"
 
 # Only static messages raised by the argument models may reach the log.
 _KNOWN_VALIDATION_RULES = frozenset({
@@ -48,7 +51,6 @@ _KNOWN_VALIDATION_RULES = frozenset({
     "nonblank question required",
     "nonblank text without NUL required",
     "open rest has no prescribed seconds",
-    "pool requires its length; open water has no pool length",
     "range must be ordered",
     "repeat count limit exceeded",
     "source span must be increasing",
@@ -73,11 +75,11 @@ def _schema_path_names(model: type[DocumentPart]) -> frozenset[str]:
 
 def _validation_diagnostics(
     model: type[DocumentPart],
-    exc: ValidationError,
+    errors: list[ErrorDetails],
 ) -> list[dict[str, str]]:
     names = _schema_path_names(model)
     details = []
-    for error in exc.errors(include_input=False, include_url=False)[:8]:
+    for error in errors[:8]:
         error_type, location = error["type"], error["loc"]
         if error_type == "extra_forbidden":
             location = (*location[:-1], "<unknown-field>")
@@ -88,7 +90,9 @@ def _validation_diagnostics(
         detail = {"path": path or "<arguments>", "type": error_type}
         cause = error.get("ctx", {}).get("error")
         rule = str(cause) if isinstance(cause, ValueError) else None
-        if rule is not None and rule in _KNOWN_VALIDATION_RULES:
+        if error_type == WORKOUT_CONTEXT_ERROR:
+            detail["rule"] = WORKOUT_CONTEXT_RULE
+        elif rule is not None and rule in _KNOWN_VALIDATION_RULES:
             detail["rule"] = rule
         details.append(detail)
     return details
@@ -241,6 +245,12 @@ class SwimCoachTools:
             "Разбор всей программы выполняется один раз; дальше только одна точечная правка за ход. "
             "Для вопросов используй ask_swim_import_question. Вариант упражнения выбирается по "
             "точной ревизии, неоднозначность уточняй. Источник/id/actor выбирает сервер. "
+            "Для каждого занятия с environment=pool укажи длину дорожки в pool_length_meters, "
+            "а для environment=open_water оставь pool_length_meters пустым. "
+            "Бери среду и длину дорожки из исходника или явного ответа пользователя. "
+            "Не выводи длину дорожки из дистанций заданий. Если контекста не хватает, "
+            "вызови ask_swim_import_question. Если ответ пользователя устранил неясность "
+            "в исходном разборе, используй уточнение в parse_swim_import. "
             "Ты можешь обновить только черновик. Сохранение в библиотеку и отправка на часы "
             "тебе недоступны; не заявляй, что программа сохранена или отправлена. "
             "source_spans — Unicode code points start-inclusive/end-exclusive, не UTF16. "
@@ -277,14 +287,27 @@ class SwimCoachTools:
                 result = self._read(tool_name, arguments)
             envelope = {"success": True, "result": result}
         except ValidationError as exc:
+            errors = exc.errors(include_input=False, include_url=False)
             logger.warning(
                 "Swim Coach rejected tool arguments tool=%s request_id=%s error_count=%d details=%s",
                 tool_name,
                 self.request_id,
-                exc.error_count(),
-                _validation_diagnostics(model, exc),
+                len(errors),
+                _validation_diagnostics(model, errors),
             )
-            envelope = {"success": False, "error": "swim_coach_invalid_arguments"}
+            needs_context = (
+                tool_name == "parse_swim_import"
+                and self.initial["document"] is None
+                and all(error["type"] == WORKOUT_CONTEXT_ERROR for error in errors)
+            )
+            envelope = {
+                "success": False,
+                "error": (
+                    SWIM_COACH_CONTEXT_REQUIRED
+                    if needs_context
+                    else "swim_coach_invalid_arguments"
+                ),
+            }
         except (
             SwimCoachToolError,
             drafts.SwimImportError,

@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal, Union
 from uuid import UUID
 
 from pydantic import Field, StrictInt, StrictStr, field_validator, model_validator
+from pydantic_core import PydanticCustomError
 
 from models.swim_exercise import (
     Equipment,
@@ -17,6 +18,8 @@ from models.swim_exercise import (
 from models.swim_program import DocumentPart, Identifier, Instructions, Metres, Name
 
 Seconds = Annotated[StrictInt, Field(gt=0, le=86400)]
+WORKOUT_CONTEXT_ERROR = "swim_workout_context"
+WORKOUT_CONTEXT_RULE = "pool requires its length; open water has no pool length"
 
 
 class SourceSpan(DocumentPart):
@@ -198,7 +201,7 @@ class SwimWorkoutV2(SourcedPart):
     @model_validator(mode="after")
     def context(self) -> SwimWorkoutV2:
         if (self.environment == "pool") != (self.pool_length_meters is not None):
-            raise ValueError("pool requires its length; open water has no pool length")
+            raise PydanticCustomError(WORKOUT_CONTEXT_ERROR, WORKOUT_CONTEXT_RULE)
         return self
 
 
