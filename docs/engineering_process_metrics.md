@@ -1116,3 +1116,30 @@ had one failure after the test-only SQLite guard reported
 157 E2E tests. Web contract and secret scan passed. Zero linked post-merge
 defects were observed at recording time.
 [CI and rerun](https://github.com/rbctmz/ai_trainer/actions/runs/45470137892)
+
+## Class B Post-Merge Record — PR #794 / issue #793 (2026-11-29)
+
+[PR #794](https://github.com/rbctmz/ai_trainer/pull/794) merged as `35666cb`
+at 07:01:27 UTC. Calendar issue lead time was 34m44s and PR cycle time was
+28m57s. Active work and wait time were not measured separately. GitHub closed
+the issue on merge. [Issue #793](https://github.com/rbctmz/ai_trainer/issues/793)
+
+One native review on `d401d90` completed with zero findings and zero open
+threads. The owner accepted that head in chat. GitHub reported `CLEAN` after
+the acceptance label and before the SHA-bound merge. [Review receipt](https://github.com/rbctmz/ai_trainer/pull/794#issuecomment-7252154646)
+
+The synthetic regression verified that a timeout before durable snapshot
+publication still prevents upload. A timeout during retention after durable
+publication leaves the fresh snapshot ready for exact-ID cloud readback.
+The 152 focused tests and Ruff passed. GitHub CI passed 4,829 Python tests
+with 47 skipped and 183 deselected. Web contracts, Web E2E, and Secret scan
+passed. Eight local cases needed localhost access and passed on targeted
+reruns. [Final CI](https://github.com/rbctmz/ai_trainer/actions/runs/46233945954)
+
+Zero linked post-merge defects were observed at the merge checkpoint.
+
+The owner's installation was updated to `35666cb` on 2026-11-29. FastAPI
+and the Today page returned HTTP 200. At 07:17 UTC, the local check reported
+`ready` with `backup_retention_failed`. The current snapshot was eligible
+for cloud upload while history maintenance still exceeded the local deadline.
+Cloud.ru readback on that installation was pending at this checkpoint.
