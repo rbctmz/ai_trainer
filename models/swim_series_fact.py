@@ -169,19 +169,24 @@ def compare_garmin_series(
     planned: SwimDeliveryWorkout, observations: Sequence[SwimObservation],
     native_steps: Sequence[Mapping], lap_indices: Sequence[int | None],
 ) -> SwimSeriesFact:
-    """Align only a complete sequence of native step boundaries, even if metres are partial."""
+    """Use proven native step boundaries and leave the unindexed suffix unresolved."""
     expected = _garmin_indices(native_steps)
     indices = list(lap_indices)
     while indices and indices[-1] is None:
         indices.pop()
     groups = [(key, len(list(group))) for key, group in groupby(indices)]
     if (len(observations) != len(lap_indices) or len(expected) != len(planned.steps)
-            or [key for key, _ in groups] != expected):
+            or [key for key, _ in groups] != expected[:len(groups)]):
         return _series_fact([SwimStepFact(step) for step in planned.steps], len(observations))
+
+    # An adjacent native repeat can have the same index as the last recorded
+    # group. Its lengths alone cannot tell how many repetitions ran.
+    if groups and len(groups) < len(expected) and groups[-1][0] == expected[len(groups)]:
+        groups.pop()
 
     cursor = 0
     matches = []
-    for step, (_, size) in zip(planned.steps, groups, strict=True):
+    for step, (_, size) in zip(planned.steps[:len(groups)], groups, strict=True):
         actual = observations[cursor:cursor + size]
         if step.distance_meters and all(
             _measurement(row.distance_meters) and row.distance_meters > 0
@@ -193,6 +198,7 @@ def compare_garmin_series(
         else:
             matches.append(SwimStepFact(step))
         cursor += size
+    matches.extend(SwimStepFact(step) for step in planned.steps[len(groups):])
     unassigned = len(observations) - sum(len(match.observation_indices) for match in matches)
     return _series_fact(matches, unassigned)
 
