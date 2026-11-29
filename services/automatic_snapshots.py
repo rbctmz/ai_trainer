@@ -1,6 +1,7 @@
 """Bounded snapshot worker, retention and durable pre-reset protection."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -394,7 +395,9 @@ def _prepare_root(root: Path) -> None:
     _private_directory(root)
 
 
-def _run(source: str | Path, root: str | Path, temporary: Path | None = None, *, deadline: float | None = None, reason: str = 'check') -> dict:
+def _run(source: str | Path, root: str | Path, temporary: Path | None = None, *,
+         deadline: float | None = None, reason: str = 'check',
+         on_verified: Callable[[dict], None] | None = None) -> dict:
     source, root, identity = _paths(source, root)
     _prepare_root(root)
     namespace = root / identity
@@ -458,19 +461,23 @@ def _run(source: str | Path, root: str | Path, temporary: Path | None = None, *,
                     pins_unknown = True
                 pins = {**pins, key: until.isoformat()}
             retention = {'reset_pins': pins, 'reset_pins_unknown': pins_unknown}
+            maintenance = 'backup_reset_pins_unknown' if pins_unknown else 'backup_retention_failed'
+            verified = {**status, 'reason_code': maintenance}
             try:
-                # The reset precondition is durable before pruning or returning.
-                _write_json(state_path, {**status, **retention}, replace=True)
+                # Keep the copy and any reset pin ready even if the worker dies during cleanup.
+                _write_json(state_path, {**verified, **retention}, replace=True)
             except (OSError, ValueError, SnapshotError):
                 return _status('degraded', 'backup_state_unwritable', status)
+            if on_verified is not None:
+                on_verified(verified)
             remaining, warning = _retain(output, identity, status['last_snapshot_id'], pins, pins_unknown, now)
-            if warning or remaining != pins:
-                status = {**status, 'reason_code': warning}
+            status = {**status, 'reason_code': warning}
+            if warning != maintenance or remaining != pins:
                 try:
                     _write_json(state_path, {**status, 'reset_pins': remaining,
                                             'reset_pins_unknown': pins_unknown}, replace=True)
                 except (OSError, ValueError, SnapshotError):
-                    status = {**status, 'reason_code': 'backup_retention_failed'}
+                    return verified
             return status
         except (SnapshotInspectionError, sqlite3.Error, OSError) as exc:
             corrupt = isinstance(exc, SnapshotInspectionError) or getattr(exc, 'sqlite_errorcode', None) in {sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}
@@ -529,11 +536,18 @@ def check_snapshot(database_path: str | Path, backup_root: str | Path, reason: s
                 output, _ = process.communicate(json.dumps(payload), timeout=DEADLINE_SECONDS)
             except subprocess.TimeoutExpired:
                 process.kill()
-                process.communicate()
+                output, _ = process.communicate()
+                # Only this worker can acknowledge its durable ready receipt. A timeout
+                # before that point must never reuse an earlier worker's ready status.
+                checkpoint, newline, _ = output.partition('\n')
+                if newline:
+                    verified = json.loads(checkpoint)
+                    if verified['state'] == 'ready':
+                        return verified
                 return _record_timeout(root, namespace_id)
             if process.returncode:
                 return _status('degraded', 'backup_io_error')
-            return json.loads(output)
+            return json.loads(output.strip().rpartition('\n')[2])
     except SnapshotError as exc:
         return _status('degraded', str(exc))
     except (OSError, ValueError):
@@ -560,7 +574,9 @@ def _main() -> None:
         raise SystemExit(2)
     try:
         request = json.load(sys.stdin)
-        status = _run(request['source'], request['root'], Path(request['temporary']), deadline=request['deadline'], reason=request.get('reason', 'check'))
+        status = _run(request['source'], request['root'], Path(request['temporary']),
+                      deadline=request['deadline'], reason=request.get('reason', 'check'),
+                      on_verified=lambda result: print(json.dumps(result), flush=True))
     except SnapshotError as exc:
         status = _status('degraded', str(exc))
     except SnapshotInspectionError:
