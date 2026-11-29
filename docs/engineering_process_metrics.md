@@ -1136,5 +1136,10 @@ with 47 skipped and 183 deselected. Web contracts, Web E2E, and Secret scan
 passed. Eight local cases needed localhost access and passed on targeted
 reruns. [Final CI](https://github.com/rbctmz/ai_trainer/actions/runs/46233945954)
 
-Zero linked post-merge defects were observed at recording time. Deployment
-and Cloud.ru readback on the owner's installation were pending.
+Zero linked post-merge defects were observed at the merge checkpoint.
+
+The owner's installation was updated to `35666cb` on 2026-11-29. FastAPI
+and the Today page returned HTTP 200. At 07:17 UTC, the local check reported
+`ready` with `backup_retention_failed`. The current snapshot was eligible
+for cloud upload while history maintenance still exceeded the local deadline.
+Cloud.ru readback on that installation was pending at this checkpoint.
