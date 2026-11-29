@@ -1,7 +1,9 @@
 """Swimming workspace acceptance against an owned API/DB, no paid AI calls."""
 
-import re
 import json
+import os
+from pathlib import Path
+import re
 import urllib.request
 from uuid import uuid4
 import pytest
@@ -244,6 +246,59 @@ def test_legacy_v1_saved_program_is_readable_without_ai_or_conversion(web_stack)
         assert ai_calls == []
     finally:
         page.unroute("**/api/coach/swim-import*", forbid_ai)
+
+
+def test_saved_program_lists_and_opens_versions(web_stack):
+    from tests.smoke._swim_program_fixtures import example_program
+
+    document = {**example_program(), "id": str(uuid4())}
+    first = api_post(web_stack, "/api/swim-programs/preview", {
+        "document": document, "base_revision": 0,
+    })
+    saved = api_post(web_stack, "/api/swim-programs/confirm", {
+        "preview_id": first["preview_id"], "confirm": True,
+    })
+    program_id = saved["program_id"]
+    url = web_stack.web_base + f"/coach/swim?program={program_id}"
+    page = web_stack.page
+
+    page.goto(url + "&revision=1")
+    versions = page.get_by_role("navigation", name="Версии программы")
+    expect(versions.get_by_role("listitem")).to_have_count(1)
+    expect(versions.locator("[aria-current='page']")).to_have_text("Версия 1 · последняя · открыта")
+    expect(page.get_by_role("spinbutton", name="Версия для открытия")).to_have_count(0)
+
+    updated = {**document, "title": "Вторая синтетическая версия"}
+    second = api_post(web_stack, "/api/swim-programs/preview", {
+        "document": updated, "base_revision": 1,
+    })
+    confirmed = api_post(web_stack, "/api/swim-programs/confirm", {
+        "preview_id": second["preview_id"], "confirm": True,
+    })
+    assert confirmed["revision"] == 2
+    page.reload()
+    expect(versions.locator("[aria-current='page']")).to_have_text("Версия 1 · открыта")
+    latest = versions.get_by_role("link", name="Версия 2 · последняя")
+    expect(latest).to_be_visible()
+    expect(page.get_by_role("link", name="Назначить даты")).to_have_attribute(
+        "href", f"/planning/swim?program={program_id}&revision=1"
+    )
+    if evidence := os.environ.get("SWIM_VERSIONS_EVIDENCE_DIR"):
+        directory = Path(evidence)
+        directory.mkdir(parents=True, exist_ok=True)
+        page.get_by_role("region", name="Сохранённая версия", exact=True).screenshot(
+            path=directory / "version-history.png"
+        )
+
+    latest.click()
+    expect(versions.locator("[aria-current='page']")).to_have_text("Версия 2 · последняя · открыта")
+    expect(page.get_by_role("heading", name=updated["title"])).to_be_visible()
+    versions.get_by_role("link", name="Версия 1", exact=True).click()
+    expect(page.get_by_role("heading", name=document["title"])).to_be_visible()
+
+    page.goto(url + "&revision=99")
+    page.get_by_role("alert").get_by_role("link", name="Последняя версия").click()
+    expect(versions.locator("[aria-current='page']")).to_have_text("Версия 2 · последняя · открыта")
 
 
 def test_background_read_error_retains_ambiguous_reviewed_preview(web_stack):

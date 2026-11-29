@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import useSWR from "swr";
 import { fetcher } from "@/lib/api";
@@ -10,7 +9,9 @@ import type { SwimProgramAnyVersionResponse, SwimProgramListResponse } from "@/l
 import { ProgramStructure, ProgramSummary, metres } from "./ProgramStructure";
 import { SourceView } from "./SourceView";
 import { ResponsiveDisclosure } from "./ResponsiveDisclosure";
-import { button, input, panel } from "./styles";
+import { button, panel } from "./styles";
+
+const versionPageSize = 8;
 
 export function ProgramLibrary() {
   const { data, error, mutate } = useSWR<SwimProgramListResponse>("/api/swim-programs", fetcher);
@@ -24,25 +25,57 @@ export function ProgramLibrary() {
 }
 
 export function SavedProgram({ programId, revision }: { programId: string; revision: string | null }) {
-  const router = useRouter();
-  const [requested, setRequested] = useState("");
+  const [visibleCount, setVisibleCount] = useState(versionPageSize);
   const invalid = revision !== null && !/^[1-9]\d*$/.test(revision);
+  const encodedProgramId = encodeURIComponent(programId);
+  const latestHref = `/coach/swim?program=${encodedProgramId}`;
+  const libraryPath = `/api/swim-programs/${encodedProgramId}`;
+  // api-contract: exclude immutable selected-ID/latest read; populated HTTP and browser version navigation cover it.
+  const latest = useSWR<SwimProgramAnyVersionResponse>(libraryPath, fetcher);
   // api-contract: exclude immutable selected-ID/history read; populated V1/V2 HTTP and browser readback cover this path.
-  const { data, error, mutate } = useSWR<SwimProgramAnyVersionResponse>(invalid ? null : `/api/swim-programs/${encodeURIComponent(programId)}${revision ? `/versions/${revision}` : ""}`, fetcher);
-  if (invalid) return <p role="alert" className={panel}>Номер версии должен быть положительным целым числом.</p>;
-  if (error) return <div role="alert" className={panel}>{swimError(error)} <button type="button" className={button} onClick={() => void mutate()}>Повторить чтение версии</button></div>;
+  const selected = useSWR<SwimProgramAnyVersionResponse>(revision && !invalid ? `${libraryPath}/versions/${revision}` : null, fetcher);
+  const { data, error, mutate } = revision === null ? latest : selected;
+  if (invalid || error) return <div role="alert" className={panel}>
+    <p>{invalid ? "Номер версии должен быть положительным целым числом." : swimError(error)}</p>
+    <div className="mt-3 flex flex-wrap gap-2">
+      {!invalid ? <button type="button" className={button} onClick={() => void mutate()}>Повторить чтение версии</button> : null}
+      {revision !== null ? <Link className={button} href={latestHref}>Последняя версия</Link> : null}
+    </div>
+  </div>;
   if (!data) return <p role="status" className="text-sm text-ink-soft">Читаем сохранённую версию…</p>;
+  const latestRevision = latest.data && latest.data.revision >= data.revision
+    ? latest.data.revision
+    : undefined;
+  // The library appends each confirmed version to a continuous history starting at 1.
+  const revisions = latestRevision === undefined ? [data.revision] : Array.from(
+    { length: Math.min(visibleCount, latestRevision) }, (_, index) => latestRevision - index,
+  );
+  if (!revisions.includes(data.revision)) revisions.push(data.revision);
   return <>
     <section className={panel} aria-label="Сохранённая версия">
       <h2 className="break-words text-xl font-semibold text-ink">{data.document.title}</h2>
       <p role="status" className="mt-2 text-sm text-ink">Сохранённая версия {data.revision} · {new Date(data.confirmed_at).toLocaleString("ru-RU")}</p>
       <p className="mt-1 text-sm text-ink-soft">Прочитана из библиотеки. Для повторного открытия Коуч не вызывается.</p>
-      <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); if (/^[1-9]\d*$/.test(requested)) router.push(`/coach/swim?program=${programId}&revision=${requested}`); }}>
-        <label className="min-w-0 text-sm text-ink">Версия для открытия<input className={`${input} mt-1 max-w-40`} type="number" min="1" step="1" required value={requested} onChange={event => setRequested(event.target.value)} /></label>
-        <button type="submit" className={button}>Открыть версию</button>
-        <Link className={button} href={`/coach/swim?program=${programId}`}>Последняя версия</Link>
+      <nav className="mt-4" aria-label="Версии программы">
+        <h3 className="text-sm font-semibold text-ink">Версии</h3>
+        <ul className="mt-2 flex flex-wrap gap-2">
+          {revisions.map(number => {
+            const label = `Версия ${number}${number === latestRevision ? " · последняя" : ""}`;
+            return <li key={number}>
+              {number === data.revision
+                ? <span aria-current="page" className="inline-flex min-h-11 items-center rounded-lg border border-accent bg-surface-muted px-3 text-sm font-medium text-ink">{label} · открыта</span>
+                : <Link className={`${button} inline-flex items-center`} href={`${latestHref}&revision=${number}`}>{label}</Link>}
+            </li>;
+          })}
+        </ul>
+        {latest.error ? <div role="alert" className="mt-2 text-sm text-ink-soft">
+          Не удалось обновить список версий. <button type="button" className={button} onClick={() => void latest.mutate()}>Повторить чтение списка</button>
+        </div> : latestRevision === undefined ? <p role="status" className="mt-2 text-sm text-ink-soft">Читаем список версий…</p> : null}
+        {latestRevision !== undefined && latestRevision > visibleCount ? <button type="button" className={`${button} mt-2`} onClick={() => setVisibleCount(count => count + versionPageSize)}>Показать более ранние версии</button> : null}
+      </nav>
+      <div className="mt-4 flex flex-wrap gap-2">
         <Link className={button} href={`/planning/swim?program=${data.program_id}&revision=${data.revision}`}>Назначить даты</Link>
-      </form>
+      </div>
     </section>
     <ProgramSummary document={data.document} summary={data.summary} />
     <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]"><ResponsiveDisclosure title="Исходник сохранённой программы"><SourceView text={data.document.source_text} /></ResponsiveDisclosure><ProgramStructure document={data.document} summary={data.summary} showSummary={false} /></div>
