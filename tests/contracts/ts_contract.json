@@ -1,7 +1,7 @@
 {
   "meta": {
     "source": "web/lib/types.ts",
-    "source_sha256": "8157205303011f414cdf27946f8cbd41e2020249bd462d3b9c3fe6948282263c",
+    "source_sha256": "e2b0288e358526e5a990d789dfbf086322fcc783c1e64410cff45e6ef89b9a9e",
     "registry": "tests/contracts/registry.json",
     "registry_sha256": "81ecf6eb48e654f3cfe7e266743e32776bd7b0df1082a6f0e2700522ed5dd2f4"
   },
@@ -2625,6 +2625,71 @@
               "record_values": null,
               "array_length": null
             },
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        }
+      },
+      "ref": null,
+      "wildcard": false,
+      "variants": null,
+      "record_values": null,
+      "array_length": null
+    },
+    "AuthoredSwimAgenda": {
+      "kinds": [
+        "object"
+      ],
+      "literals": [],
+      "widened": false,
+      "items": null,
+      "fields": {
+        "assignments": {
+          "optional": false,
+          "spec": {
+            "kinds": [
+              "array"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": {
+              "kinds": [
+                "object"
+              ],
+              "literals": [],
+              "widened": false,
+              "items": null,
+              "fields": null,
+              "ref": "SwimCalendarRow",
+              "wildcard": false,
+              "variants": null,
+              "record_values": null,
+              "array_length": null
+            },
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "state": {
+          "optional": false,
+          "spec": {
+            "kinds": [
+              "string"
+            ],
+            "literals": [
+              "available",
+              "unavailable"
+            ],
+            "widened": false,
+            "items": null,
             "fields": null,
             "ref": null,
             "wildcard": false,
@@ -46514,6 +46579,23 @@
       "widened": false,
       "items": null,
       "fields": {
+        "authored_swim": {
+          "optional": true,
+          "spec": {
+            "kinds": [
+              "object"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": "AuthoredSwimAgenda",
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
         "authored_swim_review_dates": {
           "optional": true,
           "spec": {
@@ -48561,59 +48643,8 @@
             "literals": [],
             "widened": false,
             "items": null,
-            "fields": {
-              "assignments": {
-                "optional": false,
-                "spec": {
-                  "kinds": [
-                    "array"
-                  ],
-                  "literals": [],
-                  "widened": false,
-                  "items": {
-                    "kinds": [
-                      "object"
-                    ],
-                    "literals": [],
-                    "widened": false,
-                    "items": null,
-                    "fields": null,
-                    "ref": "SwimCalendarRow",
-                    "wildcard": false,
-                    "variants": null,
-                    "record_values": null,
-                    "array_length": null
-                  },
-                  "fields": null,
-                  "ref": null,
-                  "wildcard": false,
-                  "variants": null,
-                  "record_values": null,
-                  "array_length": null
-                }
-              },
-              "state": {
-                "optional": false,
-                "spec": {
-                  "kinds": [
-                    "string"
-                  ],
-                  "literals": [
-                    "available",
-                    "unavailable"
-                  ],
-                  "widened": false,
-                  "items": null,
-                  "fields": null,
-                  "ref": null,
-                  "wildcard": false,
-                  "variants": null,
-                  "record_values": null,
-                  "array_length": null
-                }
-              }
-            },
-            "ref": null,
+            "fields": null,
+            "ref": "AuthoredSwimAgenda",
             "wildcard": false,
             "variants": null,
             "record_values": null,

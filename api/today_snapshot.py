@@ -18,6 +18,7 @@ from api.session_quality_forecast import _forecast_lifecycle_reason
 from data.database import Database
 from services.planning_cycles import current_plan_snapshot, actionable
 from utils.athlete_time import athlete_local_date
+from models.planning_build_confirmation import PlanningBuildPreviewError
 from models.planning_checkpoints import (
     restore_goal_plan_from_checkpoint,
     summarize_checkpoint_provenance,
@@ -25,6 +26,7 @@ from models.planning_checkpoints import (
 from models.readiness_conflicts import ROLE_LABELS_RU
 from models.plan_actual_reconciliation import iter_parent_sessions
 from models.today_decision_story import compose_today_decision_story
+from services.swim_calendar import read_calendar
 from services.session_projection import (
     session_projection_at, session_projection_from_reconciliation,
     session_projection_revision_heads,
@@ -121,6 +123,7 @@ def build_today_decision_snapshot(
     snapshot, readiness_error = _readiness_snapshot(db, as_of=date.fromisoformat(as_of))
     readiness = _project_readiness(snapshot)
     session = _day_session(report, goal_plan, as_of)
+    authored_swim = _authored_swim_for_day(db, checkpoint, goal_plan, as_of)
     proposal = _resolve_proposal(db, loop_result, checkpoint)
     forecast = _resolve_forecast(db, loop_result, checkpoint, goal_plan, as_of)
     shared_reconciliation: dict[str, Any] = {}
@@ -192,6 +195,7 @@ def build_today_decision_snapshot(
         "readiness_source": "canonical_snapshot",
         "subjective_wellness": snapshot.get("subjective_wellness"),
         "session": session,
+        **({"authored_swim": authored_swim} if authored_swim else {}),
         **({"authored_swim_review_dates": review_dates} if review_dates else {}),
         "device_sync_hint": _device_sync_hint(
             checkpoint, as_of, db.get_approved_recovery_replan_deliveries()
@@ -975,6 +979,22 @@ def _legacy_sport(value: Any) -> str:
         normalized,
         normalized,
     )
+
+
+def _authored_swim_for_day(
+    db: Database, checkpoint: Mapping[str, Any] | None,
+    goal_plan: Mapping[str, Any] | None, as_of: str,
+) -> dict[str, Any] | None:
+    if not checkpoint or not goal_plan or not goal_plan.get("swim_calendar"):
+        return None
+    try:
+        assignments = read_calendar(
+            db, checkpoint_id=checkpoint["id"], on_date=date.fromisoformat(as_of),
+            include_current_protection=True,
+        )["assignments"]
+    except (PlanningBuildPreviewError, ValueError, KeyError):
+        return {"state": "unavailable", "assignments": []}
+    return {"state": "available", "assignments": assignments} if assignments else None
 
 
 def _day_session(
