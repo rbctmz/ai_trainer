@@ -105,6 +105,7 @@ def test_calendar_preview_confirm_and_receipt_reload(web_stack, width, theme):
 @pytest.mark.parametrize("web_stack", ["swim_native"], indirect=True)
 def test_garmin_direct_shows_groups_and_retains_calendar_receipt(web_stack):
     from data.swim_program_store import create_preview
+    from services.activity_ingest import normalize_provider_activity
     from tests.swim_delivery_fixtures import garmin_repeat_program
 
     api = web_stack.api_base
@@ -157,5 +158,23 @@ def test_garmin_direct_shows_groups_and_retains_calendar_receipt(web_stack):
             "href", "https://connect.garmin.com/app/workout/123?workoutType=swimming",
         )
         assert page.request.get(state).json()["creates"] == start + 1
+
+        activity = normalize_provider_activity({
+            "activity_id": "987654", "date": today, "sport": "lap_swimming",
+            "duration_minutes": 2.5, "distance_km": 0.1, "tss": 71,
+        }, "garmin")
+        db.write_provider_activity(activity.canonical, activity.link(), primary_source="garmin")
+        page.goto(f"{web_stack.web_base}/activities")
+        page.get_by_role("row").filter(has=page.get_by_text("71", exact=True)).click()
+        fact = page.get_by_role("region", name="Серии по заданию тренера")
+        expect(fact).to_contain_text("Круги Garmin")
+        expect(fact).to_contain_text("Сопоставлено 2 из 3 отрезков")
+        fact.get_by_text("Темп, отрезки и отдых", exact=True).click()
+        partial = fact.get_by_text("Записано 50 м · план 25 м", exact=True)
+        expect(partial).to_be_visible()
+        expect(partial.locator("..")).not_to_contain_text("Темп")
+        if screenshot := os.environ.get("AI_TRAINER_GARMIN_FACT_SCREENSHOT"):
+            partial.scroll_into_view_if_needed()
+            page.screenshot(path=screenshot)
     finally:
         context.close()

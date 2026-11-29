@@ -91,6 +91,12 @@ export function SwimSeriesComparison({ fact }: { fact: SwimSeriesFact }) {
               <p className="break-words font-medium">
                 {step.name ? `${step.name} · ` : ""}{authoredAmount(step)}
               </p>
+              {step.planned_distance_meters > 0 && step.observed_distance_meters != null
+                && step.observed_distance_meters !== step.planned_distance_meters ? (
+                  <p className="mt-1 text-xs text-ink-soft">
+                    Записано {metres(step.observed_distance_meters)} · план {metres(step.planned_distance_meters)}
+                  </p>
+                ) : null}
               {step.instructions ? <p className="break-words text-xs text-ink-soft">{step.instructions}</p> : null}
               {step.equipment.length > 0 ? (
                 <p className="break-words text-xs text-ink-soft">

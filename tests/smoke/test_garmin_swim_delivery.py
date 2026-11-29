@@ -172,3 +172,70 @@ def test_delayed_calendar_receipt_is_verified_without_resending(delivery, monkey
     assert garmin_swim_delivery.confirm_garmin_swim(db, request, demo=False)["status"] == "scheduled"
     assert arguments == [(123, "2026-10-17")] * 2
     assert fake.calls.count("send_swim_workout") == 1
+
+
+@pytest.mark.parametrize(("associated_workout_id", "moved"), [(123, False), (123, True), (999, False)])
+def test_card_joins_direct_delivery_through_exact_garmin_workout_id(
+    delivery, monkeypatch, associated_workout_id, moved,
+):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.deps import get_database
+    from api.routers.activities import router
+    from models.activity_intervals import normalize_garmin_splits_payload
+    from services.activity_ingest import normalize_provider_activity
+
+    db, assignment, checkpoint, _ = delivery
+    preview = garmin_swim_delivery.preview_garmin_swim(db, uuid4(), assignment, checkpoint)
+    garmin_swim_delivery.confirm_garmin_swim(db, UUID(preview["preview_id"]), demo=False)
+    activity_day = "2026-10-18" if moved else "2026-10-17"
+    if moved:
+        move = preview_calendar(db, SwimCalendarRequest.model_validate({
+            "request_id": str(uuid4()), "expected_checkpoint_id": checkpoint,
+            "operation": {"kind": "move", "assignment_id": str(assignment), "date": activity_day},
+        }))
+        confirm_calendar(db, move["preview_id"])
+    row = normalize_provider_activity({
+        "activity_id": "4321", "date": activity_day, "sport": "lap_swimming",
+        "duration_minutes": 5, "distance_km": 0.075,
+    }, "garmin")
+    db.write_provider_activity(row.canonical, row.link(), primary_source="garmin")
+    laps = {"activityId": 4321, "lapDTOs": [
+        {"wktStepIndex": step, "wktIndex": 0, "distance": distance,
+         "movingDuration": active, "elapsedDuration": elapsed}
+        for step, distance, active, elapsed in [(0, 25, 40, 40), (1, 0, 0, 30),
+                                                  (0, 25, 41, 41), (3, 25, 30, 30)]
+    ]}
+    cached = normalize_garmin_splits_payload(laps)
+    db.save_activity_intervals("4321", cached)
+    reads = []
+
+    def read(action, activity_id):
+        reads.append(action)
+        assert activity_id == 4321
+        if action == "get_activity":
+            return {"activityId": 4321, "metadataDTO": {"associatedWorkoutId": associated_workout_id},
+                    "summaryDTO": {"startTimeLocal": f"{activity_day}T12:30:00"}}
+        assert action == "get_activity_splits"
+        return laps
+
+    monkeypatch.setattr(garmin_swim_mcp, "read_activity", read, raising=False)
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_database] = lambda: db
+    with TestClient(app) as client:
+        response = client.get("/api/activities/4321")
+    assert response.status_code == 200
+    fact = response.json()["activity"]["swim_series_fact"]
+    if associated_workout_id == 999:
+        assert fact is None
+        assert reads == ["get_activity"]
+    else:
+        assert fact["source"] == "garmin"
+        assert fact["target_date"] == activity_day
+        assert fact["matched_swims"] == 3
+        assert [step["observation_indices"] for step in fact["steps"]] == [[0], [1], [2], [3]]
+        assert fact["steps"][1]["rest_seconds"] == 30
+        assert reads == ["get_activity", "get_activity_splits"]
+    assert db.get_activity_intervals("4321") == cached

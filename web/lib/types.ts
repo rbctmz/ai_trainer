@@ -315,6 +315,7 @@ export interface SwimSeriesFactStep {
   instructions: string;
   equipment: string[];
   planned_distance_meters: number;
+  observed_distance_meters?: number | null;
   planned_rest_mode: "fixed" | "approximate" | "open" | null;
   planned_rest_seconds: number[] | null;
   planned_rest_breaths: number[] | null;

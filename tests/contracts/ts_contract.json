@@ -1,7 +1,7 @@
 {
   "meta": {
     "source": "web/lib/types.ts",
-    "source_sha256": "6731ee5b596896faddd9caaa42b6da0a31b2e5ad7c9b6a51def74714fb13ae17",
+    "source_sha256": "8157205303011f414cdf27946f8cbd41e2020249bd462d3b9c3fe6948282263c",
     "registry": "tests/contracts/registry.json",
     "registry_sha256": "81ecf6eb48e654f3cfe7e266743e32776bd7b0df1082a6f0e2700522ed5dd2f4"
   },
@@ -39911,6 +39911,24 @@
               "record_values": null,
               "array_length": null
             },
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "observed_distance_meters": {
+          "optional": true,
+          "spec": {
+            "kinds": [
+              "null",
+              "number"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
             "fields": null,
             "ref": null,
             "wildcard": false,
