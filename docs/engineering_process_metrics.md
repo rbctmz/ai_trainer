@@ -1187,3 +1187,25 @@ The local installation was fast-forwarded to `ceccdf8`. The Today page and
 its API returned HTTP 200 and showed the confirmed authored assignment.
 The activity API returned Garmin series with an explicitly partial warm-up.
 The post-merge check used normal read requests.
+
+## Class A Post-Merge Record — PR #803 / issues #800 and #802 (2026-11-29)
+
+[PR #803](https://github.com/rbctmz/ai_trainer/pull/803) merged as `dc545eb`
+at 18:09:03 UTC. PR cycle time was 17m 22s. Calendar issue lead times were
+1h 56m 19s for [#800](https://github.com/rbctmz/ai_trainer/issues/800) and
+24m 47s for [#802](https://github.com/rbctmz/ai_trainer/issues/802). GitHub
+closed both issues. The plan replacement remains tracked in
+[#801](https://github.com/rbctmz/ai_trainer/issues/801).
+
+Native review of `27ba3fc` completed with zero findings and zero open
+threads. The owner accepted the head, and GitHub reported CLEAN before the
+SHA-bound merge. Contributor-safe pytest, the web contract check, Playwright
+and secret scan passed. [Final CI](https://github.com/rbctmz/ai_trainer/actions/runs/46291951759)
+
+After the owner's installation reached `dc545eb`, its activity detail API
+returned local intervals in 0.397 s with Garmin series marked pending. The
+separate endpoint returned the series in 4.939 s with 23 of 24 planned
+lengths matched. Before the change the detail API took 4.93–5.23 s across
+two reads. The retained Coach draft was still at revision 0. The DeepSeek
+Chat Completions and Responses regression tests used provider doubles. A
+live retry on the saved source is pending.
