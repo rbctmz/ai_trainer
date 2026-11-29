@@ -8,6 +8,7 @@ from models.swim_program import DocumentPart
 
 
 class SwimCoachTurnRequest(DocumentPart):
+    intent: Literal["dialogue", "parse"] = "dialogue"
     message: Annotated[StrictStr, Field(min_length=1, max_length=10000)]
     import_id: UUID
     expected_revision: Annotated[StrictInt, Field(ge=0)]

@@ -40,8 +40,23 @@ def _coverage(result: SwimSeriesFact) -> tuple[int, int, int]:
 
 def read_swim_series_fact(
     db: Database, cached: Any, *, activity_id: str, activity_date: str,
+    include_direct_garmin: bool = True,
 ) -> dict[str, Any] | None:
-    return _intervals_fact(db, cached) or _direct_garmin_fact(db, activity_id, activity_date)
+    fact = _intervals_fact(db, cached)
+    if fact is not None or not include_direct_garmin:
+        return fact
+    return _direct_garmin_fact(db, activity_id, activity_date)
+
+
+def has_direct_garmin_candidate(db: Database, activity_id: str, activity_date: str) -> bool:
+    """Identify a possible direct delivery using only local evidence."""
+    if garmin_swim_mcp.configured_script() is None:
+        return False
+    try:
+        provider_id, candidates = fact_delivery_candidates(db, activity_id, date.fromisoformat(activity_date))
+        return provider_id is not None and bool(candidates)
+    except (PlanningBuildPreviewError, ValueError, TypeError):
+        return False
 
 
 def _intervals_fact(db: Database, cached: Any) -> dict[str, Any] | None:

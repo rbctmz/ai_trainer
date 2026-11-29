@@ -24,7 +24,9 @@ def test_coach_shows_payment_failure_and_retains_source(web_stack):
         "source_text": "E2E: 100 м свободно", "request_id": "52762dc5-358e-4d82-a7a2-8fd1c60d3656",
     })
     page.goto(web_stack.web_base + f"/coach/swim?draft={raw['import_id']}")
-    page.get_by_role("button", name="Разобрать с Коучем", exact=True).click()
+    with page.expect_request(re.compile(r"/api/coach/swim-import(?:\?|$)")) as parse_request:
+        page.get_by_role("button", name="Разобрать с Коучем", exact=True).click()
+    assert parse_request.value.post_data_json["intent"] == "parse"
     dialogue = page.get_by_role("region", name="Диалог о программе")
     expect(dialogue.get_by_role("alert")).to_have_text(
         "На балансе провайдера ИИ недостаточно средств. Исходник сохранён."

@@ -13,6 +13,7 @@ import {
   PlanVsFact,
   PlanVsFactMatch,
   PlanVsFactStep,
+  SwimSeriesFactResponse,
 } from "@/lib/types";
 import { DrillDownHeader } from "@/components/ui/DrillDownHeader";
 import { StripBar, StripSegment } from "@/components/WorkoutStrip";
@@ -611,6 +612,7 @@ function ActivityCardModal({
   );
   const fallbackPlanVsFact = useRef(activity.plan_vs_fact);
   const [swimSeriesFact, setSwimSeriesFact] = useState<Activity["swim_series_fact"]>(null);
+  const [swimSeriesStatus, setSwimSeriesStatus] = useState<"idle" | "loading" | "unavailable">("idle");
   const [sessionId, setSessionId] = useState<string | null | undefined>(activity.session_id);
   const [sessionProjection, setSessionProjection] = useState(activity.session_projection);
   const [plannedIntervals, setPlannedIntervals] = useState<
@@ -647,13 +649,26 @@ function ActivityCardModal({
   useEffect(() => {
     let cancelled = false;
     setDetailLoading(true);
-    fetcher<{ activity: Activity }>(`/api/activities/${id}`)
+    setSwimSeriesStatus("idle");
+    fetcher<{ activity: Activity }>(`/api/activities/${id}?defer_garmin_swim=true`)
       .then((res) => {
         if (!cancelled) {
           setIntervals(res.activity.intervals ?? null);
           setPowerCurve(res.activity.power_curve ?? null);
           setPlanVsFact(res.activity.plan_vs_fact ?? null);
           setSwimSeriesFact(res.activity.swim_series_fact ?? null);
+          if (res.activity.swim_series_pending) {
+            setSwimSeriesStatus("loading");
+            void fetcher<SwimSeriesFactResponse>(`/api/activities/${id}/swim-series`)
+              .then(({ swim_series_fact }) => {
+                if (cancelled) return;
+                setSwimSeriesFact(swim_series_fact);
+                setSwimSeriesStatus(swim_series_fact ? "idle" : "unavailable");
+              })
+              .catch(() => {
+                if (!cancelled) setSwimSeriesStatus("unavailable");
+              });
+          }
           setPlannedIntervals(res.activity.planned_intervals ?? null);
           setSessionId(res.activity.session_id);
           setSessionProjection(res.activity.session_projection ?? null);
@@ -805,6 +820,11 @@ function ActivityCardModal({
         />
 
         {swimSeriesFact ? <SwimSeriesComparison fact={swimSeriesFact} /> : null}
+        {swimSeriesStatus !== "idle" ? (
+          <p role="status" className="mt-4 text-sm text-ink-soft">
+            {swimSeriesStatus === "loading" ? "Сверяем серии с Garmin…" : "Разбор серий Garmin недоступен."}
+          </p>
+        ) : null}
 
         <div className="mt-4 rounded-md border border-surface-border bg-surface p-3">
           <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">

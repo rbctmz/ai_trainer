@@ -152,7 +152,7 @@ class OpenAICompatibleToolsMixin:
     def supports_native_tools(self) -> bool:
         return True
 
-    def chat_completion_extra_body(self) -> Optional[Dict[str, Any]]:
+    def chat_completion_extra_body(self, *, require_tool: bool = False) -> Optional[Dict[str, Any]]:
         """Provider-specific `extra_body` for chat.completions requests.
 
         Providers differ here — DeepSeek needs its thinking control (issue #558)
@@ -215,6 +215,8 @@ class OpenAICompatibleToolsMixin:
         messages: List[Dict[str, Any]],
         tools: List[Dict[str, Any]],
         system_prompt: str = "",
+        *,
+        require_tool: bool = False,
     ) -> Dict[str, Any]:
         if not getattr(self, "client", None):
             return {"text": f"{type(self).__name__}: клиент не настроен", "tool_calls": []}
@@ -231,7 +233,7 @@ class OpenAICompatibleToolsMixin:
             # Tool selection/arguments must be deterministic (issue #440).
             "temperature": self.settings.AI_TOOLS_TEMPERATURE,
         }
-        extra_body = self.chat_completion_extra_body()
+        extra_body = self.chat_completion_extra_body(require_tool=require_tool)
         if extra_body:
             request["extra_body"] = extra_body
         payload = [
@@ -247,6 +249,8 @@ class OpenAICompatibleToolsMixin:
         ]
         if payload:
             request["tools"] = payload
+            if require_tool:
+                request["tool_choice"] = "required"
 
         try:
             response = self.client.chat.completions.create(**request)
@@ -554,6 +558,8 @@ class AnthropicProvider(AIProvider):
 class DeepSeekProvider(OpenAICompatibleToolsMixin, AIProvider):
     """Провайдер DeepSeek через OpenAI-совместимый API."""
 
+    supports_required_tool_choice = True
+
     def __init__(
         self,
         api_key: Optional[str] = None,
@@ -576,7 +582,7 @@ class DeepSeekProvider(OpenAICompatibleToolsMixin, AIProvider):
             except Exception as e:
                 print(f"Ошибка инициализации DeepSeek: {e}")
 
-    def chat_completion_extra_body(self) -> Optional[Dict[str, Any]]:
+    def chat_completion_extra_body(self, *, require_tool: bool = False) -> Optional[Dict[str, Any]]:
         """Disable DeepSeek thinking unless AI_DEEPSEEK_THINKING is enabled.
 
         Thinking mode ignores `temperature`, so leaving it on would also defeat
@@ -584,7 +590,7 @@ class DeepSeekProvider(OpenAICompatibleToolsMixin, AIProvider):
         billed from the answer budget (issue #558). Stub settings without the
         flag get the same non-thinking behaviour as production defaults.
         """
-        if getattr(self.settings, "AI_DEEPSEEK_THINKING", False):
+        if not require_tool and getattr(self.settings, "AI_DEEPSEEK_THINKING", False):
             return None
         return dict(_DEEPSEEK_THINKING_DISABLED)
 
@@ -684,6 +690,8 @@ class DeepSeekResponsesToolsMixin:
     же контракт {text, tool_calls}, что и остальные нативные провайдеры (#190).
     """
 
+    supports_required_tool_choice = True
+
     def supports_native_tools(self) -> bool:
         return True
 
@@ -705,6 +713,8 @@ class DeepSeekResponsesToolsMixin:
         messages: List[Dict[str, Any]],
         tools: List[Dict[str, Any]],
         system_prompt: str = "",
+        *,
+        require_tool: bool = False,
     ) -> Dict[str, Any]:
         if not getattr(self, "client", None):
             return {"text": f"{type(self).__name__}: клиент не настроен", "tool_calls": []}
@@ -717,7 +727,9 @@ class DeepSeekResponsesToolsMixin:
             # Tool selection/arguments must be deterministic (issue #440).
             "temperature": self.settings.AI_TOOLS_TEMPERATURE,
         }
-        reasoning_control = self.responses_reasoning_control()
+        reasoning_control = (
+            dict(_DEEPSEEK_REASONING_NONE) if require_tool else self.responses_reasoning_control()
+        )
         if reasoning_control:
             request["reasoning"] = reasoning_control
         payload = [
@@ -731,6 +743,8 @@ class DeepSeekResponsesToolsMixin:
         ]
         if payload:
             request["tools"] = payload
+            if require_tool:
+                request["tool_choice"] = "required"
 
         try:
             response = self.client.responses.create(**request)
@@ -791,6 +805,11 @@ def responses_output_to_result(output_items: Any) -> Dict[str, Any]:
             text_parts.append(_message_text_from_content_parts(_item_value(item, "content")))
         elif item_type == "function_call":
             arguments = _item_value(item, "arguments") or {}
+            if isinstance(arguments, str):
+                try:
+                    arguments = json.loads(arguments)
+                except ValueError:
+                    arguments = {}
             if not isinstance(arguments, dict):
                 arguments = {}
             tool_calls.append(
