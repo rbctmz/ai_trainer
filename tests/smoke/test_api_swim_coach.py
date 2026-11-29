@@ -669,3 +669,61 @@ def test_parse_button_does_not_start_provider_for_an_existing_structure(setup, m
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "swim_coach_already_parsed"
     assert drafts.get_draft(db, drafted["import_id"])["revision"] == drafted["revision"]
+
+
+@pytest.mark.parametrize(
+    "environment, pool_length, extra_argument",
+    [("pool", None, False), ("open_water", 25, False), ("pool", None, True)],
+)
+def test_parse_button_clarifies_inconsistent_workout_context(
+    setup, monkeypatch, environment, pool_length, extra_argument,
+):
+    client, db, _ = setup
+    empty = capture(db)
+    raw = content()
+    raw["workouts"][0].update(environment=environment, pool_length_meters=pool_length)
+    arguments = {"content": raw}
+    if extra_argument:
+        arguments["unexpected_argument"] = True
+
+    class RequiredToolProvider(Provider):
+        supports_required_tool_choice = True
+
+        def generate_with_tools(self, messages, tools, system_prompt="", *, require_tool=False):
+            assert require_tool
+            return super().generate_with_tools(messages, tools, system_prompt)
+
+    provider = RequiredToolProvider([call("parse_swim_import", arguments)])
+    monkeypatch.setattr(coach, "resolve_provider", lambda _: provider)
+
+    response = client.post("/api/coach/swim-import", json=request(empty, intent="parse"))
+    out = events(response)
+    update = next(event for event in out if event["type"] == "swim_import")
+    parse_event = next(event for event in out if event["type"] == "tool_call")
+    answer = next(event["content"] for event in out if event["type"] == "token")
+    assert parse_event["status"] == "error"
+    assert update["revision"] == 0 and update["readback_status"] == "current"
+    assert drafts.get_draft(db, empty["import_id"]) == empty
+    assert len(provider.calls) == 1
+    if extra_argument:
+        assert (update["status"], update["code"]) == ("error", "swim_coach_tool_failed")
+        assert "длину дорожки" not in answer
+    else:
+        assert (update["status"], update["code"]) == ("unparsed", None)
+        assert "открытая вода" in answer
+        assert "длину дорожки" in answer
+        assert "Запрос Коучу" in answer
+    assert "pool_length_meters" in provider.calls[0][2]
+
+    if environment == "pool" and not extra_argument:
+        raw["workouts"][0]["pool_length_meters"] = 25
+        clarified = Provider([call("parse_swim_import", {"content": raw})])
+        monkeypatch.setattr(coach, "resolve_provider", lambda _: clarified)
+        chat_id = next(event["chat_id"] for event in out if event["type"] == "done")
+        reply = request(empty, chat_id=chat_id, message="Бассейн, дорожка 25 метров.")
+        follow_up = events(client.post("/api/coach/swim-import", json=reply))
+        result = next(event for event in follow_up if event["type"] == "swim_import")
+        assert result["status"] == "draft" and result["revision"] == 1
+        assert clarified.calls[0][0][-2]["content"] == answer
+        current = drafts.get_draft(db, empty["import_id"])
+        assert current["document"]["workouts"][0]["pool_length_meters"] == 25
