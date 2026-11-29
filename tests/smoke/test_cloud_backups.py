@@ -192,6 +192,71 @@ def test_raw_write_gets_fresh_snapshot_before_hourly_send(tmp_path):
         assert conn.execute('SELECT duration_minutes FROM activities').fetchone()[0] == 42
 
 
+@pytest.mark.parametrize('stalled_phase', ['copy_sqlite', '_retain'])
+def test_cloud_upload_after_local_worker_timeout(tmp_path, monkeypatch, stalled_phase):
+    import os
+    import subprocess
+    import sys
+    from scripts.scratch_pytest import child_environment
+
+    cloud = module()
+    config, _data, source, root = fixture_config(tmp_path)
+    fake = FakeTransport(tmp_path / 'fake-remote')
+    first = run(config, source, root, fake)
+    assert first['state'] == 'ready'
+    previous = cloud.snapshots.read_snapshot_status(source, root)
+    fake.calls.clear()
+    with sqlite3.connect(source) as conn:
+        conn.execute('UPDATE activities SET duration_minutes=42')
+    conn.close()
+
+    native = subprocess.Popen
+    stall_worker = '''
+import sys
+import time
+from services import automatic_snapshots as core
+
+def stall(*args, **kwargs):
+    time.sleep(30)
+
+setattr(core, sys.argv.pop(1), stall)
+core._main()
+'''
+
+    def stall_snapshot_worker(args, **kwargs):
+        if args[1:] == ['-m', cloud.snapshots.__name__, '--worker']:
+            args = [sys.executable, '-c', stall_worker, stalled_phase, '--worker']
+            kwargs['env'] = child_environment(os.environ)
+        return native(args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cloud.snapshots.subprocess, 'Popen', stall_snapshot_worker)
+        patch.setattr(cloud.snapshots, 'DEADLINE_SECONDS', 2.0)
+        result = run(config, source, root, fake)
+
+    local = cloud.snapshots.read_snapshot_status(source, root)
+    if stalled_phase == 'copy_sqlite':
+        assert local['state'] == 'degraded' and local['reason_code'] == 'backup_timeout'
+        assert local['last_snapshot_id'] == previous['last_snapshot_id']
+        assert result['reason_code'] == 'cloud_local_backup_unavailable'
+        assert result['last_verified_at'] == first['last_verified_at']
+        assert fake.calls == []
+    else:
+        assert local['state'] == 'ready' and local['reason_code'] == 'backup_retention_failed'
+        assert local['last_snapshot_id'] != previous['last_snapshot_id']
+        assert result['state'] == 'ready' and result['last_covered_check_at'] == local['last_checked_at']
+        assert fake.calls[:3] == ['repository', 'backup', ('restore', REMOTE_ID)]
+        manifest = json.loads((fake.remote / 'manifest.json').read_text())
+        assert manifest['snapshot_id'] == local['last_snapshot_id']
+        with sqlite3.connect(fake.remote / 'snapshot.db') as conn:
+            assert conn.execute('SELECT duration_minutes FROM activities').fetchone()[0] == 42
+
+        retried = cloud.snapshots.check_snapshot(source, root, 'retry')
+        assert retried['reason_code'] is None
+        assert retried['last_snapshot_id'] == local['last_snapshot_id']
+    assert not list(root.glob('.attempt-*'))
+
+
 @pytest.mark.parametrize('failure,reason', [('backup', 'cloud_network_failed'), ('restore', 'cloud_auth_failed'),
                                           ('corrupt', 'cloud_snapshot_invalid')])
 def test_failed_upload_or_readback_preserves_verified_receipt_and_source(tmp_path, failure, reason):
