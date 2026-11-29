@@ -1,5 +1,11 @@
 {
   "endpoints": {
+    "/api/activities/{id}/swim-series": {
+      "interface": "SwimSeriesFactResponse",
+      "scenarios": [
+        {"state": "demo", "expect": 200, "path_params": {"id": "first_swim_activity_id"}}
+      ]
+    },
     "/api/dashboard/summary": {
       "interface": "DashboardResponse",
       "scenarios": [

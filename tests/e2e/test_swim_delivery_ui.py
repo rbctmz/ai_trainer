@@ -164,8 +164,18 @@ def test_garmin_direct_shows_groups_and_retains_calendar_receipt(web_stack):
             "duration_minutes": 2.5, "distance_km": 0.1, "tss": 71,
         }, "garmin")
         db.write_provider_activity(activity.canonical, activity.link(), primary_source="garmin")
+        held_series = []
+        page.route("**/api/activities/987654/swim-series*", lambda route: held_series.append(route))
         page.goto(f"{web_stack.web_base}/activities")
         page.get_by_role("row").filter(has=page.get_by_text("71", exact=True)).click()
+        sync_status = page.get_by_role("status").filter(has_text="Сверяем серии с Garmin")
+        expect(sync_status).to_be_visible()
+        expect(page.get_by_text("Загружаем интервалы…", exact=True)).to_have_count(0)
+        expect(page.get_by_text("Структура тренировки", exact=True)).to_be_visible()
+        assert len(held_series) == 1
+        if screenshot := os.environ.get("AI_TRAINER_GARMIN_SERIES_LOADING_SCREENSHOT"):
+            page.screenshot(path=screenshot)
+        held_series[0].continue_()
         fact = page.get_by_role("region", name="Серии по заданию тренера")
         expect(fact).to_contain_text("Круги Garmin")
         expect(fact).to_contain_text("Сопоставлено 2 из 3 отрезков")

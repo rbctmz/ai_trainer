@@ -1,9 +1,9 @@
 {
   "meta": {
     "source": "web/lib/types.ts",
-    "source_sha256": "e2b0288e358526e5a990d789dfbf086322fcc783c1e64410cff45e6ef89b9a9e",
+    "source_sha256": "fae8d0fa0a01a2adfa16c9386347f23fe89a71f689e19920f2a356d1e5d9a758",
     "registry": "tests/contracts/registry.json",
-    "registry_sha256": "81ecf6eb48e654f3cfe7e266743e32776bd7b0df1082a6f0e2700522ed5dd2f4"
+    "registry_sha256": "b8153a033a73f5d73be78e10f4603d16dace9e1138b5ed91ff9dfb195c9dcad0"
   },
   "roots": [
     "ActivitiesResponse",
@@ -47,6 +47,7 @@
     "SwimImportListResponse",
     "SwimProgramListResponse",
     "SwimProgramPreviewResponse",
+    "SwimSeriesFactResponse",
     "SyncJobResponse",
     "SyncProvidersResponse",
     "TargetPreview",
@@ -712,6 +713,23 @@
             "items": null,
             "fields": null,
             "ref": "SwimSeriesFact",
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "swim_series_pending": {
+          "optional": true,
+          "spec": {
+            "kinds": [
+              "boolean"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
             "wildcard": false,
             "variants": null,
             "record_values": null,
@@ -39679,6 +39697,39 @@
             "items": null,
             "fields": null,
             "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        }
+      },
+      "ref": null,
+      "wildcard": false,
+      "variants": null,
+      "record_values": null,
+      "array_length": null
+    },
+    "SwimSeriesFactResponse": {
+      "kinds": [
+        "object"
+      ],
+      "literals": [],
+      "widened": false,
+      "items": null,
+      "fields": {
+        "swim_series_fact": {
+          "optional": false,
+          "spec": {
+            "kinds": [
+              "null",
+              "object"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": "SwimSeriesFact",
             "wildcard": false,
             "variants": null,
             "record_values": null,

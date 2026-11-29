@@ -34,7 +34,7 @@ from services.activity_plan_comparison import (
     compare_local_structure, local_planned_intervals,
 )
 from services.best_efforts import fetch_activity_power_curve
-from services.swim_series_fact import read_swim_series_fact
+from services.swim_series_fact import has_direct_garmin_candidate, read_swim_series_fact
 from utils.product_semantics import format_date_label, normalize_sport_key, sport_label
 
 router = APIRouter(prefix="/api/activities", tags=["activities"])
@@ -241,10 +241,26 @@ class CoachNotesRequest(BaseModel):
     source: str = "coach"
 
 
+@router.get("/{activity_id}/swim-series")
+def get_swim_series(
+    activity_id: str,
+    db: Database = Depends(get_database),
+) -> dict[str, Any]:
+    row = db.get_activity(activity_id)
+    if row is None or normalize_sport_key(row.get("sport")) != "swim":
+        raise HTTPException(status_code=404, detail="Swim activity not found")
+    fact = read_swim_series_fact(
+        db, db.get_activity_intervals(activity_id), activity_id=activity_id, activity_date=_base_item(row)["date"],
+    )
+    return {"swim_series_fact": fact}
+
+
 @router.get("/{activity_id}")
 def get_activity_card(
     activity_id: str,
     db: Database = Depends(get_database),
+    *,
+    defer_garmin_swim: bool = False,
 ) -> dict[str, Any]:
     row = db.get_activity(activity_id)
     if row is None:
@@ -264,7 +280,11 @@ def get_activity_card(
     if item["sport"] == "swim":
         item["swim_series_fact"] = read_swim_series_fact(
             db, item["intervals"], activity_id=activity_id, activity_date=item["date"],
+            include_direct_garmin=not defer_garmin_swim,
         )
+        if (defer_garmin_swim and item["swim_series_fact"] is None
+                and has_direct_garmin_candidate(db, activity_id, item["date"])):
+            item["swim_series_pending"] = True
     item["power_curve"] = fetch_activity_power_curve(db, activity_id)
     planned_match = db.get_plan_actual_match_for_activity(activity_id)
     item["session_id"] = None
