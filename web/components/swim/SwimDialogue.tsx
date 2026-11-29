@@ -38,7 +38,7 @@ export function SwimDialogue({ draft, busy, onStart, onFinish }: {
     catch { /* The server still retains source and draft. */ }
   }, [ready, bufferKey, message, chatId, lines]);
 
-  async function send(text: string) {
+  async function send(text: string, intent: "dialogue" | "parse" = "dialogue") {
     if (busy || !ready || !text.trim()) return;
     onStart();
     setError("");
@@ -50,7 +50,7 @@ export function SwimDialogue({ draft, busy, onStart, onFinish }: {
     let failure: string | null = null;
     let unavailable = false;
     try {
-      await streamSwimCoach({ message: text, import_id: draft.import_id,
+      await streamSwimCoach({ message: text, intent, import_id: draft.import_id,
         expected_revision: draft.revision, request_id: crypto.randomUUID(), chat_id: chatId,
       }, (event: SwimCoachEvent) => {
         if (event.type === "meta") setChatId(event.chat_id);
@@ -80,7 +80,7 @@ export function SwimDialogue({ draft, busy, onStart, onFinish }: {
   return <section className={panel} aria-label="Диалог о программе">
     <h2 className="text-lg font-semibold text-ink">Разобрать с Коучем</h2>
     <p className="mt-1 text-sm text-ink-soft">Коуч уточняет и меняет черновик. Сохранение программы подтверждаете вы после предпросмотра.</p>
-    {!draft.document ? <button type="button" disabled={!ready || busy} className={`${primary} mt-3`} onClick={() => void send("Разбери весь сохранённый исходник тренера. Неясные места оставь вопросами; сохрани все тренировки и серии.")}>Разобрать с Коучем</button> : null}
+    {!draft.document ? <button type="button" disabled={!ready || busy} className={`${primary} mt-3`} onClick={() => void send("Разбери сохранённый исходник тренера в черновик. Перенеси все тренировки и серии. Неясные места оставь вопросами.", "parse")}>Разобрать с Коучем</button> : null}
     {lines.length ? <div className="mt-4 space-y-3" aria-label="История разбора">{lines.map((line, index) => <div key={index} className="min-w-0 rounded-lg bg-surface-muted p-3"><p className="text-sm font-medium text-ink">{line.role === "user" ? "Вы" : "Коуч"}</p><p role={line.error ? "alert" : undefined} className="mt-1 whitespace-pre-wrap break-words text-sm text-ink-soft">{line.text}</p></div>)}</div> : null}
     {progress ? <p role="status" className="mt-3 text-sm text-ink-soft">{progress}</p> : null}
     {error ? <p role="alert" className="mt-3 text-sm border-l-2 border-tone-warning pl-3 text-ink">{error}</p> : null}

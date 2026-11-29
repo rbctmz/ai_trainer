@@ -248,6 +248,7 @@ export interface Activity {
   planned_intervals?: PlanVsFactStep[] | null;
   plan_vs_fact?: PlanVsFact | null;
   swim_series_fact?: SwimSeriesFact | null;
+  swim_series_pending?: boolean;
   group_kind?: "multisport";
   group_label?: string;
   segments?: Activity[];
@@ -342,6 +343,10 @@ export interface SwimSeriesFact {
   unassigned_observations: number;
   steps: SwimSeriesFactStep[];
   rounds: { rounds: SwimSeriesFactRound[]; pace_spread_seconds_per_100m: number | null }[];
+}
+
+export interface SwimSeriesFactResponse {
+  swim_series_fact: SwimSeriesFact | null;
 }
 
 export interface ActivityPowerPeak {
@@ -3311,6 +3316,7 @@ export interface SwimImportPreviewResponse {
 
 // M2C (#771): import-only Coach authority; an update is always a draft.
 export interface SwimCoachTurnRequest {
+  intent?: "dialogue" | "parse";
   message: string;
   import_id: string;
   expected_revision: number;

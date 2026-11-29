@@ -225,9 +225,20 @@ def test_card_joins_direct_delivery_through_exact_garmin_workout_id(
     app.include_router(router)
     app.dependency_overrides[get_database] = lambda: db
     with TestClient(app) as client:
+        quick = client.get("/api/activities/4321?defer_garmin_swim=true")
+        assert quick.status_code == 200
+        assert reads == []
+        assert quick.json()["activity"]["swim_series_pending"] is True
+        assert quick.json()["activity"]["swim_series_fact"] is None
+        deferred = client.get("/api/activities/4321/swim-series")
+        assert deferred.status_code == 200
+        deferred_reads = list(reads)
+        reads.clear()
         response = client.get("/api/activities/4321")
     assert response.status_code == 200
     fact = response.json()["activity"]["swim_series_fact"]
+    assert deferred.json()["swim_series_fact"] == fact
+    assert deferred_reads == reads
     if associated_workout_id == 999:
         assert fact is None
         assert reads == ["get_activity"]

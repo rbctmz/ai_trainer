@@ -444,6 +444,7 @@ def run_native_tool_loop(
     max_rounds: int = 2,
     system_prompt_override: str | None = None,
     raise_provider_errors: bool = False,
+    required_first_tool_names: frozenset[str] | None = None,
 ) -> tuple[str, list[Dict[str, Any]]]:
     """Нативный цикл инструментов (Issue #190).
 
@@ -475,11 +476,20 @@ def run_native_tool_loop(
     final_text = ""
     tool_results: list[Dict[str, Any]] = []
     for _round in range(max(1, int(max_rounds))):
-        outcome = provider.generate_with_tools(messages, schemas, system_prompt=system_prompt) or {}
+        required = required_first_tool_names if _round == 0 else None
+        if required is not None:
+            offered = [schema for schema in schemas if schema["name"] in required]
+            outcome = provider.generate_with_tools(
+                messages, offered, system_prompt=system_prompt, require_tool=True,
+            ) or {}
+        else:
+            outcome = provider.generate_with_tools(messages, schemas, system_prompt=system_prompt) or {}
         if raise_provider_errors and outcome.get("provider_error"):
             raise NativeToolProviderError(outcome["provider_error"], tool_results)
         final_text = str(outcome.get("text") or "")
         calls = [call for call in list(outcome.get("tool_calls") or []) if call]
+        if required is not None and any(call.get("name") not in required for call in calls):
+            raise NativeToolProviderError("unexpected_tool", tool_results)
         if not calls:
             break
         messages.append(

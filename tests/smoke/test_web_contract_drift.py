@@ -186,6 +186,11 @@ def _resolve_param(db: Database, client: TestClient, source: str) -> str:
         rows = db.get_activities(days=90)
         assert rows, "first_activity_id: в состоянии нет активностей"
         return str(rows[0]["activity_id"])
+    if source == "first_swim_activity_id":
+        response = client.get("/api/activities?days=90")
+        assert response.status_code == 200, response.text
+        swim = next(row for row in response.json()["items"] if row["sport"] == "swim")
+        return str(swim["activity_id"])
     if source == "first_feedback_session_id":
         response = client.get("/api/session-feedback/prompts")
         prompts = response.json().get("prompts") if response.status_code == 200 else None

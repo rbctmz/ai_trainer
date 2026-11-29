@@ -24,6 +24,8 @@ LABELS = {
     "unsupported": "Недоступное действие",
 }
 
+INITIAL_PARSE_TOOLS = frozenset({"parse_swim_import", "ask_swim_import_question"})
+
 PROVIDER_ERRORS = {
     "swim_coach_provider_payment_required": "На балансе провайдера ИИ недостаточно средств.",
     "swim_coach_provider_failed": "Провайдер ИИ не смог обработать запрос.",
@@ -62,6 +64,8 @@ def prepare_turn(
         )
     except drafts.SwimImportError as exc:
         raise SwimCoachTurnError(exc.code, exc.status, request) from exc
+    if request.intent == "parse" and tools.initial["document"] is not None:
+        raise SwimCoachTurnError("swim_coach_already_parsed", 409, request)
     try:
         provider = provider_resolver(request.provider)
         if provider is None:
@@ -111,6 +115,11 @@ def _stream_turn(
     yield _event(type="meta", chat_id=chat_id, import_id=request.import_id)
     code = None
     results = []
+    required_tools = (
+        INITIAL_PARSE_TOOLS
+        if request.intent == "parse" and getattr(provider, "supports_required_tool_choice", False) is True
+        else None
+    )
     try:
         # Free-form model text is deliberately not a completion/status receipt.
         _untrusted_text, results = run_native_tool_loop(
@@ -119,7 +128,8 @@ def _stream_turn(
             request.message,
             history,
             lambda _name, data: canonical_json(data),
-            max_rounds=2,
+            max_rounds=1 if required_tools is not None else 2,
+            required_first_tool_names=required_tools,
             system_prompt_override=tools.system_prompt(),
             raise_provider_errors=True,
         )

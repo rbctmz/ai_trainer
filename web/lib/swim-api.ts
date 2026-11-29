@@ -12,6 +12,7 @@ export function swimError(error: unknown): string {
     swim_coach_provider_unavailable: "Коуч сейчас недоступен. Исходник сохранён; структуру можно создать вручную.",
     swim_coach_native_required: "Этот провайдер не поддерживает разбор программы. Исходник сохранён; можно создать структуру вручную.",
     swim_coach_unverified_claim: "Коуч сообщил неподтверждённый результат. Проверьте актуальный черновик.",
+    swim_coach_already_parsed: "Черновик уже разобран. Откройте его для правок.",
     swim_coach_no_change: "Разбор или правка не выполнены. Проверьте исходник или уточните запрос.",
     swim_import_invalid_document: "Проверьте поля структуры и привязки к исходнику.",
     swim_import_invalid_request: "Проверьте введённые значения.",
