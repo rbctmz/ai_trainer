@@ -1231,3 +1231,25 @@ After a fast-forward to `96c2d08`, the local Coach page and draft endpoint
 returned HTTP 200. The retained source was present at revision 0 and the
 draft had no document. The owner-authorized DeepSeek retry before this PR
 confirmed argument rejection. The post-merge verification used reads only.
+
+## Class B Post-Merge Record — PR #807 / issue #806 (2026-11-29)
+
+[PR #807](https://github.com/rbctmz/ai_trainer/pull/807) merged as `7344577`
+at 19:29:30 UTC. PR cycle time was 37m 19s. Calendar lead time for
+[#806](https://github.com/rbctmz/ai_trainer/issues/806) was 40m 12s.
+GitHub closed the issue on merge.
+
+One native review of `c8c55c5` found no issues and left no open threads.
+The owner accepted that head. GitHub reported CLEAN before the SHA-bound
+merge. [Native review](https://github.com/rbctmz/ai_trainer/pull/807#issuecomment-7261165528)
+
+The app log identified an inconsistent swim environment and lane length.
+Offline tests covered a missing pool length, an unexpected length for
+open water, mixed validation errors, and a reply in the same chat that
+saved a valid new draft revision. All 117 focused tests passed, as did
+Ruff and contract freshness. GitHub CI and secret scan passed.
+[CI](https://github.com/rbctmz/ai_trainer/actions/runs/46297655138)
+
+The local Coach page and draft endpoint returned HTTP 200 after the update
+to `7344577`. The retained source was still at revision 0. The post-merge
+check used reads only. The live parse result on that source remains pending.
