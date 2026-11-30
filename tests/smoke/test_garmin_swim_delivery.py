@@ -20,13 +20,14 @@ from tests.swim_delivery_fixtures import GarminSandbox, IntervalsSandbox, garmin
 
 
 @pytest.fixture
-def delivery(tmp_path, monkeypatch):
+def delivery(tmp_path, monkeypatch, request):
     fake = GarminSandbox()
     monkeypatch.setattr(Settings, "ACCEPTANCE_MODE", False)
     monkeypatch.setattr(garmin_swim_mcp, "configured_script", lambda: Path("fake"))
     monkeypatch.setattr(garmin_swim_mcp, "call", fake.call)
     db = legacy_db(tmp_path, monkeypatch, start=TODAY)
-    saved = confirm_preview(db, create_preview(db, garmin_repeat_program(), base_revision=0)["preview_id"])
+    program = garmin_repeat_program(open_rests=getattr(request, "param", False))
+    saved = confirm_preview(db, create_preview(db, program, base_revision=0)["preview_id"])
     check = preview_calendar(db, SwimCalendarRequest.model_validate({
         "request_id": str(uuid4()), "expected_checkpoint_id": db.get_current_planning_checkpoint()["id"],
         "operation": {"kind": "place", "program_id": saved["program_id"],
@@ -48,14 +49,14 @@ def test_keeps_native_groups_and_leaf_fields_without_changing_source():
     assert doc == validate_program_document(raw)
 
 
-@pytest.mark.parametrize(("mutation", "reason"), [("open_rest", "garmin_unsupported_rest"),
+@pytest.mark.parametrize(("mutation", "reason"), [("approximate_rest", "garmin_unsupported_rest"),
     ("unspecified_last_rest", "garmin_last_rest_unspecified"), ("second_equipment", "garmin_unsupported_equipment"),
     ("long_cue", "garmin_cue_too_long")])
 def test_unrepresentable_steps_have_specific_errors(mutation, reason):
     raw = garmin_repeat_program()
     group = raw["workouts"][0]["steps"][0]
-    if mutation == "open_rest":
-        group["steps"][1].update(mode="open", seconds=None)
+    if mutation == "approximate_rest":
+        group["steps"][1].update(mode="approximate")
     elif mutation == "unspecified_last_rest":
         group["last_rest"] = "unspecified"
     elif mutation == "second_equipment":
@@ -67,6 +68,35 @@ def test_unrepresentable_steps_have_specific_errors(mutation, reason):
     assert raised.value.code == reason
 
 
+@pytest.mark.parametrize("delivery", [True], indirect=True)
+def test_lap_preview_requires_gateway_to_preserve_open_rests(delivery):
+    db, assignment, checkpoint, fake = delivery
+    for unsupported_count in (None, 1, True):
+        fake.lap_rest_count = unsupported_count
+        with pytest.raises(PlanningBuildPreviewError) as error:
+            garmin_swim_delivery.preview_garmin_swim(db, uuid4(), assignment, checkpoint)
+        assert error.value.code == "garmin_swim_lap_unavailable"
+    fake.lap_rest_count = 2
+    request = uuid4()
+    preview = garmin_swim_delivery.preview_garmin_swim(db, request, assignment, checkpoint)
+    first, group, between, _ = preview["steps"]
+    assert first == {"type": "rest", "until_lap_press": True, "description": ""}
+    assert between == {"type": "rest", "until_lap_press": True, "description": "Спокойно\nВыдохи 3"}
+    assert group["steps"][-1] == {"type": "rest", "duration_seconds": 30, "description": "Synthetic rest"}
+    assert group["skip_last_rest"] is True
+    assert (preview["lap_rest_count"], preview["fixed_rest_count"], preview["fixed_rest_seconds"]) == (2, 1, 30)
+    assert "send_swim_workout" not in fake.calls
+    fake.reject_lap_draft_read = True
+    with pytest.raises(PlanningBuildPreviewError) as error:
+        garmin_swim_delivery.confirm_garmin_swim(db, request, demo=False)
+    assert error.value.code == "garmin_swim_lap_unavailable"
+    assert error.value.status == 409
+    assert "send_swim_workout" not in fake.calls
+    fake.reject_lap_draft_read = False
+    assert garmin_swim_delivery.confirm_garmin_swim(db, request, demo=False)["status"] == "scheduled"
+    assert fake.calls.count("send_swim_workout") == 1
+
+
 def test_pins_assignment_and_replays_exact_receipt_without_second_send(delivery):
     db, assignment, checkpoint, fake = delivery
     request = uuid4()
@@ -74,6 +104,7 @@ def test_pins_assignment_and_replays_exact_receipt_without_second_send(delivery)
     assert preview == garmin_swim_delivery.preview_garmin_swim(db, request, assignment, checkpoint)
     assert fake.calls == ["preview_swim_workout"]
     assert (preview["distance_meters"], preview["fixed_rest_count"]) == (75, 1)
+    assert preview["lap_rest_count"] == 0
     assert preview["assignment"]["program_revision"] == 1
     assert preview["schedule_date"] == "2026-10-17"
     other = swim_delivery.preview_swim_delivery(db, uuid4(), assignment, checkpoint)
