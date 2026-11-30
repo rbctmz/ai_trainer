@@ -11,8 +11,9 @@ import { ManualStructure } from "./ManualStructure";
 import { DraftEditor } from "./DraftEditor";
 import type { EditTarget } from "./DraftEditor";
 import { SourceCoverage } from "./SourceCoverage";
-import { ResponsiveDisclosure } from "./ResponsiveDisclosure";
 import { button, panel, primary } from "./styles";
+
+const secondaryAction = "min-h-11 rounded-lg px-2 text-sm font-medium text-ink-soft underline-offset-4 hover:text-ink hover:underline focus:outline-none focus:ring-2 focus:ring-accent disabled:opacity-50";
 
 export function DraftWorkspace({ draft, reload, onSaved, readError = false }: {
   draft: SwimImportDraftResponse; reload: () => Promise<void>;
@@ -28,7 +29,11 @@ export function DraftWorkspace({ draft, reload, onSaved, readError = false }: {
   const [editing, setEditing] = useState<EditTarget | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
   const [editorReady, setEditorReady] = useState(false);
+  const [coachOpen, setCoachOpen] = useState(!draft.document);
   const editTrigger = useRef<HTMLElement | null>(null);
+  const previewTrigger = useRef<HTMLButtonElement>(null);
+  const previewHeading = useRef<HTMLHeadingElement>(null);
+  const coachHeading = useRef<HTMLElement>(null);
   const editKey = `swim-editor-target-${isDemo() ? "demo" : "real"}-${draft.import_id}`;
   useEffect(() => {
     try {
@@ -43,12 +48,24 @@ export function DraftWorkspace({ draft, reload, onSaved, readError = false }: {
     catch { setError("Буфер правки недоступен. Не закрывайте страницу с незаписанными изменениями."); }
   }, [editing, editorReady, editKey]);
   useEffect(() => { setPreview(null); setAmbiguous(false); }, [draft.revision]);
+  useEffect(() => {
+    if (preview) previewHeading.current?.focus();
+  }, [preview]);
   function edit(target: EditTarget) {
     if (busy || needsRead || editing !== null) return;
     editTrigger.current = document.activeElement as HTMLElement | null;
     setEditing(target); setPreview(null);
   }
   function closeEditor() { setEditing(null); requestAnimationFrame(() => editTrigger.current?.focus()); }
+  function openCoach() {
+    setCoachOpen(true);
+    requestAnimationFrame(() => coachHeading.current?.focus());
+  }
+  function closePreview() {
+    setPreview(null);
+    setAmbiguous(false);
+    requestAnimationFrame(() => previewTrigger.current?.focus());
+  }
 
   async function refresh() {
     try { await reload(); setNeedsRead(false); setError(""); }
@@ -89,24 +106,42 @@ export function DraftWorkspace({ draft, reload, onSaved, readError = false }: {
       <p role="status" className="mt-1 text-sm text-ink-soft">Источник сохранён · {draft.document ? "Черновик программы" : "Структура ещё не разобрана"}</p>
       {!preview && draft.document && draft.summary ? <ProgramSummary document={draft.document} summary={draft.summary} inline /> : null}
       <div className="mt-3 flex flex-wrap gap-2">
-        <button type="button" className={primary} disabled={!editorReady || busy || needsRead || !draft.document || preview !== null || editing !== null || manualOpen} onClick={() => void prepare()}>Подготовить предпросмотр</button>
-        <button type="button" className={button} disabled={busy} onClick={() => void refresh()}>Обновить черновик</button>
-        {draft.document ? <button type="button" className={button} disabled={busy || needsRead || preview !== null || editing !== null} onClick={() => edit({ kind: "title" })}>Изменить название программы</button> : null}
+        <button ref={previewTrigger} type="button" className={primary} disabled={!editorReady || busy || needsRead || !draft.document || preview !== null || editing !== null || manualOpen} onClick={() => void prepare()}>Подготовить предпросмотр</button>
+        {draft.document && !preview ? <button type="button" className={secondaryAction} aria-label="К диалогу в черновике" onClick={openCoach}>К диалогу</button> : null}
+        <button type="button" className={needsRead ? button : secondaryAction} aria-label="Обновить черновик" disabled={busy} onClick={() => void refresh()}>{needsRead ? "Обновить черновик" : "Обновить"}</button>
+        {draft.document && !preview ? <button type="button" className={secondaryAction} aria-label="Переименовать программу" disabled={busy || needsRead || editing !== null} onClick={() => edit({ kind: "title" })}>Переименовать</button> : null}
       </div>
       {busy ? <p role="status" className="mt-3 text-sm text-ink-soft">Ожидаем подтверждение сервера…</p> : null}
       {error ? <p role="alert" className="mt-3 text-sm border-l-2 border-tone-warning pl-3 text-ink">{error}</p> : null}
     </section>
-    {!draft.document ? <ManualStructure draft={draft} busy={busy || needsRead} onStart={() => { setBusy(true); setError(""); }} onWritten={refresh} onEnd={() => setBusy(false)} onOpenChange={setManualOpen} /> : null}
     {editing && draft.document ? <DraftEditor key={JSON.stringify(editing)} draft={draft} target={editing} busy={busy || needsRead} onStart={() => { setBusy(true); setPreview(null); setError(""); }} onWritten={refresh} onEnd={() => setBusy(false)} onClose={closeEditor} /> : null}
     {preview && preview.draft_revision === draft.revision ? <section className={`${panel} space-y-4`} aria-label="Предпросмотр сохранения">
-      <div><h2 className="text-xl font-semibold text-ink">Проверьте всю программу</h2><p className="mt-2 text-sm text-ink-soft">Будет сохранена эта версия всех тренировок. Предпросмотр действителен до {new Date(preview.expires_at).toLocaleString("ru-RU")}.</p></div>
+      <div><h2 ref={previewHeading} tabIndex={-1} className="text-xl font-semibold text-ink">Проверьте всю программу</h2><p className="mt-2 text-sm text-ink-soft">Будет сохранена эта версия всех тренировок. Предпросмотр действителен до {new Date(preview.expires_at).toLocaleString("ru-RU")}.</p></div>
       <ProgramSummary document={preview.document} summary={preview.summary} />
-      <ResponsiveDisclosure title="Сравнить с исходником"><SourceView text={preview.document.source_text} /></ResponsiveDisclosure>
+      <details className="min-w-0">
+        <summary className={`${button} cursor-pointer`}>Сравнить с исходником</summary>
+        <div className="mt-3"><SourceView text={preview.document.source_text} /></div>
+      </details>
       <ProgramStructure document={preview.document} summary={preview.summary} showSummary={false} />
-      <div className="flex flex-wrap gap-2"><button type="button" className={primary} disabled={busy || needsRead} onClick={() => void confirm()}>{ambiguous ? "Повторить подтверждение" : "Подтвердить сохранение программы"}</button><button type="button" className={button} disabled={busy} onClick={() => { setPreview(null); setAmbiguous(false); }}>{ambiguous ? "Вернуться к черновику" : "Вернуться к правкам"}</button></div>
-    </section> : <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-      <ResponsiveDisclosure title="Исходник и диалог с Коучем" initiallyOpen={!draft.document}><SourceView text={draft.source_text} /><SwimDialogue draft={draft} busy={busy || needsRead || editing !== null || manualOpen} onStart={() => { setBusy(true); setPreview(null); setError(""); }} onFinish={async () => { await refresh(); setBusy(false); }} /></ResponsiveDisclosure>
-      <div className="min-w-0 space-y-4">{draft.document && draft.summary ? <><ProgramStructure document={draft.document} summary={draft.summary} showSummary={false} editingDisabled={busy || needsRead || editing !== null} onEditNode={id => edit({ kind: "node", id })} onAddNode={id => edit({ kind: "add", id })} onEditWorkout={id => edit({ kind: "workout", id })} /><SourceCoverage draft={draft} busy={busy || needsRead || editing !== null} onStart={() => { setBusy(true); setPreview(null); setError(""); }} onWritten={refresh} onEnd={() => setBusy(false)} /></> : <div className={panel}><h2 className="text-lg font-semibold text-ink">Структура программы</h2><p className="mt-2 text-sm text-ink-soft">Разберите исходник с Коучем или задайте структуру вручную. Все тренировки будут в одном черновике.</p></div>}</div>
+      <div className="flex flex-wrap gap-2"><button type="button" className={primary} disabled={busy || needsRead} onClick={() => void confirm()}>{ambiguous ? "Повторить подтверждение" : "Подтвердить сохранение программы"}</button><button type="button" className={button} disabled={busy} onClick={closePreview}>{ambiguous ? "Вернуться к черновику" : "Вернуться к правкам"}</button></div>
+    </section> : <div className="min-w-0 space-y-4">
+      {draft.document && draft.summary ? <>
+        <SourceCoverage draft={draft} busy={busy || needsRead || editing !== null} onStart={() => { setBusy(true); setPreview(null); setError(""); }} onWritten={refresh} onEnd={() => setBusy(false)} />
+        <ProgramStructure document={draft.document} summary={draft.summary} showSummary={false} editingDisabled={busy || needsRead || editing !== null} onEditNode={id => edit({ kind: "node", id })} onAddNode={id => edit({ kind: "add", id })} onEditWorkout={id => edit({ kind: "workout", id })} />
+      </> : null}
+      <div className="grid min-w-0 items-start gap-3 lg:grid-cols-2">
+        <details className="min-w-0" open={coachOpen} onToggle={event => setCoachOpen(event.currentTarget.open)}>
+          <summary ref={coachHeading} className={`${button} cursor-pointer`}>Диалог с Коучем</summary>
+          <div className="mt-3">
+            <SwimDialogue draft={draft} busy={busy || needsRead || editing !== null || manualOpen} onStart={() => { setBusy(true); setPreview(null); setError(""); }} onFinish={async () => { await refresh(); setBusy(false); }} />
+          </div>
+        </details>
+        <details className="min-w-0" open={!draft.document}>
+          <summary className={`${button} cursor-pointer`}>Исходник тренера</summary>
+          <div className="mt-3"><SourceView text={draft.source_text} /></div>
+        </details>
+      </div>
+      {!draft.document ? <ManualStructure draft={draft} busy={busy || needsRead} onStart={() => { setBusy(true); setError(""); }} onWritten={refresh} onEnd={() => setBusy(false)} onOpenChange={setManualOpen} /> : null}
     </div>}
   </>;
 }
