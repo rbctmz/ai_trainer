@@ -103,7 +103,8 @@ def test_calendar_preview_confirm_and_receipt_reload(web_stack, width, theme):
 
 
 @pytest.mark.parametrize("web_stack", ["swim_native"], indirect=True)
-def test_garmin_direct_shows_groups_and_retains_calendar_receipt(web_stack):
+@pytest.mark.parametrize("open_rests", [False, True], ids=["timed", "lap"])
+def test_garmin_direct_shows_groups_and_retains_calendar_receipt(web_stack, open_rests):
     from data.swim_program_store import create_preview
     from services.activity_ingest import normalize_provider_activity
     from tests.swim_delivery_fixtures import garmin_repeat_program
@@ -116,7 +117,7 @@ def test_garmin_direct_shows_groups_and_retains_calendar_receipt(web_stack):
         db.clear_all_data()
         today = page.request.get(f"{api}/api/planning/cycles/current").json()["athlete_day"]
         seed_checkpoint(db, build_planning_checkpoint(plan(date.fromisoformat(today))))
-        draft = create_preview(db, garmin_repeat_program(), base_revision=0)
+        draft = create_preview(db, garmin_repeat_program(open_rests=open_rests), base_revision=0)
         program = confirm_preview(db, draft["preview_id"])
         root = f"{api}/api/planning/swim-calendar"
         response = page.request.post(f"{root}/preview", data={
@@ -140,12 +141,20 @@ def test_garmin_direct_shows_groups_and_retains_calendar_receipt(web_stack):
         expect(panel.get_by_role("list", name="Группы и шаги Garmin")).to_contain_text("2 × · последний отдых пропущен")
         expect(panel).to_contain_text("25 м · упражнение · ласты")
         expect(panel).to_contain_text("Отдых 30 с")
+        if open_rests:
+            expect(panel.get_by_text("Отдых по LAP", exact=True)).to_have_count(2)
+            expect(panel).to_contain_text("Паузы по LAP · 2")
+            expect(panel).to_contain_text("Паузы по таймеру · 1 · всего 30 с")
+            expect(panel).to_contain_text("Выдохи 3")
         assert page.request.get(state).json()["creates"] == start
         evidence = os.environ.get("AI_TRAINER_SWIM_DELIVERY_EVIDENCE")
         if evidence:
             evidence_dir = Path(evidence)
             evidence_dir.mkdir(parents=True, exist_ok=True)
-            page.screenshot(path=evidence_dir / "garmin-direct-preview.png", full_page=True)
+            if open_rests:
+                panel.screenshot(path=evidence_dir / "garmin-direct-lap-preview.png")
+            else:
+                page.screenshot(path=evidence_dir / "garmin-direct-preview.png", full_page=True)
         panel.get_by_role("button", name="Подтвердить отправку в Garmin").click()
         expect(panel).to_contain_text("Назначение в календаре Garmin не подтверждено")
         panel.get_by_role("button", name="Сверить результат Garmin").click()
@@ -158,6 +167,8 @@ def test_garmin_direct_shows_groups_and_retains_calendar_receipt(web_stack):
             "href", "https://connect.garmin.com/app/workout/123?workoutType=swimming",
         )
         assert page.request.get(state).json()["creates"] == start + 1
+        if open_rests:
+            return
 
         activity = normalize_provider_activity({
             "activity_id": "987654", "date": today, "sport": "lap_swimming",

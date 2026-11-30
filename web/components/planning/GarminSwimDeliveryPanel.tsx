@@ -15,7 +15,7 @@ const labels: Record<string, string> = {
 };
 
 function detail(step: GarminSwimLeaf) {
-  if (step.type === "rest") return `Отдых ${step.duration_seconds} с`;
+  if (step.type === "rest") return step.until_lap_press ? "Отдых по LAP" : `Отдых ${step.duration_seconds} с`;
   const tags = [step.stroke, step.drill, step.equipment].filter((value): value is string => !!value);
   return [`${step.distance_meters} м`, ...new Set(tags.map(tag => labels[tag] ?? tag))].join(" · ");
 }
@@ -107,7 +107,8 @@ export function GarminSwimDeliveryPanel({ row, checkpointId, editable }: {
     </div> : preview ? <>
       <h5 ref={draftHeading} tabIndex={-1} className="font-medium text-ink">Предпросмотр Garmin</h5>
       <p>{preview.name} · {preview.schedule_date} · бассейн {preview.pool_length_meters} м · {preview.distance_meters} м · версия {preview.assignment.program_revision}</p>
-      {preview.fixed_rest_count ? <p>Пауз: {preview.fixed_rest_count} · всего {preview.fixed_rest_seconds} с</p> : null}
+      {preview.fixed_rest_count ? <p>Паузы по таймеру · {preview.fixed_rest_count} · всего {preview.fixed_rest_seconds} с</p> : null}
+      {preview.lap_rest_count ? <p>Паузы по LAP · {preview.lap_rest_count}</p> : null}
       <ol aria-label="Группы и шаги Garmin" className="max-h-80 list-decimal space-y-2 overflow-y-auto pl-5">
         {preview.steps.map((step, index) => step.type === "repeat"
           ? <li key={index}>

@@ -86,7 +86,7 @@ def swim_delivery_state():
     return {"creates": delivery_transport.creates}
 
 
-garmin_transport = GarminSandbox()
+garmin_transport = GarminSandbox(report_open_rests=True)
 garmin_transport.defer_calendar = True
 garmin_swim_mcp.configured_script = lambda: "synthetic"
 garmin_swim_mcp.call = garmin_transport.call

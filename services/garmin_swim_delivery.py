@@ -25,7 +25,7 @@ _MESSAGES = {
     "unsupported_pool_length": "Прямая отправка поддерживает бассейн 25 или 50 м.",
     "garmin_name_too_long": "Название превышает 80 символов.",
     "garmin_cue_too_long": "Подсказка превышает 200 символов.",
-    "garmin_unsupported_rest": "Для Garmin нужен явно заданный таймер отдыха от 1 до 3600 с.",
+    "garmin_unsupported_rest": "Для Garmin задайте отдых по LAP или точный таймер от 1 до 3600 с.",
     "garmin_unsupported_effort": "Этот диапазон усилий нельзя передать в Garmin без потери.",
     "garmin_unsupported_stroke": "Для этого стиля ещё нет проверенного соответствия Garmin.",
     "garmin_unsupported_equipment": "Garmin может принять только одну поддерживаемую позицию инвентаря на шаг.",
@@ -88,6 +88,26 @@ def _unavailable() -> PlanningBuildPreviewError:
     return PlanningBuildPreviewError("garmin_swim_unavailable", "Локальная отправка в Garmin недоступна.", status=503)
 
 
+def _lap_unavailable(*, status: int = 503) -> PlanningBuildPreviewError:
+    return PlanningBuildPreviewError(
+        "garmin_swim_lap_unavailable",
+        "Для пауз по LAP нужен доступный локальный шлюз Garmin с поддержкой LAP.",
+        status=status,
+    )
+
+
+def _lap_rest_count(steps: list[dict]) -> int:
+    total = 0
+    for step in steps:
+        if step["type"] == "repeat":
+            children = step["steps"]
+            total += step["repetitions"] * sum(child.get("until_lap_press", False) for child in children)
+            total -= int(step["skip_last_rest"] and children[-1].get("until_lap_press", False))
+        else:
+            total += int(step.get("until_lap_press", False))
+    return total
+
+
 def preview_garmin_swim(db: Database, request_id: UUID, assignment_id: UUID, checkpoint_id: int) -> dict:
     if Settings.ACCEPTANCE_MODE:
         raise _unavailable()
@@ -99,10 +119,14 @@ def preview_garmin_swim(db: Database, request_id: UUID, assignment_id: UUID, che
             raise _existing_attempt()
         _check_intervals_attempt(conn, str(assignment_id))
         token, assignment, spec = _prepare(conn, assignment_id, checkpoint_id)
+    expected_lap_rests = _lap_rest_count(spec["steps"])
     try:
         draft = garmin_swim_mcp.call("preview_swim_workout", {"spec": spec})
     except garmin_swim_mcp.GarminSwimBridgeError:
-        raise _unavailable() from None
+        raise (_lap_unavailable() if expected_lap_rests else _unavailable()) from None
+    lap_rest_count = draft.get("lap_rest_count", 0)
+    if type(lap_rest_count) is not int or lap_rest_count != expected_lap_rests:
+        raise _lap_unavailable()
     draft_id = draft.get("draft_id")
     sha = draft.get("payload_sha256")
     if (not isinstance(draft_id, str) or not re.fullmatch(r"swim-[0-9a-f]{24}", draft_id)
@@ -116,7 +140,8 @@ def preview_garmin_swim(db: Database, request_id: UUID, assignment_id: UUID, che
     expires_at = utc_text(now + timedelta(minutes=30))
     public = {"preview_id": str(request_id), "checkpoint_id": checkpoint_id, "assignment": assignment,
               "expires_at": expires_at, **spec, "distance_meters": draft["explicit_distance_meters"],
-              "fixed_rest_count": draft["fixed_rest_count"], "fixed_rest_seconds": draft["fixed_rest_seconds"]}
+              "fixed_rest_count": draft["fixed_rest_count"], "fixed_rest_seconds": draft["fixed_rest_seconds"],
+              "lap_rest_count": lap_rest_count}
     stored = {"token": token, "spec": spec, "draft_id": draft_id, "sha": sha, "public": public}
     with _transaction(db, write=True) as conn:
         prior = _row(conn, request_id)
@@ -229,7 +254,26 @@ def _read_draft(stored: dict) -> dict | None:
     return None
 
 
+def _require_lap_draft(stored: dict, count: int) -> None:
+    try:
+        draft = garmin_swim_mcp.call("get_swim_workout_draft", {"draft_id": stored["draft_id"]})
+    except garmin_swim_mcp.GarminSwimBridgeError:
+        raise _lap_unavailable(status=409) from None
+    if (draft.get("payload_sha256") != stored["sha"] or draft.get("steps") != stored["spec"]["steps"]
+            or type(draft.get("lap_rest_count")) is not int or draft["lap_rest_count"] != count):
+        raise _lap_unavailable(status=409)
+
+
 def confirm_garmin_swim(db: Database, preview_id: UUID, *, demo: bool) -> dict:
+    if not demo and not Settings.ACCEPTANCE_MODE:
+        # A rolled-back gateway can reject LAP before a send. Check outside the write lock.
+        with _transaction(db) as conn:
+            candidate = _row(conn, preview_id)
+            if candidate is None:
+                raise PlanningBuildPreviewError("garmin_swim_preview_missing", "Предпросмотр Garmin не найден.", status=404)
+            pending = _binding(candidate) if not candidate["attempted"] else None
+        if pending is not None and (count := pending["public"].get("lap_rest_count", 0)):
+            _require_lap_draft(pending, count)
     with _transaction(db, write=True) as conn:
         row = _row(conn, preview_id)
         if row is None:

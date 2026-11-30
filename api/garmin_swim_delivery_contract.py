@@ -13,6 +13,7 @@ class GarminSwimLeaf(CalendarModel):
     description: str
     distance_meters: int | None = None
     duration_seconds: int | None = None
+    until_lap_press: bool = False
     stroke: str | None = None
     drill: str | None = None
     equipment: str | None = None
@@ -37,6 +38,7 @@ class GarminSwimPreview(CalendarModel):
     distance_meters: int
     fixed_rest_count: int
     fixed_rest_seconds: int
+    lap_rest_count: int = 0
 
 
 class GarminSwimReceipt(CalendarModel):

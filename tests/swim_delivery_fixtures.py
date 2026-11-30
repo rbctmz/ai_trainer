@@ -48,7 +48,7 @@ class IntervalsSandbox:
         return record
 
 
-def garmin_repeat_program():
+def garmin_repeat_program(*, open_rests=False):
     from tests.smoke._swim_program_fixtures import example_program, group, rest, swim
 
     program = example_program()
@@ -57,17 +57,24 @@ def garmin_repeat_program():
                             rest("timed", "fixed", seconds=30)], last_rest="omit"),
         swim("cooldown", 25),
     ]
+    if open_rests:
+        steps = program["workouts"][0]["steps"]
+        steps.insert(1, rest("open-between", "open", breaths=3, instructions="Спокойно"))
+        steps.insert(0, rest("open-start", "open", instructions=""))
     return program
 
 
 class GarminSandbox:
-    def __init__(self):
+    def __init__(self, *, report_open_rests=False):
         self.previews = {}
         self.results = {}
         self.calls = []
         self.lose_response = False
         self.hide_result = False
         self.defer_calendar = False
+        self.lap_rest_count = None
+        self.report_open_rests = report_open_rests
+        self.reject_lap_draft_read = False
 
     def call(self, action, arguments):
         from uuid import uuid4
@@ -77,10 +84,15 @@ class GarminSandbox:
         if action == "preview_swim_workout":
             draft_id = "swim-" + uuid4().hex[:24]
             spec = arguments["spec"]
-            assert spec["steps"][0]["repetitions"] == 2 and spec["steps"][0]["skip_last_rest"]
+            (group,) = (step for step in spec["steps"] if step["type"] == "repeat")
+            assert group["repetitions"] == 2 and group["skip_last_rest"]
             draft = {**spec, "draft_id": draft_id, "confirmation_phrase": f"ОТПРАВИТЬ {draft_id}",
                      "payload_sha256": "a" * 64, "explicit_distance_meters": 75,
                      "fixed_rest_count": 1, "fixed_rest_seconds": 30}
+            if self.lap_rest_count is not None:
+                draft["lap_rest_count"] = self.lap_rest_count
+            elif self.report_open_rests:
+                draft["lap_rest_count"] = sum(step.get("until_lap_press", False) for step in spec["steps"])
             self.previews[draft_id] = draft
             return draft
         draft = self.previews[arguments["draft_id"]]
@@ -96,9 +108,10 @@ class GarminSandbox:
                 raise GarminSwimBridgeError("response lost")
             return result
         assert action == "get_swim_workout_draft"
-        if self.hide_result:
+        if self.hide_result or self.reject_lap_draft_read and draft.get("lap_rest_count"):
             raise GarminSwimBridgeError("readback unavailable")
-        return {**draft, "status": "uploaded", "result": self.results.get(draft["draft_id"])}
+        result = self.results.get(draft["draft_id"])
+        return {**draft, "status": "uploaded" if result else "draft", "result": result}
 
     def scheduled_on(self, workout_id, day):
         return any(item["workout_id"] == workout_id and item["schedule_date"] == day for item in self.results.values())

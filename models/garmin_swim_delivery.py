@@ -34,13 +34,23 @@ def project_garmin_swim(
 
     def compile_leaf(node: SwimNode | SwimNodeV2) -> dict[str, Any]:
         if isinstance(node, (RestStep, RestStepV2)):
-            bounds = getattr(node.seconds, "minimum", node.seconds), getattr(node.seconds, "maximum", node.seconds)
-            low, high = bounds
-            if node.mode != "fixed" or low is None or high != low or low > 3600:
-                raise SwimDeliveryUnsupported("garmin_unsupported_rest", node.id)
-            if len(node.instructions) > 200:
+            description = node.instructions
+            if node.mode == "open":
+                if node.breaths is not None:
+                    low = getattr(node.breaths, "minimum", node.breaths)
+                    high = getattr(node.breaths, "maximum", node.breaths)
+                    breaths = str(low) if low == high else f"{low}–{high}"
+                    description = "\n".join(filter(None, [description, f"Выдохи {breaths}"]))
+                timing = {"until_lap_press": True}
+            else:
+                low = getattr(node.seconds, "minimum", node.seconds)
+                high = getattr(node.seconds, "maximum", node.seconds)
+                if node.mode != "fixed" or low is None or high != low or low > 3600:
+                    raise SwimDeliveryUnsupported("garmin_unsupported_rest", node.id)
+                timing = {"duration_seconds": low}
+            if len(description) > 200:
                 raise SwimDeliveryUnsupported("garmin_cue_too_long", node.id)
-            return {"type": "rest", "duration_seconds": low, "description": node.instructions}
+            return {"type": "rest", **timing, "description": description}
         if not isinstance(node, (SwimStep, SwimStepV2)):
             raise SwimDeliveryUnsupported("unresolved_step", node.id)
         leaf = leaves[node.id]

@@ -3337,6 +3337,7 @@ export interface GarminSwimLeaf {
   description: string;
   distance_meters: number | null;
   duration_seconds: number | null;
+  until_lap_press: boolean;
   stroke: string | null;
   drill: string | null;
   equipment: string | null;
@@ -3361,6 +3362,7 @@ export interface GarminSwimPreview {
   distance_meters: number;
   fixed_rest_count: number;
   fixed_rest_seconds: number;
+  lap_rest_count: number;
 }
 
 export interface GarminSwimReceipt {
