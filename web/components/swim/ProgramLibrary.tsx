@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import useSWR from "swr";
 import { fetcher } from "@/lib/api";
 import { swimError } from "@/lib/swim-api";
@@ -24,7 +24,11 @@ export function ProgramLibrary() {
   </section>;
 }
 
-export function SavedProgram({ programId, revision }: { programId: string; revision: string | null }) {
+export function SavedProgram({ programId, revision, draftId }: {
+  programId: string;
+  revision: string | null;
+  draftId?: string;
+}) {
   const [visibleCount, setVisibleCount] = useState(versionPageSize);
   const invalid = revision !== null && !/^[1-9]\d*$/.test(revision);
   const encodedProgramId = encodeURIComponent(programId);
@@ -35,6 +39,14 @@ export function SavedProgram({ programId, revision }: { programId: string; revis
   // api-contract: exclude immutable selected-ID/history read; populated V1/V2 HTTP and browser readback cover this path.
   const selected = useSWR<SwimProgramAnyVersionResponse>(revision && !invalid ? `${libraryPath}/versions/${revision}` : null, fetcher);
   const { data, error, mutate } = revision === null ? latest : selected;
+  const openedRevision = data?.revision;
+  const cachedHead = latest.data?.revision;
+  const refreshLatest = latest.mutate;
+  useEffect(() => {
+    if (openedRevision !== undefined && cachedHead !== undefined && openedRevision > cachedHead) {
+      void refreshLatest();
+    }
+  }, [openedRevision, cachedHead, refreshLatest]);
   if (invalid || error) return <div role="alert" className={panel}>
     <p>{invalid ? "Номер версии должен быть положительным целым числом." : swimError(error)}</p>
     <div className="mt-3 flex flex-wrap gap-2">
@@ -47,8 +59,9 @@ export function SavedProgram({ programId, revision }: { programId: string; revis
     ? latest.data.revision
     : undefined;
   // The library appends each confirmed version to a continuous history starting at 1.
-  const revisions = latestRevision === undefined ? [data.revision] : Array.from(
-    { length: Math.min(visibleCount, latestRevision) }, (_, index) => latestRevision - index,
+  const knownHead = latestRevision ?? data.revision;
+  const revisions = Array.from(
+    { length: Math.min(visibleCount, knownHead) }, (_, index) => knownHead - index,
   );
   if (!revisions.includes(data.revision)) revisions.push(data.revision);
   return <>
@@ -71,11 +84,13 @@ export function SavedProgram({ programId, revision }: { programId: string; revis
         {latest.error ? <div role="alert" className="mt-2 text-sm text-ink-soft">
           Не удалось обновить список версий. <button type="button" className={button} onClick={() => void latest.mutate()}>Повторить чтение списка</button>
         </div> : latestRevision === undefined ? <p role="status" className="mt-2 text-sm text-ink-soft">Читаем список версий…</p> : null}
-        {latestRevision !== undefined && latestRevision > visibleCount ? <button type="button" className={`${button} mt-2`} onClick={() => setVisibleCount(count => count + versionPageSize)}>Показать более ранние версии</button> : null}
+        {knownHead > visibleCount ? <button type="button" className={`${button} mt-2`} onClick={() => setVisibleCount(count => count + versionPageSize)}>Показать более ранние версии</button> : null}
       </nav>
       <div className="mt-4 flex flex-wrap gap-2">
         <Link className={button} href={`/planning/swim?program=${data.program_id}&revision=${data.revision}`}>Назначить даты</Link>
+        {draftId ? <Link className={button} href={`/coach/swim?draft=${encodeURIComponent(draftId)}`}>Открыть текущий черновик</Link> : null}
       </div>
+      {draftId ? <p className="mt-2 text-sm text-ink-soft">Для названия в календаре измените название тренировки в черновике и сохраните новую версию.</p> : null}
     </section>
     <ProgramSummary document={data.document} summary={data.summary} />
     <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]"><ResponsiveDisclosure title="Исходник сохранённой программы"><SourceView text={data.document.source_text} /></ResponsiveDisclosure><ProgramStructure document={data.document} summary={data.summary} showSummary={false} /></div>

@@ -267,6 +267,7 @@ def test_saved_program_lists_and_opens_versions(web_stack):
     expect(versions.get_by_role("listitem")).to_have_count(1)
     expect(versions.locator("[aria-current='page']")).to_have_text("Версия 1 · последняя · открыта")
     expect(page.get_by_role("spinbutton", name="Версия для открытия")).to_have_count(0)
+    expect(page.get_by_role("link", name="Открыть текущий черновик")).to_have_count(0)
 
     updated = {**document, "title": "Вторая синтетическая версия"}
     second = api_post(web_stack, "/api/swim-programs/preview", {
@@ -299,6 +300,47 @@ def test_saved_program_lists_and_opens_versions(web_stack):
     page.goto(url + "&revision=99")
     page.get_by_role("alert").get_by_role("link", name="Последняя версия").click()
     expect(versions.locator("[aria-current='page']")).to_have_text("Версия 2 · последняя · открыта")
+
+
+def test_saved_program_opens_draft_to_rename_workout(web_stack):
+    from tests.smoke._swim_import_fixtures import exact_program_v2
+
+    document = exact_program_v2()
+    draft = seeded_draft(web_stack, document)
+    page = web_stack.page
+    import_id = draft["import_id"]
+    page.goto(web_stack.web_base + f"/coach/swim?draft={import_id}")
+    prepare = page.get_by_role("button", name="Подготовить предпросмотр", exact=True)
+    confirm = page.get_by_role("button", name="Подтвердить сохранение программы", exact=True)
+    prepare.click()
+    confirm.click()
+    expect(page.get_by_role("status").filter(has_text="Сохранённая версия 1")).to_be_visible()
+
+    back_to_draft = page.get_by_role("link", name="Открыть текущий черновик")
+    expect(back_to_draft).to_have_attribute("href", f"/coach/swim?draft={import_id}")
+    if evidence := os.environ.get("SWIM_VERSIONS_EVIDENCE_DIR"):
+        directory = Path(evidence)
+        directory.mkdir(parents=True, exist_ok=True)
+        page.get_by_role("region", name="Сохранённая версия", exact=True).screenshot(
+            path=directory / "saved-program-draft-link.png"
+        )
+    back_to_draft.click()
+    workout = page.get_by_role("article", name=document["workouts"][0]["title"], exact=True)
+    workout.get_by_role("button", name="Изменить тренировку").click()
+    page.get_by_label("Что изменить", exact=True).select_option("title")
+    renamed = "Синтетическая тренировка с новым названием"
+    page.get_by_label("Название тренировки", exact=True).fill(renamed)
+    page.get_by_role("button", name="Применить правку", exact=True).click()
+    expect(page.get_by_role("article", name=renamed, exact=True)).to_be_visible()
+    prepare.click()
+    confirm.click()
+    expect(page.get_by_role("status").filter(has_text="Сохранённая версия 2")).to_be_visible()
+    expect(page.get_by_role("heading", name=document["title"], exact=True)).to_be_visible()
+    expect(page.get_by_role("article", name=renamed, exact=True)).to_be_visible()
+    versions = page.get_by_role("navigation", name="Версии программы")
+    expect(versions.locator("[aria-current='page']")).to_have_text("Версия 2 · последняя · открыта")
+    versions.get_by_role("link", name="Версия 1", exact=True).click()
+    expect(workout).to_be_visible()
 
 
 def test_background_read_error_retains_ambiguous_reviewed_preview(web_stack):
