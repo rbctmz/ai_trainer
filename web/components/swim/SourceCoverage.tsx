@@ -6,6 +6,23 @@ import type { SwimImportDraftResponse, SwimImportPatchRequest, SwimSourceSpan } 
 import { TextField } from "./EditorFields";
 import { button, panel, primary } from "./styles";
 
+function SourceExcerpt({ source, span }: { source: string[]; span: SwimSourceSpan }) {
+  const context = 90;
+  const start = Math.max(0, span.start - context);
+  const end = Math.min(source.length, span.end + context);
+  const leading = source.slice(start, span.start);
+  const trailing = source.slice(span.end, end);
+  const previousBreak = leading.lastIndexOf("\n");
+  const nextBreak = trailing.indexOf("\n");
+  return <blockquote className="whitespace-pre-wrap break-words text-sm text-ink">
+    {start > 0 && previousBreak === -1 ? "…" : null}
+    {leading.slice(previousBreak + 1).join("")}
+    <mark className="rounded bg-tone-warning/20 text-ink">{source.slice(span.start, span.end).join("")}</mark>
+    {trailing.slice(0, nextBreak === -1 ? trailing.length : nextBreak).join("")}
+    {end < source.length && nextBreak === -1 ? "…" : null}
+  </blockquote>;
+}
+
 export function SourceCoverage({ draft, busy, onStart, onWritten, onEnd }: {
   draft: SwimImportDraftResponse; busy: boolean; onStart: () => void;
   onWritten: () => Promise<void>; onEnd: () => void;
@@ -31,13 +48,13 @@ export function SourceCoverage({ draft, busy, onStart, onWritten, onEnd }: {
   }
   return <>
     {draft.summary?.source_gaps.length ? <section className={panel} aria-label="Несопоставленные фрагменты">
-      <h2 className="text-lg font-semibold text-ink">Что ещё нужно разобрать</h2>
-      <p className="mt-2 text-sm text-ink-soft">Эти фрагменты сервер не нашёл в структуре. Добавьте их к шагу, уточните у Коуча или подтвердите, что это только пояснение. Подтверждённые пояснения остаются видимыми; готовность проверяет сервер при предпросмотре.</p>
+      <h2 className="text-lg font-semibold text-ink">Сверьте с исходником</h2>
+      <p className="mt-2 text-sm text-ink-soft">Выделенное не привязано к шагам. Сверьте всю строку и при необходимости уточните её у Коуча или измените шаг. Пояснение можно подтвердить отдельно.</p>
       <ul className="mt-3 space-y-3">{draft.summary.source_gaps.map((span, index) => {
         // Display an exact retained receipt; do not derive merged coverage/readiness here.
         const acknowledged = draft.acknowledgements.find(ack => ack.span.start === span.start && ack.span.end === span.end);
         return <li className="rounded-lg bg-surface-muted p-3" key={`${span.start}/${span.end}`}>
-        <blockquote className="whitespace-pre-wrap break-words text-sm text-ink">{source.slice(span.start, span.end).join("")}</blockquote>
+        <SourceExcerpt source={source} span={span} />
         {acknowledged ? <p className="mt-2 text-sm text-ink">Подтверждено как пояснение: {acknowledged.reason}</p> : <button type="button" className={`${button} mt-2`} disabled={busy} onClick={() => { setSelected(span); setReason(""); }}>Это пояснение, а не задание</button>}
         {selected?.start === span.start && selected.end === span.end ? <form className="mt-3 space-y-2" aria-label={`Пояснение фрагмента ${index + 1}`} onSubmit={event => { event.preventDefault(); void acknowledge(); }}>
           <fieldset disabled={busy} className="space-y-2">
