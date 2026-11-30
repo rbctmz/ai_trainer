@@ -1160,3 +1160,96 @@ and the Today page returned HTTP 200. At 07:17 UTC, the local check reported
 `ready` with `backup_retention_failed`. The current snapshot was eligible
 for cloud upload while history maintenance still exceeded the local deadline.
 Cloud.ru readback on that installation was pending at this checkpoint.
+
+## Class A/B Post-Merge Record — PR #798 / issues #765 and #797 (2026-11-29)
+
+[PR #798](https://github.com/rbctmz/ai_trainer/pull/798) merged as `ceccdf8`
+at 15:56:12 UTC. PR cycle time was 2h 33m 07s. Issue calendar lead times were
+13d 1h 01m 36s for [#765](https://github.com/rbctmz/ai_trainer/issues/765) and
+2h 49m 58s for [#797](https://github.com/rbctmz/ai_trainer/issues/797). All
+timings reflect calendar durations. GitHub closed both issues.
+
+The first native review found one blocking P2. An activity ending early could
+lose confirmed earlier step matches. `b86e442` preserved the proven prefix
+and added regression coverage for a missing or unindexed ending and for
+ambiguous adjacent repeats. The second round reviewed that delta, reported
+no new findings, and left zero open threads. P0 and P1 counts were zero.
+The owner accepted the exact head. GitHub reported CLEAN before the
+SHA-bound merge. [Review](https://github.com/rbctmz/ai_trainer/pull/798#discussion_r4731562304)
+
+The final 156 focused Python tests and Ruff passed. Local Chromium passed six
+scenarios. Next.js lint and build passed. The full local run on the first
+candidate had 4865 passes and one backup lock timing failure. That test passed
+on a separate rerun. The final GitHub Python, contract, and Playwright jobs
+passed. Secret scan was green. [Final CI](https://github.com/rbctmz/ai_trainer/actions/runs/46267652477)
+
+The local installation was fast-forwarded to `ceccdf8`. The Today page and
+its API returned HTTP 200 and showed the confirmed authored assignment.
+The activity API returned Garmin series with an explicitly partial warm-up.
+The post-merge check used normal read requests.
+
+## Class A Post-Merge Record — PR #803 / issues #800 and #802 (2026-11-29)
+
+[PR #803](https://github.com/rbctmz/ai_trainer/pull/803) merged as `dc545eb`
+at 18:09:03 UTC. PR cycle time was 17m 22s. Calendar issue lead times were
+1h 56m 19s for [#800](https://github.com/rbctmz/ai_trainer/issues/800) and
+24m 47s for [#802](https://github.com/rbctmz/ai_trainer/issues/802). GitHub
+closed both issues. The plan replacement remains tracked in
+[#801](https://github.com/rbctmz/ai_trainer/issues/801).
+
+Native review of `27ba3fc` completed with zero findings and zero open
+threads. The owner accepted the head, and GitHub reported CLEAN before the
+SHA-bound merge. Contributor-safe pytest, the web contract check, Playwright
+and secret scan passed. [Final CI](https://github.com/rbctmz/ai_trainer/actions/runs/46291951759)
+
+After the owner's installation reached `dc545eb`, its activity detail API
+returned local intervals in 0.397 s with Garmin series marked pending. The
+separate endpoint returned the series in 4.939 s with 23 of 24 planned
+lengths matched. Before the change the detail API took 4.93–5.23 s across
+two reads. The retained Coach draft was still at revision 0. The DeepSeek
+Chat Completions and Responses regression tests used provider doubles. A
+live retry on the saved source is pending.
+
+## Class B Post-Merge Record — PR #805 / issue #804 (2026-11-29)
+
+[PR #805](https://github.com/rbctmz/ai_trainer/pull/805) merged as `96c2d08`
+at 18:43:52 UTC. PR cycle time was 18m 12s. Calendar lead time for
+[#804](https://github.com/rbctmz/ai_trainer/issues/804) was 21m 09s.
+GitHub closed the issue on merge.
+
+One native review of `c6e8f65` reported zero findings and zero open threads.
+The owner accepted the reviewed head. The readiness gate passed before
+the SHA-bound merge. [Native review](https://github.com/rbctmz/ai_trainer/pull/805#issuecomment-7260652443)
+
+The synthetic DeepSeek response reproduced a rejected parse at revision 0.
+The regression checked that the log contains the field path and static
+validation rule, with no source or untrusted values. The 64 focused tests,
+Ruff and contract freshness passed. Contributor-safe pytest, web contract,
+Playwright and secret scan passed on GitHub. [CI](https://github.com/rbctmz/ai_trainer/actions/runs/46295169301)
+
+After a fast-forward to `96c2d08`, the local Coach page and draft endpoint
+returned HTTP 200. The retained source was present at revision 0 and the
+draft had no document. The owner-authorized DeepSeek retry before this PR
+confirmed argument rejection. The post-merge verification used reads only.
+
+## Class B Post-Merge Record — PR #807 / issue #806 (2026-11-29)
+
+[PR #807](https://github.com/rbctmz/ai_trainer/pull/807) merged as `7344577`
+at 19:29:30 UTC. PR cycle time was 37m 19s. Calendar lead time for
+[#806](https://github.com/rbctmz/ai_trainer/issues/806) was 40m 12s.
+GitHub closed the issue on merge.
+
+One native review of `c8c55c5` found no issues and left no open threads.
+The owner accepted that head. GitHub reported CLEAN before the SHA-bound
+merge. [Native review](https://github.com/rbctmz/ai_trainer/pull/807#issuecomment-7261165528)
+
+The app log identified an inconsistent swim environment and lane length.
+Offline tests covered a missing pool length, an unexpected length for
+open water, mixed validation errors, and a reply in the same chat that
+saved a valid new draft revision. All 117 focused tests passed, as did
+Ruff and contract freshness. GitHub CI and secret scan passed.
+[CI](https://github.com/rbctmz/ai_trainer/actions/runs/46297655138)
+
+The local Coach page and draft endpoint returned HTTP 200 after the update
+to `7344577`. The retained source was still at revision 0. The post-merge
+check used reads only. The live parse result on that source remains pending.
