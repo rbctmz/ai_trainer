@@ -79,3 +79,66 @@ def test_inline_editor_keyboard_focus_returns_to_origin(web_stack):
     expect(editor.get_by_label("Что изменить", exact=True)).to_be_focused()
     editor.get_by_role("button", name="Отменить правку", exact=True).click()
     expect(trigger).to_be_focused()
+
+
+def test_parsed_draft_reviews_source_before_structure(web_stack):
+    raw = exact_program_v2()
+    source = "🏊 Синтетическая заметка о технике.\n"
+    gap = "нике"
+    start = source.index(gap)
+    raw["source_text"] = source
+    raw["source_spans"] = [
+        {"start": 0, "end": start},
+        {"start": start + len(gap), "end": len(source)},
+    ]
+    draft = seeded_draft(web_stack, raw)
+    page = web_stack.page
+    evidence = os.environ.get("SWIM_DRAFT_EVIDENCE_DIR")
+
+    try:
+        for width, theme in ((390, "dark"), (1280, "light")):
+            page.set_viewport_size({"width": width, "height": 900})
+            page.goto(web_stack.web_base + f"/coach/swim?draft={draft['import_id']}")
+            page.evaluate(
+                "(theme) => { localStorage.setItem('theme', theme); "
+                "document.documentElement.classList.toggle('dark', theme === 'dark'); }",
+                theme,
+            )
+            gaps = page.get_by_role("region", name="Несопоставленные фрагменты")
+            structure = page.get_by_role("region", name="Структура программы")
+            dialogue = page.get_by_role("region", name="Диалог о программе")
+            original = page.get_by_label("Исходный текст", exact=True)
+            expect(gaps.locator("blockquote")).to_have_text(source.strip())
+            expect(gaps.locator("mark")).to_have_text(gap)
+            assert gaps.bounding_box()["y"] < structure.bounding_box()["y"]
+            expect(dialogue).to_be_hidden()
+            expect(original).to_be_hidden()
+            assert page.evaluate("document.documentElement.scrollWidth") <= width
+            if evidence:
+                folder = Path(evidence)
+                folder.mkdir(parents=True, exist_ok=True)
+                page.get_by_role("region", name="Программа тренера").evaluate(
+                    "(element) => element.scrollIntoView({block: 'start'})"
+                )
+                page.screenshot(path=folder / f"draft-review-{width}-{theme}.png")
+
+            page.get_by_role("button", name="К диалогу в черновике").click()
+            expect(dialogue).to_be_visible()
+            coach_toggle = page.locator("summary").filter(has_text=re.compile("^Диалог с Коучем$"))
+            expect(coach_toggle).to_be_focused()
+            page.keyboard.press("Enter")
+            expect(dialogue).to_be_hidden()
+            page.locator("summary").filter(has_text=re.compile("^Исходник тренера$")).click()
+            expect(original).to_be_visible()
+            expect(original).to_have_value(source)
+
+        complete = seeded_draft(web_stack, exact_program_v2())
+        page.goto(web_stack.web_base + f"/coach/swim?draft={complete['import_id']}")
+        prepare = page.get_by_role("button", name="Подготовить предпросмотр", exact=True)
+        prepare.click()
+        expect(page.get_by_role("heading", name="Проверьте всю программу")).to_be_focused()
+        page.get_by_role("button", name="Вернуться к правкам").click()
+        expect(prepare).to_be_focused()
+    finally:
+        page.set_viewport_size({"width": 1280, "height": 900})
+        page.evaluate("localStorage.setItem('theme', 'light'); document.documentElement.classList.remove('dark');")
