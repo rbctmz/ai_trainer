@@ -19,6 +19,7 @@ export function SwimWorkspace() {
   const program = params.get("program");
   const catalog = params.get("catalog") === "1";
   const { data: list, error: listError, mutate: refreshList } = useSWR<SwimImportListResponse>("/api/swim-imports", fetcher);
+  const programDraft = program ? list?.items.find(item => item.program_id === program) : undefined;
   // api-contract: exclude selected private UUID; populated HTTP/TS and browser readback cover this path.
   const { data: draft, error, mutate: refresh } = useSWR<SwimImportDraftResponse>(selected ? `/api/swim-imports/${encodeURIComponent(selected)}` : null, fetcher);
   return <main className="space-y-4">
@@ -28,7 +29,7 @@ export function SwimWorkspace() {
     </header>
     {selected || program || catalog ? <>
       <div className="flex flex-wrap gap-2"><Link href="/coach/swim" className={button}>Все программы</Link></div>
-      {catalog ? <ExerciseCatalog key={`${params.get("exercise")}/${params.get("exercise_revision")}`} exerciseId={params.get("exercise")} revision={params.get("exercise_revision")} /> : program ? <SavedProgram key={`${program}/${params.get("revision")}`} programId={program} revision={params.get("revision")} /> : error && !draft ? <div role="alert" className={panel}>{swimError(error)} <button type="button" className={button} onClick={() => void refresh()}>Повторить чтение черновика</button></div> : !draft ? <p role="status" className="text-sm text-ink-soft">Загружаем исходник…</p> : <>
+      {catalog ? <ExerciseCatalog key={`${params.get("exercise")}/${params.get("exercise_revision")}`} exerciseId={params.get("exercise")} revision={params.get("exercise_revision")} /> : program ? <SavedProgram key={`${program}/${params.get("revision")}`} programId={program} revision={params.get("revision")} draftId={programDraft?.import_id} /> : error && !draft ? <div role="alert" className={panel}>{swimError(error)} <button type="button" className={button} onClick={() => void refresh()}>Повторить чтение черновика</button></div> : !draft ? <p role="status" className="text-sm text-ink-soft">Загружаем исходник…</p> : <>
         {error ? <p role="alert" className={`${panel} border-l-2 border-tone-warning`}>Не удалось обновить черновик. Показана последняя прочитанная версия. Повторите чтение перед продолжением.</p> : null}
         <DraftWorkspace key={draft.import_id} draft={draft} readError={!!error} reload={async () => {
         // api-contract: exclude: selected private UUID; populated HTTP and browser draft readback cover this path.
