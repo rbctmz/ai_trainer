@@ -220,7 +220,8 @@ function UnplannedMatchControl({
 }
 
 export default function PlanningPage() {
-  const { data: status } = useSWR<PlanningStatus>("/api/planning/status", fetcher);
+  const { data: status, error: statusError, isValidating: statusPending, mutate: retryStatus } =
+    useSWR<PlanningStatus>("/api/planning/status", fetcher);
   const { data: overview, error: overviewError } = useSWR<PlanningOverview>(
     status?.has_plan ? "/api/planning/overview" : null,
     fetcher,
@@ -257,7 +258,19 @@ export default function PlanningPage() {
     return (
       <main className="space-y-5">
         <h1 className="text-2xl font-bold text-ink">Планирование</h1>
-        <Skeleton />
+        {!status && statusError ? (
+          <div className="space-y-3 rounded-lg border border-surface-border p-4">
+            <p role="alert" className="text-sm text-tone-danger">Не удалось загрузить план.</p>
+            <button
+              type="button"
+              onClick={() => void retryStatus()}
+              disabled={statusPending}
+              className="rounded-lg border border-surface-border px-3 py-2 text-sm disabled:opacity-50"
+            >
+              {statusPending ? "Загружаем план…" : "Повторить"}
+            </button>
+          </div>
+        ) : <Skeleton />}
       </main>
     );
   }
