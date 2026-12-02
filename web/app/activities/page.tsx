@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { ApiError, deleteJSON, fetcher, postJSON, putJSON } from "@/lib/api";
 import {
@@ -411,6 +411,18 @@ export default function ActivitiesPage() {
     fetcher,
   );
   const [selected, setSelected] = useState<Activity | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+
+  function openActivity(activity: Activity, trigger: HTMLElement) {
+    opener.current = trigger;
+    setSelected(activity);
+  }
+
+  const closeActivity = useCallback(() => {
+    setSelected(null);
+    opener.current?.focus();
+    opener.current = null;
+  }, []);
 
   return (
     <main className="space-y-5">
@@ -449,7 +461,7 @@ export default function ActivitiesPage() {
                     key={activity.activity_id}
                     activity={activity}
                     profileFtp={profileData?.profile?.ftp}
-                    onSelect={setSelected}
+                    onSelect={openActivity}
                   />
                 ))}
               </tbody>
@@ -470,7 +482,7 @@ export default function ActivitiesPage() {
       {selected ? (
         <ActivityCardModal
           activity={selected}
-          onClose={() => setSelected(null)}
+          onClose={closeActivity}
           onChanged={() => mutate()}
         />
       ) : null}
@@ -493,7 +505,7 @@ function ActivityTableRows({
 }: {
   activity: Activity;
   profileFtp: number | null | undefined;
-  onSelect: (activity: Activity) => void;
+  onSelect: (activity: Activity, trigger: HTMLElement) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const hasSegments = Boolean(activity.segments?.length);
@@ -501,8 +513,14 @@ function ActivityTableRows({
   return (
     <Fragment>
       <tr
-        className="cursor-pointer border-b border-surface-border last:border-0 hover:bg-surface-muted"
-        onClick={() => onSelect(activity)}
+        className="cursor-pointer border-b border-surface-border last:border-0 hover:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+        tabIndex={0}
+        onClick={(event) => onSelect(activity, event.currentTarget)}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+          event.preventDefault();
+          onSelect(activity, event.currentTarget);
+        }}
       >
         <td className="px-4 py-2.5 text-ink-soft">{activity.date_label ?? activity.date}</td>
         <td className="px-4 py-2.5 text-ink">
@@ -552,7 +570,7 @@ function MultisportSegments({
   onSelect,
 }: {
   activity: Activity;
-  onSelect: (activity: Activity) => void;
+  onSelect: (activity: Activity, trigger: HTMLElement) => void;
 }) {
   if (!activity.segments?.length) return null;
 
@@ -568,7 +586,7 @@ function MultisportSegments({
               type="button"
               key={segment.activity_id}
               aria-label={`Открыть этап: ${segment.sport_label ?? segment.sport}`}
-              onClick={() => onSelect(segment)}
+              onClick={(event) => onSelect(segment, event.currentTarget)}
               className="rounded-lg border border-surface-border bg-surface px-3 py-2 text-left transition hover:border-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
               <div className="text-xs font-medium text-ink">
@@ -622,6 +640,17 @@ function ActivityCardModal({
   const [detailLoading, setDetailLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    closeButton.current?.focus();
+    function dismiss(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.defaultPrevented) onClose();
+    }
+
+    window.addEventListener("keydown", dismiss);
+    return () => window.removeEventListener("keydown", dismiss);
+  }, [onClose]);
 
   const id = encodeURIComponent(activity.activity_id);
   const feedback = activity.feedback;
@@ -754,6 +783,8 @@ function ActivityCardModal({
     >
       <div
         className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-card border border-surface-border bg-surface p-5 shadow-card"
+        role="dialog"
+        aria-label="Карточка активности"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
@@ -768,6 +799,8 @@ function ActivityCardModal({
           </div>
           <button
             type="button"
+            ref={closeButton}
+            aria-label="Закрыть карточку активности"
             onClick={onClose}
             className="rounded px-2 py-1 text-sm text-ink-soft hover:bg-surface hover:text-ink"
           >
