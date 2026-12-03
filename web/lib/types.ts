@@ -220,6 +220,7 @@ export interface HrvSummary {
 // --- Activities ---
 export interface Activity {
   activity_id: string;
+  activity_name?: string | null;
   session_id?: string | null;
   session_projection?: SessionProjection | null;
   date: string;
@@ -252,6 +253,10 @@ export interface Activity {
   group_kind?: "multisport";
   group_label?: string;
   segments?: Activity[];
+}
+
+export interface ActivityDetailResponse {
+  activity: Activity;
 }
 
 export interface ActivityFeedback {

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ActivityDetailLink } from "@/components/activities/ActivityDetailLink";
 import { metres } from "@/components/swim/ProgramStructure";
 import type { SwimCalendarRow } from "@/lib/types";
 
@@ -25,12 +26,13 @@ export function AuthoredSwimRow({ row, showDate = false }: { row: SwimCalendarRo
           <span>{row.fact.duration_minutes == null ? "Длительность неизвестна" : `${row.fact.duration_minutes.toLocaleString("ru-RU")} мин`}</span>
           <span>{row.fact.tss == null ? "Фактический TSS неизвестен" : `${row.fact.tss.toLocaleString("ru-RU")} TSS`}</span>
         </p>
-        <Link
-          href={`/activities?activity_id=${encodeURIComponent(row.fact.activity_id)}`}
+        <ActivityDetailLink
+          activityId={row.fact.activity_id}
+          origin={{ day: row.date }}
           className="text-ink underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
         >
           Открыть активность
-        </Link>
+        </ActivityDetailLink>
       </div>
     ) : null}
     {row.date_review_reason ? <p className="border-l-2 border-tone-warning pl-2 text-ink">

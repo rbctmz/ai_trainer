@@ -877,7 +877,7 @@ def test_activity_cards_project_only_the_matching_brick_leg(tmp_path, monkeypatc
 
 
 def test_activity_detail_renders_leg_duration_and_tss_comparison() -> None:
-    page = (ROOT / "web/app/activities/page.tsx").read_text(encoding="utf-8")
+    page = (ROOT / "web/app/activities/[id]/ActivityDetail.tsx").read_text(encoding="utf-8")
 
     assert "planVsFact.summary.planned_duration_minutes" in page
     assert "Длительность: факт" in page
@@ -939,7 +939,7 @@ def test_activity_card_passes_sport_and_profile_to_intensity_matcher(
 
 
 def test_activity_card_timeline_alignment_ui_contract() -> None:
-    page = Path("web/app/activities/page.tsx").read_text(encoding="utf-8")
+    page = Path("web/app/activities/[id]/ActivityDetail.tsx").read_text(encoding="utf-8")
     types = Path("web/lib/types.ts").read_text(encoding="utf-8")
 
     assert "step_matches: PlanVsFactMatch[]" in types
@@ -1454,7 +1454,7 @@ def test_activity_card_skips_streams_when_not_paired(tmp_path, monkeypatch):
 
 
 def test_activity_card_compliance_ui_contract() -> None:
-    page = Path("web/app/activities/page.tsx").read_text(encoding="utf-8")
+    page = Path("web/app/activities/[id]/ActivityDetail.tsx").read_text(encoding="utf-8")
     types = Path("web/lib/types.ts").read_text(encoding="utf-8")
 
     assert "compliance?: number | null" in types

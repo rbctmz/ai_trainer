@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 TYPES = ROOT / "web" / "lib" / "types.ts"
 PROFILE_CARD = ROOT / "web" / "components" / "dashboard" / "AthleteProfileCard.tsx"
-ACTIVITIES_PAGE = ROOT / "web" / "app" / "activities" / "page.tsx"
+ACTIVITIES_LIST = ROOT / "web" / "app" / "activities" / "ActivityList.tsx"
 
 
 def test_athlete_profile_web_contract_exposes_swim_pace_units_and_provenance():
@@ -28,8 +28,8 @@ def test_athlete_profile_web_contract_exposes_swim_pace_units_and_provenance():
     assert "swim_threshold_pace_source" in card
 
 
-def test_activities_page_exposes_pace_tss_source_label():
-    page = ACTIVITIES_PAGE.read_text(encoding="utf-8")
+def test_activities_list_exposes_pace_tss_source_label():
+    page = ACTIVITIES_LIST.read_text(encoding="utf-8")
     types = TYPES.read_text(encoding="utf-8")
 
     assert "по темпу" in page

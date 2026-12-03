@@ -178,7 +178,8 @@ def test_week_reader_ui_is_one_accessible_expandable_reader():
 
     assert "WeekByWeekPlan" in source
     assert "/api/planning/week-by-week" in source
-    assert "<details" in source and "open={week.is_current}" in source
+    assert "<details" in source
+    assert "open={week.is_current || week.days.some(day => day.date === returnDay)}" in source
     assert "role=\"img\"" in source
     assert "Нужно уточнить" in source
     assert "WeekByWeekPlan" in types

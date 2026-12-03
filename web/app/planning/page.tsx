@@ -4,6 +4,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import useSWR, { useSWRConfig } from "swr";
 import { ApiError, fetcher, postJSON, withDemo } from "@/lib/api";
+import { focusActivitySource, parseActivityOrigin, planningDayAnchor } from "@/lib/activityNavigation";
 import { CyclePanel } from "@/components/planning/CyclePanel";
 import { AuthoredSwimRow } from "@/components/planning/AuthoredSwimRow";
 import { AdherenceRibbon } from "@/components/AdherenceRibbon";
@@ -233,23 +234,28 @@ export default function PlanningPage() {
   const [buildAction, setBuildAction] = useState<"start_new" | "edit_current">("edit_current");
   const [builderGeneration, setBuilderGeneration] = useState(0);
   const [targetSessionId, setTargetSessionId] = useState<string | null>(null);
+  const [returnDay, setReturnDay] = useState<string | null>(null);
   const resolvedDefault = useRef(false);
-  const hasAdjustmentDeepLink = useRef(false);
+  const initialTab = useRef<Tab>("overview");
   const m = status?.metrics;
 
   useEffect(() => {
     const searchParams = new URLSearchParams(window.location.search);
     const sessionId = searchParams.get("session_id")?.trim();
-    if (!sessionId) return;
-    hasAdjustmentDeepLink.current = true;
-    setTargetSessionId(sessionId);
-    setTab("adjust");
+    if (sessionId) {
+      initialTab.current = "adjust";
+      setTargetSessionId(sessionId);
+    } else if (searchParams.get("tab") === "weeks") {
+      initialTab.current = "weeks";
+      const origin = parseActivityOrigin(null, searchParams.get("day"));
+      if (origin && origin !== "list") setReturnDay(origin.day);
+    }
   }, []);
 
   useEffect(() => {
     if (!status || resolvedDefault.current) return;
     resolvedDefault.current = true;
-    setTab(status.has_plan && hasAdjustmentDeepLink.current ? "adjust" : "overview");
+    setTab(status.has_plan ? initialTab.current : "overview");
   }, [status]);
 
   const hasPlan = status?.has_plan ?? false;
@@ -308,7 +314,10 @@ export default function PlanningPage() {
                 key={readerTab}
                 type="button"
                 disabled={locked}
-                onClick={() => setTab(readerTab)}
+                onClick={() => {
+                  if (readerTab !== "weeks") setReturnDay(null);
+                  setTab(readerTab);
+                }}
                 aria-current={tab === readerTab ? "page" : undefined}
                 className={`min-w-fit flex-1 rounded-lg px-3 py-2 text-sm font-medium transition ${
                   tab === readerTab ? "bg-accent text-accent-foreground" : "text-ink-soft hover:bg-surface-muted"
@@ -351,7 +360,7 @@ export default function PlanningPage() {
         <PlanBuilder key={`${buildAction}-${builderGeneration}`} action={buildAction} status={status} onSaved={() => setTab("overview")} onConfirmationLockChange={setBuildLocked} />
       ) : null}
       {hasPlan && tab === "overview" ? <ActivePlanOverview overview={overview} error={overviewError} /> : null}
-      {hasPlan && tab === "weeks" ? <PlanWeeks onResolveAmbiguous={() => setTab("adjust")} /> : null}
+      {hasPlan && tab === "weeks" ? <PlanWeeks returnDay={returnDay} onResolveAmbiguous={() => setTab("adjust")} /> : null}
       {hasPlan && tab === "execution" ? <ExecutionOverview /> : null}
       {tab === "adjust" && hasPlan ? (
         <AdjustMode
@@ -974,8 +983,14 @@ function ProjectionLegend({
   );
 }
 
-function PlanWeeks({ onResolveAmbiguous }: { onResolveAmbiguous: () => void }) {
+function PlanWeeks({ returnDay, onResolveAmbiguous }: { returnDay: string | null; onResolveAmbiguous: () => void }) {
   const { data, error } = useSWR<WeekByWeekPlan>("/api/planning/week-by-week", fetcher);
+  const restored = useRef(false);
+  useEffect(() => {
+    if (data?.state !== "available" || !returnDay || restored.current) return;
+    restored.current = true;
+    focusActivitySource(planningDayAnchor(returnDay));
+  }, [data?.state, returnDay]);
   if (error) return <LocalDataGap label="Недели плана сейчас недоступны. Попробуйте открыть их позже." />;
   if (!data) return <Skeleton />;
   if (data.state === "no_plan") return <LocalDataGap label="Активного плана пока нет." />;
@@ -1002,7 +1017,7 @@ function PlanWeeks({ onResolveAmbiguous }: { onResolveAmbiguous: () => void }) {
         return (
           <details
             key={week.week_start}
-            open={week.is_current}
+            open={week.is_current || week.days.some(day => day.date === returnDay)}
             className="overflow-x-auto rounded-card border border-surface-border bg-surface shadow-card"
           >
             <summary className="cursor-pointer list-none p-4 marker:hidden">
@@ -1066,7 +1081,7 @@ function WeekLoadChart({ chart }: { chart: Exclude<WeekByWeekPlan["chart"], []> 
 function WeekDay({ day, authoredSwim, onResolveAmbiguous }: { day: WeekByWeekPlan["weeks"][number]["days"][number]; authoredSwim: SwimCalendarRow[]; onResolveAmbiguous: () => void }) {
   const dayLabel = authoredSwim.length ? "Запланировано" : day.plan_state === "rest" ? "Отдых" : day.plan_state === "unplanned" ? "Вне плана" : "Запланировано";
   return (
-    <article className="rounded-lg bg-surface-muted p-3">
+    <article id={planningDayAnchor(day.date)} tabIndex={-1} className="rounded-lg bg-surface-muted p-3">
       <div className="flex flex-wrap items-start justify-between gap-2 text-sm">
         <div><strong className="text-ink">{day.date}</strong><span className="ml-2 text-xs text-ink-faint">{dayLabel}</span></div>
         <div className="text-right text-xs tabular-nums text-ink-soft">{day.target_tss === 0 && authoredSwim.length ? "Плановый TSS неизвестен" : `План ${day.target_tss}`} · факт {day.actual_tss ?? "—"}{day.unplanned_tss ? <span className="ml-1 text-tone-warning">+{day.unplanned_tss} вне плана</span> : null}</div>

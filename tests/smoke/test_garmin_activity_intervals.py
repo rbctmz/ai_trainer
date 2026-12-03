@@ -416,7 +416,7 @@ def test_empty_legacy_cache_can_be_replaced_by_garmin_laps(tmp_path) -> None:
 
 
 def test_activity_card_names_garmin_laps_and_intervals_source() -> None:
-    page = Path("web/app/activities/page.tsx").read_text(encoding="utf-8")
+    page = Path("web/app/activities/[id]/ActivityDetail.tsx").read_text(encoding="utf-8")
     types = Path("web/lib/types.ts").read_text(encoding="utf-8")
 
     assert 'source?: "garmin" | "intervals" | null' in types
@@ -427,8 +427,8 @@ def test_activity_card_names_garmin_laps_and_intervals_source() -> None:
 
 
 def test_activity_card_has_honest_loading_copy_for_deferred_details() -> None:
-    page = Path("web/app/activities/page.tsx").read_text(encoding="utf-8")
+    page = Path("web/app/activities/[id]/ActivityDetail.tsx").read_text(encoding="utf-8")
 
-    assert "Загружаем интервалы…" in page
-    assert "Загружаем план и факт…" in page
-    assert "Загружаем рекорды…" in page
+    assert "Открываем активность…" in page
+    assert "defer_garmin_swim=true" in page
+    assert "Сверяем серии с Garmin…" in page

@@ -19,7 +19,7 @@ NAV = REPO_ROOT / "web/components/Nav.tsx"
 PLANNING = REPO_ROOT / "web/app/planning/page.tsx"
 FORECAST = REPO_ROOT / "web/components/planning/PlanForecast.tsx"
 COACH = REPO_ROOT / "web/app/coach/page.tsx"
-ACTIVITIES = REPO_ROOT / "web/app/activities/page.tsx"
+ACTIVITIES = REPO_ROOT / "web/app/activities/ActivityList.tsx"
 
 
 def test_nav_keeps_destinations_visible_on_mobile():
