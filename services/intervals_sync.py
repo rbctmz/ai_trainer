@@ -44,6 +44,7 @@ import uuid
 
 from config.settings import Settings
 from data.database import Database
+from services.swim_workout_fact import sync_garmin_swim_references
 from services.activity_ingest import (
     ProviderActivity,
     normalize_provider_activity,
@@ -232,6 +233,7 @@ def sync_intervals_data(
         primary_source=Settings.PRIMARY_ACTIVITY_SOURCE,
         window_days=window_days,
     )
+    sync_garmin_swim_references(database, as_of=anchor.date())
 
     if on_progress is not None:
         on_progress(

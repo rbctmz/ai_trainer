@@ -17,7 +17,22 @@ export function AuthoredSwimRow({ row, showDate = false }: { row: SwimCalendarRo
       Тренировка тренера · версия {row.program_revision} · {row.environment === "pool" ? `бассейн ${row.pool_length_meters} м` : "открытая вода"} · {distance}
     </p>
     {row.source_week_label ? <p className="text-ink-soft">Неделя тренера «{row.source_week_label}»</p> : null}
-    <p className="text-ink-soft">Длительность и TSS неизвестны</p>
+    <p className="text-ink-soft">{row.fact ? "Плановый TSS неизвестен" : "Длительность и TSS неизвестны"}</p>
+    {row.fact ? (
+      <div className="space-y-1">
+        <p className="flex flex-wrap gap-x-2 gap-y-1 text-ink">
+          <strong>Выполнено</strong>
+          <span>{row.fact.duration_minutes == null ? "Длительность неизвестна" : `${row.fact.duration_minutes.toLocaleString("ru-RU")} мин`}</span>
+          <span>{row.fact.tss == null ? "Фактический TSS неизвестен" : `${row.fact.tss.toLocaleString("ru-RU")} TSS`}</span>
+        </p>
+        <Link
+          href={`/activities?activity_id=${encodeURIComponent(row.fact.activity_id)}`}
+          className="text-ink underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+          Открыть активность
+        </Link>
+      </div>
+    ) : null}
     {row.date_review_reason ? <p className="border-l-2 border-tone-warning pl-2 text-ink">
       {row.date_review_reason} Проверьте дату в календаре.
     </p> : null}

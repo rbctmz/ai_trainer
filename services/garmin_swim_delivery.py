@@ -213,34 +213,44 @@ def fact_delivery_candidates(
         except PlanningBuildPreviewError:
             moved = {}
         candidates = {}
-        counts: Counter[int] = Counter()
-        for row in conn.execute(
-            "SELECT * FROM garmin_swim_delivery_previews WHERE attempted=1 AND receipt_json IS NOT NULL",
-        ):
-            try:
-                receipt = json.loads(row["receipt_json"])
-                workout_id = receipt["workout_id"]
-                if (type(workout_id) is not int or not 0 < workout_id < 2**63
-                        or receipt.get("workout_verified") is not True
-                        or receipt.get("status") not in {"workout_verified", "scheduled"}):
-                    continue
-                counts[workout_id] += 1
-                binding = _binding(row)
-                assignment = SwimCalendarAssignment.model_validate(binding["public"]["assignment"])
-                steps = binding["spec"]["steps"]
-                if (receipt.get("preview_id") != row["preview_id"]
-                        or receipt.get("assignment_id") != row["assignment_id"]
-                        or row["assignment_id"] != str(assignment.assignment_id)
-                        or receipt.get("target_date") != assignment.date.isoformat()
-                        or binding["spec"]["schedule_date"] != assignment.date.isoformat()
-                        or not isinstance(steps, list)):
-                    continue
-                effective = assignment.model_copy(update={"date": day})
-                if assignment.date == day or moved.get(assignment.assignment_id) == effective:
-                    candidates[workout_id] = effective, steps
-            except (PlanningBuildPreviewError, ValueError, KeyError, TypeError):
+        for workout_id, (assignment, steps) in verified_garmin_deliveries(conn).items():
+            effective = assignment.model_copy(update={"date": day})
+            if assignment.date == day or moved.get(assignment.assignment_id) == effective:
+                candidates[workout_id] = effective, steps
+        return provider_id, candidates
+
+
+def verified_garmin_deliveries(
+    conn: sqlite3.Connection,
+) -> dict[int, tuple[SwimCalendarAssignment, list]]:
+    """Read uniquely verified workout receipts and their frozen assignments."""
+    candidates = {}
+    counts: Counter[int] = Counter()
+    for row in conn.execute(
+        "SELECT * FROM garmin_swim_delivery_previews WHERE attempted=1 AND receipt_json IS NOT NULL",
+    ):
+        try:
+            receipt = json.loads(row["receipt_json"])
+            workout_id = receipt["workout_id"]
+            if (type(workout_id) is not int or not 0 < workout_id < 2**63
+                    or receipt.get("workout_verified") is not True
+                    or receipt.get("status") not in {"workout_verified", "scheduled"}):
                 continue
-    return provider_id, {key: value for key, value in candidates.items() if counts[key] == 1}
+            counts[workout_id] += 1
+            binding = _binding(row)
+            assignment = SwimCalendarAssignment.model_validate(binding["public"]["assignment"])
+            steps = binding["spec"]["steps"]
+            if (receipt.get("preview_id") != row["preview_id"]
+                    or receipt.get("assignment_id") != row["assignment_id"]
+                    or row["assignment_id"] != str(assignment.assignment_id)
+                    or receipt.get("target_date") != assignment.date.isoformat()
+                    or binding["spec"]["schedule_date"] != assignment.date.isoformat()
+                    or not isinstance(steps, list)):
+                continue
+            candidates[workout_id] = assignment, steps
+        except (PlanningBuildPreviewError, ValueError, KeyError, TypeError):
+            continue
+    return {key: value for key, value in candidates.items() if counts[key] == 1}
 
 
 def _read_draft(stored: dict) -> dict | None:

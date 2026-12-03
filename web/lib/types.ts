@@ -1938,6 +1938,12 @@ export interface AuthoredSwimAgenda {
   assignments: SwimCalendarRow[];
 }
 
+export interface AuthoredSwimFact {
+  activity_id: string;
+  duration_minutes: number | null;
+  tss: number | null;
+}
+
 export interface SwimCalendarRow {
   assignment_id: string;
   date: string;
@@ -1956,6 +1962,7 @@ export interface SwimCalendarRow {
   duration_minutes: null;
   tss: null;
   date_review_reason?: string | null;
+  fact?: AuthoredSwimFact;
 }
 
 export interface SwimCalendarRead {

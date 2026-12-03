@@ -1,6 +1,7 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import useSWR from "swr";
 import { ApiError, deleteJSON, fetcher, postJSON, putJSON } from "@/lib/api";
 import {
@@ -412,6 +413,7 @@ export default function ActivitiesPage() {
   );
   const [selected, setSelected] = useState<Activity | null>(null);
   const opener = useRef<HTMLElement | null>(null);
+  const pageContent = useRef<HTMLElement | null>(null);
 
   function openActivity(activity: Activity, trigger: HTMLElement) {
     opener.current = trigger;
@@ -423,9 +425,10 @@ export default function ActivitiesPage() {
     opener.current?.focus();
     opener.current = null;
   }, []);
+  const focusPage = useCallback(() => pageContent.current?.focus(), []);
 
   return (
-    <main className="space-y-5">
+    <main ref={pageContent} tabIndex={-1} className="space-y-5">
       <DrillDownHeader title="Активности" />
 
       {isLoading ? <div className="h-40 animate-pulse rounded-card bg-surface" /> : null}
@@ -485,9 +488,32 @@ export default function ActivitiesPage() {
           onClose={closeActivity}
           onChanged={() => mutate()}
         />
-      ) : null}
+      ) : (
+        <Suspense fallback={null}>
+          <LinkedActivity onClose={focusPage} onChanged={() => mutate()} />
+        </Suspense>
+      )}
     </main>
   );
+}
+
+function LinkedActivity({ onClose, onChanged }: { onClose: () => void; onChanged: () => void }) {
+  const router = useRouter();
+  const id = useSearchParams().get("activity_id");
+  const { data, error, isLoading } = useSWR<{ activity: Activity }>(
+    id ? `/api/activities/${encodeURIComponent(id)}?defer_garmin_swim=true` : null,
+    fetcher,
+    { shouldRetryOnError: false },
+  );
+  const close = useCallback(() => {
+    router.replace("/activities", { scroll: false });
+    onClose();
+  }, [router, onClose]);
+
+  if (error) return <p role="alert" className="text-sm text-tone-danger">Не удалось открыть выбранную активность.</p>;
+  if (isLoading) return <p role="status" className="text-sm text-ink-soft">Открываем активность…</p>;
+  if (!data) return null;
+  return <ActivityCardModal key={data.activity.activity_id} activity={data.activity} detailsLoaded onClose={close} onChanged={onChanged} />;
 }
 
 const GRADE_CLASSES: Record<string, string> = {
@@ -607,10 +633,12 @@ function MultisportSegments({
 
 function ActivityCardModal({
   activity,
+  detailsLoaded = false,
   onClose,
   onChanged,
 }: {
   activity: Activity;
+  detailsLoaded?: boolean;
   onClose: () => void;
   onChanged: () => void;
 }) {
@@ -641,6 +669,7 @@ function ActivityCardModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
+  const suppliedDetails = useRef(detailsLoaded ? { activity } : null);
 
   useEffect(() => {
     closeButton.current?.focus();
@@ -679,7 +708,10 @@ function ActivityCardModal({
     let cancelled = false;
     setDetailLoading(true);
     setSwimSeriesStatus("idle");
-    fetcher<{ activity: Activity }>(`/api/activities/${id}?defer_garmin_swim=true`)
+    const request = suppliedDetails.current
+      ? Promise.resolve(suppliedDetails.current)
+      : fetcher<{ activity: Activity }>(`/api/activities/${id}?defer_garmin_swim=true`);
+    request
       .then((res) => {
         if (!cancelled) {
           setIntervals(res.activity.intervals ?? null);

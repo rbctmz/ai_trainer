@@ -15,6 +15,7 @@ from data.data_processor_phase1 import Phase1DataProcessor
 from models.activity_intervals import normalize_garmin_splits_payload
 from services.cache_registry import clear_caches
 from services.activity_ingest import ingest_provider_activity, normalize_provider_activity
+from services.swim_workout_fact import sync_garmin_swim_references
 from services.sync_cursor import resolve_window_from_cursor
 from utils.app_state import HeadlessState
 
@@ -345,6 +346,7 @@ def sync_garmin_data(
         warnings=result.warnings,
         activity_intervals_client=client,
     )
+    sync_garmin_swim_references(database, as_of=end_date.date())
     _advance_garmin_activity_cursor(database, end_date, clean=not activities_error)
 
     _emit_progress(

@@ -993,40 +993,47 @@ function PlanWeeks({ onResolveAmbiguous }: { onResolveAmbiguous: () => void }) {
       <WeekLoadChart chart={data.chart} />
       {data.authored_swim?.state === "unavailable"
         ? <p role="alert" className="text-sm text-ink-soft">Назначения тренера пока недоступны.</p>
-        : swimByDate.size > 0 ? <p className="text-sm text-ink-soft">TSS плавания тренера пока неизвестен. График показывает нагрузку с известным TSS.</p> : null}
+        : swimByDate.size > 0 ? <p className="text-sm text-ink-soft">Плановый TSS плавания тренера пока неизвестен. Процент выполнения и остаток относятся к части плана с известным TSS.</p> : null}
       <p className="text-xs text-ink-faint">
         {data.window?.returned_weeks} из {data.window?.total_weeks} недель сохранённого плана. Факт и статусы совпадений получены одним локальным снимком на {data.as_of}.
       </p>
-      {data.weeks.map((week) => (
-        <details
-          key={week.week_start}
-          open={week.is_current}
-          className="overflow-x-auto rounded-card border border-surface-border bg-surface shadow-card"
-        >
-          <summary className="cursor-pointer list-none p-4 marker:hidden">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <div className="text-xs text-ink-faint">{week.week_start} — {week.week_end} · {week.state === "current" ? "текущая неделя" : week.state === "past" ? "прошедшая" : "будущая"}</div>
-                <div className="mt-1 font-semibold text-ink"><span className={`mr-2 inline-block rounded px-1.5 py-0.5 text-xs ${PHASE_TONES[week.phase] ?? "bg-surface-muted text-ink-soft"}`}>Фаза: {week.phase}</span></div>
-                {week.focus.length ? <div className="mt-1 text-xs text-ink-soft">Фокус: {week.focus.map((item) => item.name).join(" · ")}</div> : null}
+      {data.weeks.map((week) => {
+        const unknownPlanTss = week.target_tss === 0 && week.days.some(day => swimByDate.has(day.date));
+        return (
+          <details
+            key={week.week_start}
+            open={week.is_current}
+            className="overflow-x-auto rounded-card border border-surface-border bg-surface shadow-card"
+          >
+            <summary className="cursor-pointer list-none p-4 marker:hidden">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="text-xs text-ink-faint">{week.week_start} — {week.week_end} · {week.state === "current" ? "текущая неделя" : week.state === "past" ? "прошедшая" : "будущая"}</div>
+                  <div className="mt-1 font-semibold text-ink"><span className={`mr-2 inline-block rounded px-1.5 py-0.5 text-xs ${PHASE_TONES[week.phase] ?? "bg-surface-muted text-ink-soft"}`}>Фаза: {week.phase}</span></div>
+                  {week.focus.length ? <div className="mt-1 text-xs text-ink-soft">Фокус: {week.focus.map((item) => item.name).join(" · ")}</div> : null}
+                </div>
+                <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-right text-xs tabular-nums text-ink-soft">
+                  <span>План: <strong className="text-ink">{unknownPlanTss ? "TSS неизвестен" : `${week.target_tss} TSS`}</strong></span>
+                  <span>Факт: <strong className="text-ink">{week.actual_tss ?? "—"}</strong></span>
+                  <span>Вне плана: <strong className="text-tone-warning">{week.unplanned_tss || "—"}</strong></span>
+                  {week.completion_percent == null
+                    ? !unknownPlanTss && <span>Ожидается</span>
+                    : <span>{week.completion_percent}%</span>}
+                </div>
               </div>
-              <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-right text-xs tabular-nums text-ink-soft">
-                <span>План: <strong className="text-ink">{week.target_tss} TSS</strong></span>
-                <span>Факт: <strong className="text-ink">{week.actual_tss ?? "—"}</strong></span>
-                <span>Вне плана: <strong className="text-tone-warning">{week.unplanned_tss || "—"}</strong></span>
-                <span>{week.completion_percent == null ? "Ожидается" : `${week.completion_percent}%`}</span>
+              {week.state === "current" ? (
+                <div className="mt-2 text-xs text-ink-soft">В процессе{!unknownPlanTss ? ` · осталось ${week.remaining_tss} TSS` : ""}</div>
+              ) : null}
+              {week.events.length ? <div className="mt-2 flex flex-wrap gap-1 text-xs">{week.events.map((event) => <span key={`${event.priority}-${event.date}`} className="rounded bg-surface-muted px-1.5 py-0.5 text-ink"><strong>{event.priority}</strong> · {event.label}</span>)}</div> : null}
+            </summary>
+            <div className="border-t border-surface-border p-4">
+              <div className="grid gap-2">
+                {week.days.map((day) => <WeekDay key={day.date} day={day} authoredSwim={swimByDate.get(day.date) ?? []} onResolveAmbiguous={onResolveAmbiguous} />)}
               </div>
             </div>
-            {week.state === "current" ? <div className="mt-2 text-xs text-ink-soft">В процессе · осталось {week.remaining_tss} TSS</div> : null}
-            {week.events.length ? <div className="mt-2 flex flex-wrap gap-1 text-xs">{week.events.map((event) => <span key={`${event.priority}-${event.date}`} className="rounded bg-surface-muted px-1.5 py-0.5 text-ink"><strong>{event.priority}</strong> · {event.label}</span>)}</div> : null}
-          </summary>
-          <div className="border-t border-surface-border p-4">
-            <div className="grid gap-2">
-              {week.days.map((day) => <WeekDay key={day.date} day={day} authoredSwim={swimByDate.get(day.date) ?? []} onResolveAmbiguous={onResolveAmbiguous} />)}
-            </div>
-          </div>
-        </details>
-      ))}
+          </details>
+        );
+      })}
     </section>
   );
 }
@@ -1062,7 +1069,7 @@ function WeekDay({ day, authoredSwim, onResolveAmbiguous }: { day: WeekByWeekPla
     <article className="rounded-lg bg-surface-muted p-3">
       <div className="flex flex-wrap items-start justify-between gap-2 text-sm">
         <div><strong className="text-ink">{day.date}</strong><span className="ml-2 text-xs text-ink-faint">{dayLabel}</span></div>
-        <div className="text-right text-xs tabular-nums text-ink-soft">План {day.target_tss} · факт {day.actual_tss ?? "—"}{day.unplanned_tss ? <span className="ml-1 text-tone-warning">+{day.unplanned_tss} вне плана</span> : null}</div>
+        <div className="text-right text-xs tabular-nums text-ink-soft">{day.target_tss === 0 && authoredSwim.length ? "Плановый TSS неизвестен" : `План ${day.target_tss}`} · факт {day.actual_tss ?? "—"}{day.unplanned_tss ? <span className="ml-1 text-tone-warning">+{day.unplanned_tss} вне плана</span> : null}</div>
       </div>
       {day.events.length ? <div className="mt-2 text-xs text-ink-soft">{day.events.map((event) => <span key={`${event.priority}-${event.date}`} className="mr-2"><strong className="text-ink">{event.priority}</strong> · {event.label}</span>)}</div> : null}
       {day.sessions.length ? <div className="mt-2 grid gap-2">{day.sessions.map((session) => <WeekLeaf key={session.session_id || session.name} session={session} dayIndex={day.index} onResolveAmbiguous={onResolveAmbiguous} />)}</div> : null}

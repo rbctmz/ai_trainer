@@ -5536,7 +5536,7 @@ class Database:
 
             # Existing link → re-ingest idempotency + external-identity-change detection.
             cursor.execute(
-                'SELECT id, canonical_activity_id, external_provider, external_id '
+                'SELECT id, canonical_activity_id, external_provider, external_id, provider_payload '
                 'FROM activity_provider_links WHERE provider=? AND provider_activity_id=?',
                 (provider, provider_activity_id),
             )
@@ -5547,6 +5547,21 @@ class Database:
                 affected.add(existing_link[1])
                 if existing_link[2] == 'garmin':
                     old_garmin_coord = existing_link[3]
+                same_garmin_source = provider == 'garmin' or (
+                    provider == 'intervals' and external_provider == existing_link[2] == 'garmin'
+                    and external_id == existing_link[3]
+                )
+                if same_garmin_source and existing_link[4]:
+                    try:
+                        previous = json.loads(existing_link[4])
+                    except (TypeError, ValueError):
+                        previous = None
+                    if (isinstance(previous, dict) and previous.get('date') == canonical.get('date')
+                            and 'garmin_swim_workout_id' in previous):
+                        payload_json = json.dumps({
+                            **canonical,
+                            'garmin_swim_workout_id': previous['garmin_swim_workout_id'],
+                        }, default=str)
                 cursor.execute(
                     '''UPDATE activity_provider_links
                        SET canonical_activity_id=?, external_provider=?, external_id=?,

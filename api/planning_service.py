@@ -2486,12 +2486,29 @@ def week_by_week_plan(db: Database) -> Dict[str, Any]:
     # These two sources already own leaf materialization/exportability and
     # match semantics.  The reader joins their immutable output once here.
     exported_days = {int(item["index"]): item for item in plan_days(goal_plan)}
+    authored_calendar = {}
+    reconciliation_options = {}
+    assignments_by_date: Dict[str, List[Dict[str, Any]]] = {}
+    if goal_plan.get("swim_calendar"):
+        from models.swim_calendar import calendar_assignments
+        from services.swim_calendar import read_calendar
+
+        try:
+            assignments = read_calendar(db, checkpoint_id=checkpoint["id"], include_current_protection=True)["assignments"]
+            reconciliation_options["authored_assignments"] = calendar_assignments(goal_plan)
+            authored_calendar = {"authored_swim": {"state": "available", "assignments": assignments}}
+            for assignment in assignments:
+                assignments_by_date.setdefault(assignment["date"], []).append(assignment)
+        except PlanningBuildPreviewError:
+            authored_calendar = {"authored_swim": {"state": "unavailable", "assignments": []}}
     reconciliation = reconciliation_at(
         db,
         weeks=_WEEK_BY_WEEK_RECONCILIATION_WEEKS,
         as_of=today,
         include_provider=False, checkpoint=checkpoint,
+        **reconciliation_options,
     )
+    authored_facts = reconciliation.get("authored_swim_facts") or {}
     matches = {
         str(row.get("session_id")): dict(row)
         for row in list(reconciliation.get("rows") or [])
@@ -2527,6 +2544,7 @@ def week_by_week_plan(db: Database) -> Dict[str, Any]:
         elif context["state"] == "scheduled":
             week_state = "future"
         days: List[Dict[str, Any]] = []
+        comparable_actual_tss = 0.0
         for offset in range(7):
             day_date = week_start + timedelta(days=offset)
             iso_date = day_date.isoformat()
@@ -2553,12 +2571,24 @@ def week_by_week_plan(db: Database) -> Dict[str, Any]:
                             "actual_activity_ids": list((match or {}).get("actual_activity_ids") or []),
                         }
                     )
+            if day_date <= today:
+                comparable_actual_tss += round(actual_tss, 1)
+            authored = assignments_by_date.get(iso_date, [])
+            known_actual_load = any(session["actual_tss"] is not None for session in sessions)
+            has_authored_fact = False
+            for assignment in authored:
+                fact = authored_facts.get(assignment["assignment_id"])
+                if fact is not None:
+                    assignment["fact"] = fact
+                    has_authored_fact = True
+                    known_actual_load |= fact["tss"] is not None
+                    actual_tss += fact["tss"] or 0
             day_state = "past" if day_date < today else "future" if day_date > today else "current"
             if context["state"] == "period_ended":
                 day_state = "past"
             elif context["state"] == "scheduled":
                 day_state = "future"
-            plan_state = "planned" if target_tss > 0 else "unplanned" if unplanned_tss > 0 else "rest"
+            plan_state = "planned" if target_tss > 0 or authored else "unplanned" if unplanned_tss > 0 else "rest"
             days.append(
                 {
                     "index": entry[0] if entry else None,
@@ -2566,7 +2596,9 @@ def week_by_week_plan(db: Database) -> Dict[str, Any]:
                     "state": day_state,
                     "plan_state": plan_state,
                     "target_tss": target_tss,
-                    "actual_tss": round(actual_tss, 1) if day_date <= today else None,
+                    "actual_tss": round(actual_tss, 1) if day_date <= today and (
+                        known_actual_load or not has_authored_fact
+                    ) else None,
                     "unplanned_tss": unplanned_tss,
                     "unplanned_activities": unplanned,
                     "sessions": sessions,
@@ -2583,7 +2615,7 @@ def week_by_week_plan(db: Database) -> Dict[str, Any]:
             for session in list(day["sessions"])
         ]
         completion_percent = (
-            round((float(actual_tss or 0.0) / target_tss) * 100, 1)
+            round((comparable_actual_tss / target_tss) * 100, 1)
             if week_state != "future" and target_tss > 0
             else None
         )
@@ -2599,7 +2631,7 @@ def week_by_week_plan(db: Database) -> Dict[str, Any]:
             "actual_tss": actual_tss,
             "unplanned_tss": unplanned_tss,
             "completion_percent": completion_percent,
-            "remaining_tss": round(max(0.0, target_tss - float(actual_tss or 0.0)), 1) if week_state == "current" else None,
+            "remaining_tss": round(max(0.0, target_tss - comparable_actual_tss), 1) if week_state == "current" else None,
             "adherence": {
                 "exact": statuses.count("exact"),
                 "substituted": statuses.count("substituted"),
@@ -2646,14 +2678,6 @@ def week_by_week_plan(db: Database) -> Dict[str, Any]:
     for row in chart_rows:
         row["target_percent"] = round((float(row["target_tss"]) / chart_maximum) * 100, 1) if chart_maximum else 0.0
         row["actual_percent"] = round((float(row["actual_tss"] or 0.0) / chart_maximum) * 100, 1) if row["actual_tss"] is not None and chart_maximum else None
-    authored_calendar = {}
-    if goal_plan.get("swim_calendar"):
-        from services.swim_calendar import read_calendar
-        try:
-            assignments = read_calendar(db, checkpoint_id=checkpoint["id"], include_current_protection=True)["assignments"]
-            authored_calendar = {"authored_swim": {"state": "available", "assignments": assignments}}
-        except PlanningBuildPreviewError:
-            authored_calendar = {"authored_swim": {"state": "unavailable", "assignments": []}}
     return {
         "has_plan": True,
         "state": "available",
