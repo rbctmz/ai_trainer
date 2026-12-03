@@ -3,7 +3,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PAGE = ROOT / "web/app/activities/page.tsx"
+PAGE = ROOT / "web/app/activities/ActivityList.tsx"
 TYPES = ROOT / "web/lib/types.ts"
 
 
@@ -23,8 +23,9 @@ def test_activity_table_has_accessible_multisport_stage_disclosure() -> None:
     assert "activity.segments?.length" in source
     assert "aria-expanded={expanded}" in source
     assert 'aria-label={`${expanded ? "Скрыть" : "Показать"} этапы: ${activity.group_label}`}' in source
-    assert "<MultisportSegments activity={activity} onSelect={onSelect}" in source
-    assert "onClick={(event) => onSelect(segment, event.currentTarget)}" in source
+    assert "<MultisportSegments activity={activity}" in source
+    assert "activityId={segment.activity_id}" in source
+    assert "activityAnchor(segment.activity_id)" in source
     assert 'aria-label={`Открыть этап: ${segment.sport_label ?? segment.sport}`}' in source
     assert "Этапы триатлона" in source
     assert 'stages: "по этапам"' in source

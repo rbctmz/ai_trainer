@@ -21,7 +21,7 @@ STATUS_ROW = REPO_ROOT / "web/components/dashboard/StatusRow.tsx"
 ACTIVITIES_WIDGET = REPO_ROOT / "web/components/dashboard/ActivitiesWidget.tsx"
 DRILL_HEADER = REPO_ROOT / "web/components/ui/DrillDownHeader.tsx"
 DETAIL_PAGES = [
-    REPO_ROOT / "web/app/activities/page.tsx",
+    REPO_ROOT / "web/app/activities/ActivityList.tsx",
     REPO_ROOT / "web/app/sleep/page.tsx",
     REPO_ROOT / "web/app/hrv/page.tsx",
 ]

@@ -325,7 +325,7 @@ def test_today_planning_and_activity_render_one_shared_projection_component() ->
     ).read()
     today = open("web/app/today/page.tsx", encoding="utf-8").read()
     planning = open("web/app/planning/page.tsx", encoding="utf-8").read()
-    activities = open("web/app/activities/page.tsx", encoding="utf-8").read()
+    activities = open("web/app/activities/[id]/ActivityDetail.tsx", encoding="utf-8").read()
 
     assert "SessionProjectionSummary" in component
     assert "projection.load.planned_tss" in component

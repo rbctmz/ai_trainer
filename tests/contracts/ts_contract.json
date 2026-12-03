@@ -1,12 +1,13 @@
 {
   "meta": {
     "source": "web/lib/types.ts",
-    "source_sha256": "d94ae3710af659390e758090c58f94752b366df027e5c234f3a4f4bb653d2a06",
+    "source_sha256": "d612269f95dae1fe900fc40a5f49dade20ab7d48a38c9eed2399a928cc8287fd",
     "registry": "tests/contracts/registry.json",
-    "registry_sha256": "b8153a033a73f5d73be78e10f4603d16dace9e1138b5ed91ff9dfb195c9dcad0"
+    "registry_sha256": "b9d3f53b9a0998c091c934ada544da6e7838ef043d337cf325d67ac046bfaa31"
   },
   "roots": [
     "ActivitiesResponse",
+    "ActivityDetailResponse",
     "AdherenceRibbonResponse",
     "AthleteProfileResponse",
     "BackupStatus",
@@ -235,6 +236,24 @@
           "optional": false,
           "spec": {
             "kinds": [
+              "string"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "activity_name": {
+          "optional": true,
+          "spec": {
+            "kinds": [
+              "null",
               "string"
             ],
             "literals": [],
@@ -976,6 +995,38 @@
             "items": null,
             "fields": null,
             "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        }
+      },
+      "ref": null,
+      "wildcard": false,
+      "variants": null,
+      "record_values": null,
+      "array_length": null
+    },
+    "ActivityDetailResponse": {
+      "kinds": [
+        "object"
+      ],
+      "literals": [],
+      "widened": false,
+      "items": null,
+      "fields": {
+        "activity": {
+          "optional": false,
+          "spec": {
+            "kinds": [
+              "object"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": "Activity",
             "wildcard": false,
             "variants": null,
             "record_values": null,

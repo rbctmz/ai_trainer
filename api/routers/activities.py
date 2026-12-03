@@ -115,6 +115,7 @@ def _base_item(row: Any) -> dict[str, Any]:
         tss_source = "unknown"
     return {
         "activity_id": _text(row.get("activity_id")) or "",
+        "activity_name": _text(row.get("activity_name")),
         "date": pd.to_datetime(row["date"]).strftime("%Y-%m-%d"),
         "date_label": format_date_label(row.get("date")),
         "sport": normalize_sport_key(raw_sport),

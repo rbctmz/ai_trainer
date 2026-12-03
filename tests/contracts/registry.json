@@ -1,5 +1,11 @@
 {
   "endpoints": {
+    "/api/activities/{id}": {
+      "interface": "ActivityDetailResponse",
+      "scenarios": [
+        {"state": "demo", "expect": 200, "path_params": {"id": "first_swim_activity_id"}, "query_params": {"defer_garmin_swim": "true"}}
+      ]
+    },
     "/api/activities/{id}/swim-series": {
       "interface": "SwimSeriesFactResponse",
       "scenarios": [
@@ -496,11 +502,6 @@
       "path": "/api/coach/history/{id}",
       "file": "web/app/coach/page.tsx",
       "reason": "локальный тип ChatDetail в модуле страницы; follow-up: перенести в types.ts"
-    },
-    {
-      "path": "/api/activities/{id}",
-      "file": "web/app/activities/page.tsx",
-      "reason": "инлайн-обёртка { activity: Activity }; follow-up: перенести в types.ts"
     }
   ]
 }
