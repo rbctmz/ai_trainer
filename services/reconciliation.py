@@ -19,6 +19,10 @@ from services.planning_cycles import current_plan_snapshot
 from models.plan_actual_reconciliation import build_reconciliation
 from models.planning_checkpoints import restore_goal_plan_from_checkpoint
 from models.session_identity import ensure_session_identities
+from models.swim_calendar import SwimCalendarAssignment
+from models.planning_build_confirmation import PlanningBuildPreviewError
+from services.swim_workout_fact import read_authored_swim_matches
+from utils.product_semantics import normalize_sport_key
 
 
 _UNSET = object()
@@ -69,6 +73,7 @@ def reconciliation_at(
     as_of: date | str | None = None,
     include_provider: bool = True,
     checkpoint: dict[str, Any] | None | object = _UNSET,
+    authored_assignments: list[SwimCalendarAssignment] | None = None,
 ) -> Dict[str, Any]:
     latest = current_plan_snapshot(db)[1] if checkpoint is _UNSET else checkpoint
     goal_plan = restore_goal_plan_from_checkpoint(latest)
@@ -92,15 +97,30 @@ def reconciliation_at(
         start_date=start.isoformat(),
         end_date=resolved_as_of.isoformat(),
     )
+    activity_rows = db.get_activities_between(start.isoformat(), resolved_as_of.isoformat())
+    authored_matches = None
+    if authored_assignments:
+        swim_dates = {
+            str(row["activity_id"]): str(row["date"])
+            for row in activity_rows if normalize_sport_key(row.get("sport")) == "swim"
+        }
+        try:
+            authored_matches = read_authored_swim_matches(
+                db, authored_assignments, swim_dates=swim_dates, first=start, last=resolved_as_of,
+            )
+        except PlanningBuildPreviewError:
+            # The ordinary plan remains available when authored evidence cannot be read.
+            pass
     payload = build_reconciliation(
         goal_plan,
-        db.get_activities_between(start.isoformat(), resolved_as_of.isoformat()),
+        activity_rows,
         as_of=resolved_as_of,
         weeks=resolved_weeks,
         base_checkpoint_id=int(latest.get("id")),
         provider_activities=provider_activities,
         provider_events=provider_events,
         ledger_rows=ledger_rows,
+        authored_matches=authored_matches,
     )
     if provider.get("status") == "unavailable":
         quality = dict(payload.get("data_quality") or {})

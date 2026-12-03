@@ -463,15 +463,17 @@ def build_reconciliation(
     provider_activities: Any | None = None,
     provider_events: Any | None = None,
     ledger_rows: Sequence[Mapping[str, Any]] | None = None,
+    authored_matches: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Build one read-only evidence snapshot for the completed lookback."""
     resolved_plan = ensure_session_identities(goal_plan)
     end = as_of
     resolved_weeks = max(1, int(weeks or 1))
     start = end - timedelta(days=resolved_weeks * 7 - 1)
+    input_rows = _records(activities)
     activity_rows = [
         item
-        for raw in _records(activities)
+        for raw in input_rows
         if (item := _activity_snapshot(raw)) is not None
         and start <= date.fromisoformat(item["date"]) <= end
     ]
@@ -535,6 +537,10 @@ def build_reconciliation(
         and str(row.get("match_method") or "")
         in {"user_confirmed", "admin_resolve"}
         for activity_id in row.get("actual_activity_ids", []) or []
+    }
+    authored_matches = {
+        activity_id: assignment_id for activity_id, assignment_id in (authored_matches or {}).items()
+        if activity_id not in reserved_user_activity_ids
     }
     planned_signature_counts: dict[tuple[str, str], int] = {}
     for index, entry in enumerate(parent_sessions):
@@ -667,6 +673,7 @@ def build_reconciliation(
                         "вся связка не считается выполненной"
                     )
             else:
+                day_activities = [item for item in day_activities if item["activity_id"] not in authored_matches]
                 same_sport = [item for item in day_activities if item.get("sport") == planned.get("sport")]
                 signature_count = planned_signature_counts.get((planned["date"], planned["sport"]), 0)
                 if len(same_sport) == 1 and signature_count == 1:
@@ -737,6 +744,20 @@ def build_reconciliation(
             }
         )
 
+    authored_facts = {}
+    if authored_matches:
+        raw_by_id = {str(raw.get("activity_id")): raw for raw in input_rows}
+        for item in activity_rows:
+            activity_id = item["activity_id"]
+            if activity_id not in authored_matches or activity_id in assigned_ids:
+                continue
+            raw = raw_by_id[activity_id]
+            authored_facts[authored_matches[activity_id]] = {
+                "activity_id": activity_id,
+                "tss": _nonnegative_number(raw.get("tss")),
+                "duration_minutes": _nonnegative_number(raw.get("duration_minutes")),
+            }
+            assigned_ids.add(activity_id)
     unplanned = [item for item in activity_rows if item["activity_id"] not in assigned_ids]
     matched_count = sum(1 for row in rows if row["match_status"] == "matched")
     ambiguous_count = sum(1 for row in rows if row["match_status"] == "ambiguous")
@@ -752,7 +773,10 @@ def build_reconciliation(
         reasons.append("ambiguous_matches")
     data_status = "sufficient" if not reasons else "data_gap"
     planned_tss = round(sum(float(row["tss"]) for row in rows), 1)
-    matched_actual_tss = round(sum(float(row["actual_total_tss"]) for row in rows), 1)
+    matched_actual_tss = round(
+        sum(float(row["actual_total_tss"]) for row in rows)
+        + sum(fact["tss"] or 0.0 for fact in authored_facts.values()), 1,
+    )
     unplanned_tss = round(sum(float(item.get("tss") or 0.0) for item in unplanned), 1)
     total_actual_tss = round(sum(float(item.get("tss") or 0.0) for item in activity_rows), 1)
 
@@ -763,6 +787,7 @@ def build_reconciliation(
         "window": {"start": start.isoformat(), "end": end.isoformat(), "weeks": resolved_weeks},
         "rows": rows,
         "unplanned_activities": unplanned,
+        **({"authored_swim_facts": authored_facts} if authored_facts else {}),
         "data_quality": {
             "status": data_status,
             "planned_session_count": planned_count,

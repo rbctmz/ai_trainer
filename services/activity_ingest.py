@@ -253,6 +253,9 @@ def _normalize_intervals(row: dict[str, Any]) -> ProviderActivity:
         "tss": canonical_tss,
         "tss_method": canonical_method,
     }
+    if sport in {"swimming", "openwaterswim"} and "paired_event_id" in row:
+        event_id = row["paired_event_id"]
+        canonical["paired_event_id"] = event_id if type(event_id) is int and 0 < event_id < 2**63 else None
 
     return ProviderActivity(
         provider="intervals",
