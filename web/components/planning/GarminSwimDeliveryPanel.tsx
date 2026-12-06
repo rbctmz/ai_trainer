@@ -32,7 +32,7 @@ export function GarminSwimDeliveryPanel({ row, checkpointId, editable }: {
   editable: boolean;
 }) {
   const { data, mutate } = useSWR<GarminSwimRead>(
-    `/api/planning/swim-calendar/garmin-delivery?assignment_id=${encodeURIComponent(row.assignment_id)}`, fetcher,
+    `/api/planning/swim-calendar/garmin-delivery?assignment_id=${encodeURIComponent(row.assignment_id)}&expected_checkpoint_id=${checkpointId}`, fetcher,
   );
   const [preview, setPreview] = useState<GarminSwimPreview | null>(null);
   const [busy, setBusy] = useState(false);
@@ -43,6 +43,7 @@ export function GarminSwimDeliveryPanel({ row, checkpointId, editable }: {
   const heading = useRef<HTMLHeadingElement>(null);
   const pendingId = useRef<string | null>(null);
   const receipt = data?.receipt;
+  const previous = data?.previous_delivery;
   const stale = !!preview && preview.checkpoint_id !== checkpointId;
   useEffect(() => { if (preview) draftHeading.current?.focus(); }, [preview]);
 
@@ -74,7 +75,7 @@ export function GarminSwimDeliveryPanel({ row, checkpointId, editable }: {
       const result = await postJSON<GarminSwimConfirmed>("/api/planning/swim-calendar/garmin-delivery/confirm", {
         preview_id: previewId, confirm: true,
       });
-      await mutate({ enabled: data.enabled, receipt: result }, false);
+      await mutate({ ...data, receipt: result }, false);
       setBackupWarning(result.backup.state === "degraded");
       setPreview(null);
       setPossiblySent(false);
@@ -94,7 +95,15 @@ export function GarminSwimDeliveryPanel({ row, checkpointId, editable }: {
     <h4 ref={heading} tabIndex={-1} className="font-medium text-ink">Garmin Connect напрямую</h4>
     {problem ? <p role="alert" className="text-ink">{problem}</p> : null}
     {backupWarning ? <p role="status">Квитанция сохранена, резервная копия не обновилась.</p> : null}
-    {receipt ? <div role="status" className="space-y-1 text-ink">
+    {receipt && previous ? <div role="status" className="space-y-1 text-ink">
+      <p>Текущее назначение: {row.title} · версия {row.program_revision} · {row.date}.</p>
+      <p>Текущее назначение ещё не отправлено в Garmin.</p>
+      <p>{receipt.workout_verified ? "Ранее отправлено" : "Предыдущая попытка отправки"}: {previous.name} · версия {previous.program_revision} · {receipt.target_date}.</p>
+      {receipt.status === "uncertain" ? <p>Результат предыдущей отправки пока неизвестен.</p> : null}
+      {receipt.workout_url ? <a className="underline" href={receipt.workout_url} target="_blank" rel="noreferrer">Открыть предыдущую тренировку в Garmin</a> : null}
+      {(receipt.status === "uncertain" || receipt.status === "workout_verified") ? <div><button type="button" className={button} disabled={busy || !data?.enabled}
+        onClick={() => void confirm(receipt.preview_id, true)}>Сверить предыдущую отправку Garmin</button></div> : null}
+    </div> : receipt ? <div role="status" className="space-y-1 text-ink">
       <p>{receipt.workout_verified ? "Тренировка сверена в Garmin Connect."
         : receipt.workout_id ? "Garmin создал тренировку, сверка шагов не подтверждена."
           : "Результат отправки в Garmin пока неизвестен."}</p>

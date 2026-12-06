@@ -181,11 +181,34 @@ def _receipt(stored: dict, result: dict | None = None) -> dict:
             "calendar_verified": calendar_verified}
 
 
-def read_garmin_swim(db: Database, assignment_id: UUID, *, demo: bool) -> dict:
+def read_garmin_swim(
+    db: Database, assignment_id: UUID, *, demo: bool, expected_checkpoint_id: int | None = None,
+) -> dict:
     with _transaction(db) as conn:
+        checkpoint = db._get_current_planning_checkpoint(conn)
+        if expected_checkpoint_id is not None and (
+            checkpoint is None or checkpoint["id"] != expected_checkpoint_id
+        ):
+            raise PlanningBuildPreviewError("cycle_stale", "Цикл изменился. Обновите календарь.")
         row = _attempt(conn, str(assignment_id))
-        receipt = None if row is None else json.loads(row["receipt_json"]) if row["receipt_json"] else _receipt(_binding(row))
-    return {"enabled": not demo and not Settings.ACCEPTANCE_MODE and garmin_swim_mcp.configured_script() is not None, "receipt": receipt}
+        receipt = previous_delivery = None
+        if row is not None:
+            stored = _binding(row)
+            public = stored["public"]
+            sent = SwimCalendarAssignment.model_validate(public["assignment"])
+            current = next(
+                (assignment for assignment in calendar_assignments(checkpoint["goal_plan_snapshot"])
+                 if assignment.assignment_id == assignment_id),
+                None,
+            ) if checkpoint is not None else None
+            receipt = json.loads(row["receipt_json"]) if row["receipt_json"] else _receipt(stored)
+            if sent != current:
+                previous_delivery = {"program_revision": sent.program_revision, "name": public["name"]}
+    return {
+        "enabled": not demo and not Settings.ACCEPTANCE_MODE and garmin_swim_mcp.configured_script() is not None,
+        "receipt": receipt,
+        "previous_delivery": previous_delivery,
+    }
 
 
 def fact_delivery_candidates(

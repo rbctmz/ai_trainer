@@ -3396,4 +3396,5 @@ export interface GarminSwimConfirmed extends GarminSwimReceipt {
 export interface GarminSwimRead {
   enabled: boolean;
   receipt: GarminSwimReceipt | null;
+  previous_delivery: { program_revision: number; name: string } | null;
 }

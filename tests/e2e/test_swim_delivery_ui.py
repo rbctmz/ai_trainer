@@ -170,6 +170,37 @@ def test_garmin_direct_shows_groups_and_retains_calendar_receipt(web_stack, open
         if open_rests:
             return
 
+        replacement = garmin_repeat_program()
+        replacement["workouts"][0]["steps"][-1]["distance_meters"] = 50
+        version = confirm_preview(db, create_preview(db, replacement, base_revision=1)["preview_id"])
+        assignment_id = reviewed["changes"][0]["after"]["assignment_id"]
+        response = page.request.post(f"{root}/preview", data={
+            "request_id": str(uuid4()), "expected_checkpoint_id": db.get_current_planning_checkpoint()["id"],
+            "operation": {"kind": "substitute", "assignment_id": assignment_id,
+                          "program_id": version["program_id"], "program_revision": 2, "workout_id": "one"},
+        })
+        assert response.ok, response.text()
+        response = page.request.post(f"{root}/confirm", data={
+            "preview_id": response.json()["preview_id"], "confirm": True,
+        })
+        assert response.ok, response.text()
+        status = page.request.get(f"{root}/garmin-delivery", params={"assignment_id": assignment_id})
+        assert status.ok, status.text()
+        assert status.json()["previous_delivery"] == {"program_revision": 1, "name": "Example one"}
+        for _ in range(2):
+            page.reload()
+            open_delivery.click()
+            expect(panel).to_contain_text(f"Текущее назначение: Example one · версия 2 · {today}")
+            expect(panel).to_contain_text(f"Ранее отправлено: Example one · версия 1 · {today}")
+            expect(panel).to_contain_text("Текущее назначение ещё не отправлено в Garmin")
+            expect(panel.get_by_role("link", name="Открыть предыдущую тренировку в Garmin")).to_have_attribute(
+                "href", "https://connect.garmin.com/app/workout/123?workoutType=swimming",
+            )
+            expect(panel.get_by_role("button", name="Предпросмотр прямой отправки")).to_have_count(0)
+        if evidence:
+            panel.screenshot(path=evidence_dir / "garmin-previous-delivery.png")
+        assert page.request.get(state).json()["creates"] == start + 1
+
         activity = normalize_provider_activity({
             "activity_id": "987654", "date": today, "sport": "lap_swimming",
             "duration_minutes": 2.5, "distance_km": 0.1, "tss": 71,

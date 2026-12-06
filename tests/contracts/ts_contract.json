@@ -1,7 +1,7 @@
 {
   "meta": {
     "source": "web/lib/types.ts",
-    "source_sha256": "d612269f95dae1fe900fc40a5f49dade20ab7d48a38c9eed2399a928cc8287fd",
+    "source_sha256": "eb092310526a509ccc0bdf5195375ede5b2eb3f6ac0135f1610b18d9311eea13",
     "registry": "tests/contracts/registry.json",
     "registry_sha256": "b9d3f53b9a0998c091c934ada544da6e7838ef043d337cf325d67ac046bfaa31"
   },
@@ -14933,6 +14933,59 @@
             "widened": false,
             "items": null,
             "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "previous_delivery": {
+          "optional": false,
+          "spec": {
+            "kinds": [
+              "null",
+              "object"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": {
+              "name": {
+                "optional": false,
+                "spec": {
+                  "kinds": [
+                    "string"
+                  ],
+                  "literals": [],
+                  "widened": false,
+                  "items": null,
+                  "fields": null,
+                  "ref": null,
+                  "wildcard": false,
+                  "variants": null,
+                  "record_values": null,
+                  "array_length": null
+                }
+              },
+              "program_revision": {
+                "optional": false,
+                "spec": {
+                  "kinds": [
+                    "number"
+                  ],
+                  "literals": [],
+                  "widened": false,
+                  "items": null,
+                  "fields": null,
+                  "ref": null,
+                  "wildcard": false,
+                  "variants": null,
+                  "record_values": null,
+                  "array_length": null
+                }
+              }
+            },
             "ref": null,
             "wildcard": false,
             "variants": null,

@@ -118,6 +118,46 @@ def test_pins_assignment_and_replays_exact_receipt_without_second_send(delivery)
     assert fake.calls.count("send_swim_workout") == 1
 
 
+@pytest.mark.parametrize("change", ["revision", "workout", "date"])
+@pytest.mark.parametrize("uncertain", [False, True])
+def test_delivery_receipt_is_distinguished_after_calendar_change(delivery, change, uncertain):
+    db, assignment, checkpoint, fake = delivery
+    request = uuid4()
+    preview = garmin_swim_delivery.preview_garmin_swim(db, request, assignment, checkpoint)
+    fake.lose_response = fake.hide_result = uncertain
+    receipt = garmin_swim_delivery.confirm_garmin_swim(db, request, demo=False)
+    assert receipt["status"] == ("uncertain" if uncertain else "scheduled")
+    assert garmin_swim_delivery.read_garmin_swim(db, assignment, demo=False)["previous_delivery"] is None
+
+    operation = {"kind": "move", "assignment_id": str(assignment), "date": "2026-10-18"}
+    if change != "date":
+        program_id = preview["assignment"]["program_id"]
+        revision = 1
+        if change == "revision":
+            program = garmin_repeat_program()
+            program["workouts"][0]["steps"][-1]["distance_meters"] = 50
+            version = confirm_preview(db, create_preview(
+                db, program, base_revision=1,
+            )["preview_id"])
+            revision = version["revision"]
+        operation = {"kind": "substitute", "assignment_id": str(assignment),
+                     "program_id": program_id, "program_revision": revision,
+                     "workout_id": "two" if change == "workout" else "one"}
+
+    changed = preview_calendar(db, SwimCalendarRequest.model_validate({
+        "request_id": str(uuid4()), "expected_checkpoint_id": checkpoint, "operation": operation,
+    }))
+    confirm_calendar(db, changed["preview_id"])
+    calls_before_read = list(fake.calls)
+    status = garmin_swim_delivery.read_garmin_swim(db, assignment, demo=False)
+    assert status["receipt"] == receipt
+    assert status["previous_delivery"] == {
+        "program_revision": 1, "name": preview["name"],
+    }
+    assert fake.calls == calls_before_read
+    assert fake.calls.count("send_swim_workout") == 1
+
+
 def test_timeout_can_recover_only_the_existing_draft(delivery):
     db, assignment, checkpoint, fake = delivery
     request = uuid4()

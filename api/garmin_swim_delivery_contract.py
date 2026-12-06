@@ -57,6 +57,12 @@ class GarminSwimConfirmed(GarminSwimReceipt):
     backup: BackupStatus
 
 
+class GarminSwimPreviousDelivery(CalendarModel):
+    program_revision: Revision
+    name: str
+
+
 class GarminSwimRead(CalendarModel):
     enabled: bool
     receipt: GarminSwimReceipt | None
+    previous_delivery: GarminSwimPreviousDelivery | None
