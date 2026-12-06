@@ -121,6 +121,22 @@ def test_readiness_modern_client_takes_first_entry(monkeypatch: pytest.MonkeyPat
     assert readiness["readinessScore"] == 78
 
 
+def test_readiness_score_key_and_zero_survive_client_and_processor(monkeypatch: pytest.MonkeyPatch):
+    from data.data_processor_phase1 import Phase1DataProcessor
+
+    class _ScoreKeyStub:
+        def get_training_readiness(self, cdate):
+            return [{"score": 0, "calendarDate": cdate}]
+
+    client = _make_client(monkeypatch, _ScoreKeyStub())
+    readiness = client.get_training_readiness()
+    processed = Phase1DataProcessor.process_training_status_data(None, None, readiness)
+
+    assert readiness == {"score": 0, "calendarDate": datetime.now().strftime("%Y-%m-%d")}
+    assert processed["training_readiness"] == 0
+    assert processed["training_readiness_observed_at"] == readiness["calendarDate"]
+
+
 def test_readiness_legacy_client_falls_back_to_no_args(monkeypatch: pytest.MonkeyPatch):
     client = _make_client(monkeypatch, _LegacyReadinessStub())
 
