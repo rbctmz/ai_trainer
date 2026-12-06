@@ -168,6 +168,37 @@ def test_garmin_direct_shows_groups_and_retains_calendar_receipt(web_stack, open
         )
         assert page.request.get(state).json()["creates"] == start + 1
         if open_rests:
+            target_day = (date.fromisoformat(today) + timedelta(days=1)).isoformat()
+            move = page.get_by_role("button", name="Перенести: Example one", exact=True)
+            review = page.get_by_role("region", name="Предпросмотр календаря", exact=True)
+
+            def preview_move():
+                move.click()
+                page.get_by_label("Новая дата", exact=True).fill(target_day)
+                page.get_by_role("button", name="Проверить перенос", exact=True).click()
+
+            preview_move()
+            expect(review).to_contain_text("Автоматический перенос в Garmin Connect недоступен.")
+            expect(review).to_contain_text(today)
+            expect(review).to_contain_text(target_day)
+            expect(review.get_by_role("link", name="Открыть календарь Garmin Connect")).to_have_attribute(
+                "href", "https://connect.garmin.com/modern/calendar",
+            )
+            if screenshot := os.environ.get("AI_TRAINER_GARMIN_MOVE_SCREENSHOT"):
+                review.screenshot(path=screenshot)
+            review.get_by_role("button", name="Вернуться к правкам").click()
+            assert page.request.get(root).json()["assignments"][0]["date"] == today
+            assert page.request.get(state).json()["creates"] == start + 1
+
+            preview_move()
+            review.get_by_role("button", name="Перенести только в плане").click()
+            expect(page.get_by_role("status").filter(has_text="Календарь обновлён")).to_be_visible()
+            page.reload()
+            open_delivery.click()
+            expect(panel).to_contain_text(f"Текущее назначение: Example one · версия 1 · {target_day}")
+            expect(panel).to_contain_text(f"Ранее отправлено: Example one · версия 1 · {today}")
+            expect(panel.get_by_role("link", name="Открыть календарь Garmin Connect")).to_be_visible()
+            assert page.request.get(state).json()["creates"] == start + 1
             return
 
         replacement = garmin_repeat_program()

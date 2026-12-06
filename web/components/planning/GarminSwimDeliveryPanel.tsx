@@ -26,14 +26,24 @@ function Leaf({ step }: { step: GarminSwimLeaf }) {
   </li>;
 }
 
+export function GarminCalendarLink() {
+  return <a className="underline" href="https://connect.garmin.com/modern/calendar" target="_blank" rel="noreferrer">
+    Открыть календарь Garmin Connect
+  </a>;
+}
+
+export function useGarminSwimRead(assignmentId: string | null, checkpointId: number | null) {
+  return useSWR<GarminSwimRead>(assignmentId && checkpointId
+    ? `/api/planning/swim-calendar/garmin-delivery?assignment_id=${encodeURIComponent(assignmentId)}&expected_checkpoint_id=${checkpointId}`
+    : null, fetcher);
+}
+
 export function GarminSwimDeliveryPanel({ row, checkpointId, editable }: {
   row: SwimCalendarRow;
   checkpointId: number;
   editable: boolean;
 }) {
-  const { data, mutate } = useSWR<GarminSwimRead>(
-    `/api/planning/swim-calendar/garmin-delivery?assignment_id=${encodeURIComponent(row.assignment_id)}&expected_checkpoint_id=${checkpointId}`, fetcher,
-  );
+  const { data, mutate } = useGarminSwimRead(row.assignment_id, checkpointId);
   const [preview, setPreview] = useState<GarminSwimPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
@@ -99,6 +109,10 @@ export function GarminSwimDeliveryPanel({ row, checkpointId, editable }: {
       <p>Текущее назначение: {row.title} · версия {row.program_revision} · {row.date}.</p>
       <p>Текущее назначение ещё не отправлено в Garmin.</p>
       <p>{receipt.workout_verified ? "Ранее отправлено" : "Предыдущая попытка отправки"}: {previous.name} · версия {previous.program_revision} · {receipt.target_date}.</p>
+      {receipt.target_date !== row.date ? <p>
+        Дата в квитанции отличается от даты в плане. Проверьте назначение в Garmin Connect.{" "}
+        <GarminCalendarLink />
+      </p> : null}
       {receipt.status === "uncertain" ? <p>Результат предыдущей отправки пока неизвестен.</p> : null}
       {receipt.workout_url ? <a className="underline" href={receipt.workout_url} target="_blank" rel="noreferrer">Открыть предыдущую тренировку в Garmin</a> : null}
       {(receipt.status === "uncertain" || receipt.status === "workout_verified") ? <div><button type="button" className={button} disabled={busy || !data?.enabled}
