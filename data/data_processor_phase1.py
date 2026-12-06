@@ -515,7 +515,7 @@ class Phase1DataProcessor:
         """Обработка данных статуса тренированности"""
         # Readiness — самостоятельный источник (issue #557 review P2): без него
         # валидный readiness-only payload молча терялся.
-        if not status_raw_data and not vo2_data and not readiness_data:
+        if not status_raw_data and not vo2_data and readiness_data in (None, []):
             return None
         
         processed_data: Dict[str, Any] = {}
@@ -811,9 +811,15 @@ class Phase1DataProcessor:
                     processed_data['vo2_max'] = vo2_data
             
             # Готовность к тренировке
-            if readiness_data:
+            if readiness_data is not None and readiness_data != []:
+                # GarminClient normalizes modern list responses to one entry;
+                # the public key is `score`, while older payloads use
+                # `readinessScore`. Keep the provider's observation metadata.
                 if isinstance(readiness_data, dict):
-                    processed_data['training_readiness'] = readiness_data.get('readinessScore')
+                    score = readiness_data.get('score')
+                    if score is None:
+                        score = readiness_data.get('readinessScore')
+                    processed_data['training_readiness'] = score
                     # Дата измерения readiness из payload (issue #557).
                     from utils.observation_provenance import observation_local_date
 
@@ -829,8 +835,9 @@ class Phase1DataProcessor:
                         if resolved is not None:
                             observed = resolved.isoformat()
                             break
-                    processed_data['training_readiness_observed_at'] = observed
-                else:
+                    if score is not None:
+                        processed_data['training_readiness_observed_at'] = observed
+                elif readiness_data is not None:
                     processed_data['training_readiness'] = readiness_data
                     processed_data['training_readiness_observed_at'] = None
         

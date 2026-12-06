@@ -6478,6 +6478,12 @@ class Database:
                 parameters = []
                 for index, column in enumerate(self._TRAINING_STATUS_COLUMN_ORDER):
                     if column in self._READINESS_GUARDED_COLUMNS:
+                        # A missing readiness score means this sync did not
+                        # observe a new measurement. Preserve both the last
+                        # value and its provenance (including a valid zero).
+                        if data.get('training_readiness') is None:
+                            assignments.append(f"{column}={column}")
+                            continue
                         # CASE сравнивает дату измерения *текущей* строки с входящей,
                         # поэтому более старая запись не перезаписывает более новую
                         # даже при конкурентном писателе (окна TOCTOU нет).

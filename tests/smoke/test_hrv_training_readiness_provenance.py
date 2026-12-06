@@ -364,6 +364,60 @@ def test_readiness_only_payload_is_not_dropped(monkeypatch):
     assert warnings == []
 
 
+def test_training_readiness_score_zero_and_missing_score_handling():
+    from data.data_processor_phase1 import Phase1DataProcessor
+
+    processed = Phase1DataProcessor.process_training_status_data(
+        None, None, {"score": 0, "calendarDate": "2026-07-16"}
+    )
+
+    assert processed["training_readiness"] == 0
+    assert processed["training_readiness_observed_at"] == "2026-07-16"
+
+    legacy_scalar = Phase1DataProcessor.process_training_status_data(None, None, 0)
+    assert legacy_scalar["training_readiness"] == 0
+    assert legacy_scalar.get("training_readiness_observed_at") is None
+
+    missing_score = Phase1DataProcessor.process_training_status_data(
+        None, None, {"calendarDate": "2026-07-17"}
+    )
+    assert missing_score is None
+
+
+def test_missing_readiness_does_not_erase_prior_measurement_or_provenance(tmp_path):
+    db = Database(str(tmp_path / "missing_readiness_preserves.db"))
+    db.sync_training_status(
+        {"2026-07-16": {"training_readiness": 0,
+                        "training_readiness_observed_at": "2026-07-16"}}
+    )
+
+    db.sync_training_status({"2026-07-16": {"training_status": "PRODUCTIVE"}})
+    row = _training_row(db, "2026-07-16")
+
+    assert row["training_readiness"] == 0
+    assert row["training_readiness_observed_at"] == "2026-07-16"
+
+
+def test_today_projects_persisted_garmin_readiness_without_recalculating_it(tmp_path):
+    from api.today_snapshot import build_today_decision_snapshot
+
+    today = date.today()
+    db = Database(str(tmp_path / "today_readiness_projection.db"))
+    day = today.isoformat()
+    db.sync_training_status(
+        {day: {"training_readiness": 0,
+               "training_readiness_observed_at": day}}
+    )
+
+    payload = build_today_decision_snapshot(db, today=today)
+
+    assert payload["readiness"] is not None
+    assert any(
+        factor["key"] == "training_readiness" and factor["raw_value"] == 0
+        for factor in payload["readiness"]["factors"]
+    )
+
+
 def test_stale_readiness_does_not_move_the_composite_training_row(monkeypatch):
     """Review P1: the composite status row belongs to the sync date, not to readiness."""
     from services import sync as sync_module
