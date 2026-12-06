@@ -64,9 +64,14 @@ def delivery_confirm(
 
 
 @router.get("/garmin-delivery", response_model=GarminSwimRead)
-def garmin_delivery_read(assignment_id: UUID, demo: bool = Query(False),
-                         db: Database = Depends(get_database)) -> dict[str, Any]:
-    return garmin_swim_delivery.read_garmin_swim(db, assignment_id, demo=demo)
+def garmin_delivery_read(
+    assignment_id: UUID, demo: bool = Query(False),
+    expected_checkpoint_id: int | None = Query(None, ge=1),
+    db: Database = Depends(get_database),
+) -> dict[str, Any]:
+    return garmin_swim_delivery.read_garmin_swim(
+        db, assignment_id, demo=demo, expected_checkpoint_id=expected_checkpoint_id,
+    )
 
 
 @router.post("/garmin-delivery/preview", response_model=GarminSwimPreview)
