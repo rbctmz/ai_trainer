@@ -198,7 +198,23 @@ def test_garmin_direct_shows_groups_and_retains_calendar_receipt(web_stack, open
             expect(panel).to_contain_text(f"Текущее назначение: Example one · версия 1 · {target_day}")
             expect(panel).to_contain_text(f"Ранее отправлено: Example one · версия 1 · {today}")
             expect(panel.get_by_role("link", name="Открыть календарь Garmin Connect")).to_be_visible()
-            assert page.request.get(state).json()["creates"] == start + 1
+            expect(panel).to_contain_text("Дата в Garmin ещё не сверена")
+            manual = f"{api}/_e2e/garmin-swim-manual-date"
+            assert page.request.post(manual, params={"day": today}).ok
+            assert page.request.get(state).json()["date_reads"] == 0
+            panel.get_by_role("button", name="Сверить с Garmin").click()
+            expect(panel).to_contain_text(f"Назначение в Garmin Connect осталось на {today}")
+            assert page.request.get(state).json()["date_reads"] == 2
+            assert page.request.post(manual, params={"day": target_day}).ok
+            panel.get_by_role("button", name="Сверить с Garmin").click()
+            expect(panel).to_contain_text(f"Дата подтверждена в Garmin Connect: {target_day}")
+            assert page.request.get(state).json()["date_reads"] == 2
+            if screenshot := os.environ.get("AI_TRAINER_GARMIN_VERIFY_DATE_SCREENSHOT"):
+                panel.screenshot(path=screenshot)
+            page.reload()
+            open_delivery.click()
+            expect(panel).to_contain_text("Дата в Garmin ещё не сверена")
+            assert page.request.get(state).json() == {"creates": start + 1, "date_reads": 2}
             return
 
         replacement = garmin_repeat_program()

@@ -66,3 +66,8 @@ class GarminSwimRead(CalendarModel):
     enabled: bool
     receipt: GarminSwimReceipt | None
     previous_delivery: GarminSwimPreviousDelivery | None
+    verification_target_date: LocalDay | None
+
+
+class GarminSwimDateVerification(CalendarModel):
+    status: Literal["confirmed", "original", "unconfirmed", "unavailable", "stale"]

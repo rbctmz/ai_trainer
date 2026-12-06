@@ -151,6 +151,13 @@ def test_delivery_receipt_is_distinguished_after_calendar_change(delivery, chang
     calls_before_read = list(fake.calls)
     status = garmin_swim_delivery.read_garmin_swim(db, assignment, demo=False)
     assert status["receipt"] == receipt
+    assert status["verification_target_date"] == ("2026-10-18" if change == "date" and not uncertain else None)
+    if status["verification_target_date"] is None:
+        with pytest.raises(PlanningBuildPreviewError) as error:
+            garmin_swim_delivery.verify_moved_schedule(
+                db, assignment, db.get_current_planning_checkpoint()["id"], demo=False,
+            )
+        assert error.value.code == "garmin_swim_date_ineligible"
     assert status["previous_delivery"] == {
         "program_revision": 1, "name": preview["name"],
     }
@@ -321,3 +328,81 @@ def test_card_joins_direct_delivery_through_exact_garmin_workout_id(
         assert fact["steps"][1]["rest_seconds"] == 30
         assert reads == ["get_activity", "get_activity_splits"]
     assert db.get_activity_intervals("4321") == cached
+
+
+@pytest.mark.parametrize(("old", "new", "expected"), [
+    ((101,), (), "original"),
+    ((), (101,), "confirmed"),
+    ((101,), (102,), "unconfirmed"),
+    ((), (), "unconfirmed"),
+    ((), (101, 102), "unconfirmed"),
+    ((), (None,), "unconfirmed"),
+    (None, (101,), "unavailable"),
+])
+def test_read_back_moved_schedule_without_changing_receipt(delivery, monkeypatch, old, new, expected):
+    db, assignment, checkpoint, fake = delivery
+    request = uuid4()
+    before = garmin_swim_delivery.preview_garmin_swim(db, request, assignment, checkpoint)
+    receipt = garmin_swim_delivery.confirm_garmin_swim(db, request, demo=False)
+    moved = preview_calendar(db, SwimCalendarRequest.model_validate({
+        "request_id": str(uuid4()), "expected_checkpoint_id": checkpoint,
+        "operation": {"kind": "move", "assignment_id": str(assignment), "date": "2026-10-18"},
+    }))
+    updated = confirm_calendar(db, moved["preview_id"])
+    reads = []
+
+    def schedule_ids(workout_id, day):
+        assert workout_id == receipt["workout_id"]
+        reads.append(day)
+        return old if day == before["schedule_date"] else new
+
+    monkeypatch.setattr(garmin_swim_mcp, "calendar_schedule_ids", schedule_ids, raising=False)
+    calls = list(fake.calls)
+    assert garmin_swim_delivery.verify_moved_schedule(
+        db, assignment, updated["checkpoint_id"], demo=False,
+    ) == {"status": expected}
+    assert reads == ["2026-10-17", "2026-10-18"]
+    assert fake.calls == calls
+    assert garmin_swim_delivery.read_garmin_swim(db, assignment, demo=False)["receipt"] == receipt
+
+
+def test_moved_schedule_result_is_rejected_if_calendar_changes_during_read(delivery, monkeypatch):
+    db, assignment, checkpoint, _ = delivery
+    request = uuid4()
+    garmin_swim_delivery.preview_garmin_swim(db, request, assignment, checkpoint)
+    garmin_swim_delivery.confirm_garmin_swim(db, request, demo=False)
+
+    def move(base, day):
+        command = SwimCalendarRequest.model_validate({
+            "request_id": str(uuid4()), "expected_checkpoint_id": base,
+            "operation": {"kind": "move", "assignment_id": str(assignment), "date": day},
+        })
+        return confirm_calendar(db, preview_calendar(db, command)["preview_id"])["checkpoint_id"]
+
+    checkpoint = move(checkpoint, "2026-10-18")
+
+    def read_schedule_ids(_, day):
+        if day == "2026-10-18":
+            move(checkpoint, "2026-10-19")
+            return (101,)
+        return ()
+
+    monkeypatch.setattr(garmin_swim_mcp, "calendar_schedule_ids", read_schedule_ids)
+    with pytest.raises(PlanningBuildPreviewError) as error:
+        garmin_swim_delivery.verify_moved_schedule(db, assignment, checkpoint, demo=False)
+    assert error.value.code == "cycle_stale"
+
+
+@pytest.mark.parametrize(("payloads", "expected"), [
+    (["No workouts scheduled between 2026-10-17 and 2026-10-17."], ()),
+    (["Error retrieving scheduled workouts: unavailable"], None),
+    (['[{"workoutId":123,"scheduleDate":"2026-10-17","scheduledWorkoutId":12}]'], (12,)),
+    (['{"workoutId":900,"scheduleDate":"2026-10-17"}',
+      '{"workoutId":123,"scheduleDate":"2026-10-17","scheduledWorkoutId":12}'], (12,)),
+    (['{"workoutId":123,"scheduleDate":"2026-10-17"}'], (None,)),
+    (['{"workoutId":123,"scheduleDate":"2026-10-18","scheduledWorkoutId":12}'], None),
+    ([], None),
+])
+def test_calendar_read_distinguishes_empty_from_unavailable(payloads, expected):
+    result = {"content": [{"type": "text", "text": value} for value in payloads]}
+    assert garmin_swim_mcp._calendar_schedule_ids(result, 123, "2026-10-17") == expected

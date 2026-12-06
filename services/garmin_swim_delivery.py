@@ -192,6 +192,7 @@ def read_garmin_swim(
             raise PlanningBuildPreviewError("cycle_stale", "Цикл изменился. Обновите календарь.")
         row = _attempt(conn, str(assignment_id))
         receipt = previous_delivery = None
+        verification_target_date = None
         if row is not None:
             stored = _binding(row)
             public = stored["public"]
@@ -204,11 +205,43 @@ def read_garmin_swim(
             receipt = json.loads(row["receipt_json"]) if row["receipt_json"] else _receipt(stored)
             if sent != current:
                 previous_delivery = {"program_revision": sent.program_revision, "name": public["name"]}
+                if (
+                    current is not None
+                    and sent.model_copy(update={"date": current.date}) == current
+                    and receipt["status"] == "scheduled"
+                    and receipt["target_date"] == sent.date.isoformat()
+                ):
+                    verification_target_date = current.date.isoformat()
     return {
         "enabled": not demo and not Settings.ACCEPTANCE_MODE and garmin_swim_mcp.configured_script() is not None,
         "receipt": receipt,
         "previous_delivery": previous_delivery,
+        "verification_target_date": verification_target_date,
     }
+
+def verify_moved_schedule(db: Database, assignment_id: UUID, checkpoint_id: int, *, demo: bool) -> dict:
+    def read_bound_delivery():
+        return read_garmin_swim(db, assignment_id, demo=demo, expected_checkpoint_id=checkpoint_id)
+
+    bound = read_bound_delivery()
+    receipt = bound["receipt"]
+    current_date = bound["verification_target_date"]
+    if current_date is None or receipt is None:
+        raise PlanningBuildPreviewError("garmin_swim_date_ineligible", "Сверка даты для этого назначения недоступна.")
+    if not bound["enabled"]:
+        return {"status": "unavailable"}
+    old_ids = garmin_swim_mcp.calendar_schedule_ids(receipt["workout_id"], receipt["target_date"])
+    new_ids = garmin_swim_mcp.calendar_schedule_ids(receipt["workout_id"], current_date)
+    if read_bound_delivery() != bound:
+        raise PlanningBuildPreviewError("cycle_stale", "Отправка Garmin изменилась. Откройте панель заново.")
+
+    if old_ids is None or new_ids is None:
+        return {"status": "unavailable"}
+    if not old_ids and len(new_ids) == 1 and new_ids[0] is not None:
+        return {"status": "confirmed"}
+    if not new_ids and len(old_ids) == 1 and old_ids[0] is not None:
+        return {"status": "original"}
+    return {"status": "unconfirmed"}
 
 
 def fact_delivery_candidates(

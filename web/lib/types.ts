@@ -3397,4 +3397,9 @@ export interface GarminSwimRead {
   enabled: boolean;
   receipt: GarminSwimReceipt | null;
   previous_delivery: { program_revision: number; name: string } | null;
+  verification_target_date: string | null;
+}
+
+export interface GarminSwimDateVerification {
+  status: "confirmed" | "original" | "unconfirmed" | "unavailable" | "stale";
 }

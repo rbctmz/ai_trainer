@@ -1,9 +1,9 @@
 {
   "meta": {
     "source": "web/lib/types.ts",
-    "source_sha256": "eb092310526a509ccc0bdf5195375ede5b2eb3f6ac0135f1610b18d9311eea13",
+    "source_sha256": "b9e347e89f351e5d0601decb1b92b1f851a3bb294f78c501ae05819a87d792f2",
     "registry": "tests/contracts/registry.json",
-    "registry_sha256": "b9d3f53b9a0998c091c934ada544da6e7838ef043d337cf325d67ac046bfaa31"
+    "registry_sha256": "e034700207c2e2d679a047015e670b26a0b94abeff9af6eaef95618e0f6318c8"
   },
   "roots": [
     "ActivitiesResponse",
@@ -24,6 +24,7 @@
     "DataCoverageResponse",
     "DemandPreview",
     "GarminSwimConfirmed",
+    "GarminSwimDateVerification",
     "GarminSwimPreview",
     "GarminSwimRead",
     "HrvSummary",
@@ -14397,6 +14398,44 @@
       "record_values": null,
       "array_length": null
     },
+    "GarminSwimDateVerification": {
+      "kinds": [
+        "object"
+      ],
+      "literals": [],
+      "widened": false,
+      "items": null,
+      "fields": {
+        "status": {
+          "optional": false,
+          "spec": {
+            "kinds": [
+              "string"
+            ],
+            "literals": [
+              "confirmed",
+              "original",
+              "stale",
+              "unavailable",
+              "unconfirmed"
+            ],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        }
+      },
+      "ref": null,
+      "wildcard": false,
+      "variants": null,
+      "record_values": null,
+      "array_length": null
+    },
     "GarminSwimGroup": {
       "kinds": [
         "object"
@@ -15005,6 +15044,24 @@
             "items": null,
             "fields": null,
             "ref": "GarminSwimReceipt",
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "verification_target_date": {
+          "optional": false,
+          "spec": {
+            "kinds": [
+              "null",
+              "string"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
             "wildcard": false,
             "variants": null,
             "record_values": null,

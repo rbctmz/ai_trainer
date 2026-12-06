@@ -60,6 +60,40 @@ def scheduled_on(workout_id: int, day: str) -> bool:
     except (OSError, RuntimeError, TimeoutError, ValueError, KeyError, TypeError):
         return False
 
+def calendar_schedule_ids(workout_id: int, day: str) -> tuple[int | None, ...] | None:
+    """Read calendar IDs for one workout and day, or report unavailable evidence."""
+    script = configured_script()
+    try:
+        if script is None or workout_id <= 0 or date.fromisoformat(day).isoformat() != day:
+            return None
+        result = asyncio.run(_read_tool(script, "get_scheduled_workouts", {"start_date": day, "end_date": day}))
+        return _calendar_schedule_ids(result, workout_id, day)
+    except (OSError, RuntimeError, TimeoutError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _calendar_schedule_ids(result: object, workout_id: int, day: str) -> tuple[int | None, ...] | None:
+    if not isinstance(result, dict) or result.get("isError"):
+        return None
+    content = result.get("content")
+    if not isinstance(content, list) or not content:
+        return None
+    if (len(content) == 1 and isinstance(content[0], dict) and content[0].get("type") == "text"
+            and content[0].get("text") == f"No workouts scheduled between {day} and {day}."):
+        return ()
+    payloads = _read_payloads(result)
+    if len(payloads) != len(content):
+        return None
+    matches = []
+    for payload in payloads:
+        for entry in payload if isinstance(payload, list) else [payload]:
+            if not isinstance(entry, dict) or entry.get("scheduleDate") != day:
+                return None
+            if str(entry.get("workoutId")) == str(workout_id):
+                schedule_id = entry.get("scheduledWorkoutId")
+                matches.append(schedule_id if type(schedule_id) is int and schedule_id > 0 else None)
+    return tuple(matches)
+
 
 def read_activity(action: Literal["get_activity", "get_activity_splits"], activity_id: int) -> dict | None:
     """Read only the two Garmin objects needed to prove the workout-to-activity link."""

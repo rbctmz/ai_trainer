@@ -418,6 +418,12 @@
         {"state":"empty", "expect":200, "query_params":{"assignment_id":"55555555-5555-4555-8555-555555555555"}}
       ]
     },
+    "/api/planning/swim-calendar/garmin-delivery/verify-date": {
+      "interface": "GarminSwimDateVerification",
+      "scenarios": [
+        {"state":"empty", "expect":200, "query_params":{"assignment_id":"55555555-5555-4555-8555-555555555555","expected_checkpoint_id":1}}
+      ]
+    },
     "/api/planning/swim-calendar/garmin-delivery/preview": {
       "interface": "GarminSwimPreview",
       "method": "POST",
