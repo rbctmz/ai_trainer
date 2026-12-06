@@ -3,10 +3,12 @@
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 
 from api.deps import get_database
-from api.garmin_swim_delivery_contract import GarminSwimConfirmed, GarminSwimPreview, GarminSwimRead
+from api.garmin_swim_delivery_contract import (
+    GarminSwimConfirmed, GarminSwimDateVerification, GarminSwimPreview, GarminSwimRead,
+)
 from api.routers.planning_cycles import CycleRoute
 from api.swim_calendar_contract import (
     SwimCalendarConfirm, SwimCalendarPreview, SwimCalendarRead, SwimCalendarReceipt,
@@ -72,6 +74,20 @@ def garmin_delivery_read(
     return garmin_swim_delivery.read_garmin_swim(
         db, assignment_id, demo=demo, expected_checkpoint_id=expected_checkpoint_id,
     )
+
+
+@router.get("/garmin-delivery/verify-date", response_model=GarminSwimDateVerification)
+def garmin_delivery_verify_date(
+    assignment_id: UUID, expected_checkpoint_id: Annotated[int, Query(ge=1)], response: Response,
+    demo: bool = Query(False), db: Database = Depends(get_database),
+) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return garmin_swim_delivery.verify_moved_schedule(db, assignment_id, expected_checkpoint_id, demo=demo)
+    except PlanningBuildPreviewError as error:
+        if error.code == "cycle_stale":
+            return {"status": "stale"}
+        raise
 
 
 @router.post("/garmin-delivery/preview", response_model=GarminSwimPreview)

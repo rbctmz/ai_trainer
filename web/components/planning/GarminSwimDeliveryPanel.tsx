@@ -5,7 +5,7 @@ import useSWR from "swr";
 import { button, primary } from "@/components/swim/styles";
 import { ApiError, fetcher, postJSON } from "@/lib/api";
 import type {
-  GarminSwimConfirmed, GarminSwimLeaf, GarminSwimPreview, GarminSwimRead, SwimCalendarRow,
+  GarminSwimConfirmed, GarminSwimDateVerification, GarminSwimLeaf, GarminSwimPreview, GarminSwimRead, SwimCalendarRow,
 } from "@/lib/types";
 
 const labels: Record<string, string> = {
@@ -36,6 +36,40 @@ export function useGarminSwimRead(assignmentId: string | null, checkpointId: num
   return useSWR<GarminSwimRead>(assignmentId && checkpointId
     ? `/api/planning/swim-calendar/garmin-delivery?assignment_id=${encodeURIComponent(assignmentId)}&expected_checkpoint_id=${checkpointId}`
     : null, fetcher);
+}
+
+function GarminDateVerification({ assignmentId, checkpointId, currentDate, originalDate }: {
+  assignmentId: string; checkpointId: number; currentDate: string; originalDate: string;
+}) {
+  const [status, setStatus] = useState<GarminSwimDateVerification["status"] | "unchecked">("unchecked");
+  const [checking, setChecking] = useState(false);
+  const messages = {
+    unchecked: "Дата в Garmin ещё не сверена.",
+    confirmed: `Дата подтверждена в Garmin Connect: ${currentDate}.`,
+    original: `Назначение в Garmin Connect осталось на ${originalDate}.`,
+    unconfirmed: "Перенос в Garmin Connect подтвердить не удалось.",
+    unavailable: "Сверка Garmin Connect недоступна. Повторите проверку.",
+    stale: "Календарь изменился. Обновите календарь и повторите проверку.",
+  };
+  async function check() {
+    setChecking(true);
+    try {
+      const result = await fetcher<GarminSwimDateVerification>(
+        `/api/planning/swim-calendar/garmin-delivery/verify-date?assignment_id=${encodeURIComponent(assignmentId)}&expected_checkpoint_id=${checkpointId}`,
+      );
+      setStatus(result.status);
+    } catch (error) {
+      setStatus(error instanceof ApiError && error.status === 409 ? "stale" : "unavailable");
+    } finally {
+      setChecking(false);
+    }
+  }
+  return <div className="space-y-1">
+    <p>{checking ? "Сверяем обе даты в Garmin Connect…" : messages[status]}</p>
+    <button type="button" className={button} disabled={checking || status === "stale"} onClick={() => void check()}>
+      Сверить с Garmin
+    </button>{" "}<GarminCalendarLink />
+  </div>;
 }
 
 export function GarminSwimDeliveryPanel({ row, checkpointId, editable }: {
@@ -85,7 +119,7 @@ export function GarminSwimDeliveryPanel({ row, checkpointId, editable }: {
       const result = await postJSON<GarminSwimConfirmed>("/api/planning/swim-calendar/garmin-delivery/confirm", {
         preview_id: previewId, confirm: true,
       });
-      await mutate({ ...data, receipt: result }, false);
+      await mutate({ ...data, receipt: result }, { revalidate: true });
       setBackupWarning(result.backup.state === "degraded");
       setPreview(null);
       setPossiblySent(false);
@@ -107,9 +141,12 @@ export function GarminSwimDeliveryPanel({ row, checkpointId, editable }: {
     {backupWarning ? <p role="status">Квитанция сохранена, резервная копия не обновилась.</p> : null}
     {receipt && previous ? <div role="status" className="space-y-1 text-ink">
       <p>Текущее назначение: {row.title} · версия {row.program_revision} · {row.date}.</p>
-      <p>Текущее назначение ещё не отправлено в Garmin.</p>
+      {!data?.verification_target_date ? <p>Текущее назначение ещё не отправлено в Garmin.</p> : null}
       <p>{receipt.workout_verified ? "Ранее отправлено" : "Предыдущая попытка отправки"}: {previous.name} · версия {previous.program_revision} · {receipt.target_date}.</p>
-      {receipt.target_date !== row.date ? <p>
+      {data?.verification_target_date ? <GarminDateVerification
+        key={`${checkpointId}:${receipt.preview_id}`} assignmentId={row.assignment_id} checkpointId={checkpointId}
+        currentDate={data.verification_target_date} originalDate={receipt.target_date}
+      /> : receipt.target_date !== row.date ? <p>
         Дата в квитанции отличается от даты в плане. Проверьте назначение в Garmin Connect.{" "}
         <GarminCalendarLink />
       </p> : null}

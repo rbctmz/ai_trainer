@@ -95,7 +95,29 @@ garmin_swim_mcp.scheduled_on = garmin_transport.scheduled_on
 
 @app.get("/_e2e/garmin-swim-delivery-state")
 def garmin_swim_delivery_state():
-    return {"creates": garmin_transport.calls.count("send_swim_workout")}
+    return {"creates": garmin_transport.calls.count("send_swim_workout"), "date_reads": _garmin_date_reads}
+
+
+_garmin_manual_date = None
+_garmin_date_reads = 0
+
+
+@app.post("/_e2e/garmin-swim-manual-date")
+def set_garmin_manual_date(day: str):
+    global _garmin_manual_date, _garmin_date_reads
+    _garmin_manual_date = day
+    _garmin_date_reads = 0
+    return {"date": day}
+
+
+def synthetic_garmin_calendar_ids(workout_id: int, day: str):
+    global _garmin_date_reads
+    _garmin_date_reads += 1
+    assert workout_id == 123
+    return (42,) if day == _garmin_manual_date else ()
+
+
+garmin_swim_mcp.calendar_schedule_ids = synthetic_garmin_calendar_ids
 
 
 def synthetic_garmin_activity(action: str, activity_id: int) -> dict | None:
