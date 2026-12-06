@@ -84,7 +84,8 @@ def test_trainer_workout_confirmation_and_move_appear_in_plan(web_stack, width, 
     page.get_by_role("button", name="Проверить перенос", exact=True).click()
     expect(review).to_contain_text(today.isoformat())
     expect(review).to_contain_text(tomorrow.isoformat())
-    review.get_by_role("button", name="Подтвердить изменения календаря", exact=True).click()
+    expect(review.get_by_role("link", name="Открыть календарь Garmin Connect")).to_have_count(0)
+    review.get_by_role("button", name="Перенести только в плане", exact=True).click()
     expect(page.get_by_role("status").filter(has_text="Календарь обновлён")).to_be_visible()
     after = page.request.get(f"{base}/api/planning/swim-calendar?demo=1").json()["assignments"]
     assert after == [{**rows[0], "date": tomorrow.isoformat()}]

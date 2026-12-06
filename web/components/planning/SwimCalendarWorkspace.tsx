@@ -12,6 +12,7 @@ import type {
 import { button, input, panel, primary } from "@/components/swim/styles";
 import { ProgramWorkoutSteps } from "@/components/swim/ProgramStructure";
 import { AuthoredSwimRow } from "./AuthoredSwimRow";
+import { GarminCalendarLink, useGarminSwimRead } from "./GarminSwimDeliveryPanel";
 import { SwimDeliveryPanel } from "./SwimDeliveryPanel";
 
 type Edit = { kind: "move" | "substitute"; row: SwimCalendarRow };
@@ -52,7 +53,10 @@ function Calendar({ selectedCheckpoint, programId, revision }: {
   const deliveryOrigin = useRef<HTMLButtonElement | null>(null);
   const [moveDate, setMoveDate] = useState("");
   const [rollback, setRollback] = useState("");
-  const [preview, setPreview] = useState<SwimCalendarPreview | null>(null);
+  const [review, setReview] = useState<{ preview: SwimCalendarPreview; operation: SwimCalendarOperation } | null>(null);
+  const preview = review?.preview;
+  const move = review?.operation.kind === "move" ? review.operation : null;
+  const { data: garminBeforeMove } = useGarminSwimRead(move?.assignment_id ?? null, preview?.base_checkpoint_id ?? null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [problem, setProblem] = useState("");
@@ -83,7 +87,8 @@ function Calendar({ selectedCheckpoint, programId, revision }: {
     setProblem("");
     setNotice("");
     try {
-      setPreview(await postJSON<SwimCalendarPreview>("/api/planning/swim-calendar/preview", request));
+      const result = await postJSON<SwimCalendarPreview>("/api/planning/swim-calendar/preview", request);
+      setReview({ preview: result, operation });
       pending.current = null;
     } catch (err) {
       setProblem(message(err));
@@ -102,7 +107,7 @@ function Calendar({ selectedCheckpoint, programId, revision }: {
       const receipt = await postJSON<SwimCalendarReceipt>("/api/planning/swim-calendar/confirm", {
         preview_id: preview.preview_id, confirm: true,
       });
-      setPreview(null);
+      setReview(null);
       setEdit(null);
       setAmbiguous(false);
       setNotice(`Календарь обновлён · версия плана ${receipt.checkpoint_id}`);
@@ -159,13 +164,17 @@ function Calendar({ selectedCheckpoint, programId, revision }: {
         {preview.warnings.map(warning => <li key={`${warning.date}:${warning.code}`}>{warning.date} · {warning.code === "load_uncertain"
           ? "Общая нагрузка на день неизвестна." : "На этот день уже есть другие тренировки."}</li>)}
       </ul> : null}
+      {move && garminBeforeMove?.receipt ? <p className="mt-3 text-sm text-ink">
+        Автоматический перенос в Garmin Connect недоступен. Дату в календаре Garmin можно изменить вручную.{" "}
+        <GarminCalendarLink />
+      </p> : null}
       {!ambiguous && data?.checkpoint_id !== preview.base_checkpoint_id
         ? <p className="mt-3 text-sm text-ink-soft">Цикл изменился. Подготовьте свежий предпросмотр.</p> : null}
       <div className="mt-4 flex flex-wrap gap-2">
         <button type="button" className={primary} disabled={busy || (!ambiguous && (!current || data?.checkpoint_id !== preview.base_checkpoint_id))}
-          onClick={() => void apply()}>{ambiguous ? "Повторить подтверждение" : "Подтвердить изменения календаря"}</button>
+          onClick={() => void apply()}>{ambiguous ? "Повторить подтверждение" : move ? "Перенести только в плане" : "Подтвердить изменения календаря"}</button>
         <button type="button" className={button} disabled={busy} onClick={() => {
-          setPreview(null); setProblem(""); setAmbiguous(false);
+          setReview(null); setProblem(""); setAmbiguous(false);
           requestAnimationFrame(() => origin.current?.focus());
         }}>
           {ambiguous ? "Вернуться к календарю" : "Вернуться к правкам"}
