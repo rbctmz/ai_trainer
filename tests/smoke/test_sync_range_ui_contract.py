@@ -79,6 +79,16 @@ def test_detailed_reload_is_reachable_on_a_populated_dashboard() -> None:
     assert "data?.has_data ?" in dashboard
 
 
+def test_detailed_reload_sits_right_below_the_header() -> None:
+    """#842: sync is a header action, so its details must not be buried mid-page."""
+    dashboard = (ROOT / "web" / "app" / "dashboard" / "page.tsx").read_text(encoding="utf-8")
+
+    header_end = dashboard.index("</header>")
+    details = dashboard.index("Синхронизация: подробнее и полная перезагрузка")
+    first_card = dashboard.index("<SubjectiveWellnessCard")
+    assert header_end < details < first_card
+
+
 # --- API side: the existing days contract is what the web now uses ------------
 
 

@@ -42,11 +42,6 @@ export default function DashboardPage() {
           <SyncControl onDone={() => mutate()} />
         </div>
       </header>
-      <SubjectiveWellnessCard data={data?.readiness_snapshot?.subjective_wellness} />
-
-      <ActivitiesWidget />
-
-      <DataCoverageCard />
 
       {data?.has_data ? (
         <details className="rounded-card border border-surface-border bg-surface p-4 shadow-card">
@@ -56,6 +51,12 @@ export default function DashboardPage() {
           <SyncControl detailed onDone={() => mutate()} />
         </details>
       ) : null}
+
+      <SubjectiveWellnessCard data={data?.readiness_snapshot?.subjective_wellness} />
+
+      <ActivitiesWidget />
+
+      <DataCoverageCard />
 
       {isLoading ? <SkeletonState /> : null}
 
