@@ -81,7 +81,8 @@ maintenance-only.
 
 - инвентаризация Streamlit-only поверхностей (admin/data management, sync logs,
   backup status, chat management, dev tools, acceptance runtime) —
-  [#834](https://github.com/rbctmz/ai_trainer/issues/834);
+  [#834](https://github.com/rbctmz/ai_trainer/issues/834); решения записаны в
+  [`streamlit_eol_surface_inventory.md`](streamlit_eol_surface_inventory.md);
 - ADR об удалении после решений по инвентаризации: границы `ui/`, `state/`,
   `services/data_cache.py:59`, `run.sh`, `run_acceptance.sh`;
 - при появлении релизов перечитать критерий (b) по релизам.
