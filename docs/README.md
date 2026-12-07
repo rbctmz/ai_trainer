@@ -45,6 +45,9 @@ of truth; it does not turn historical plans into current instructions.
   supported Intervals-primary bootstrap.
 - [`sqlite_backup_restore.md`](sqlite_backup_restore.md): current stopped-service
   SQLite backup, restore, rollback, and Docker volume runbook.
+- [`streamlit_eol_surface_inventory.md`](streamlit_eol_surface_inventory.md):
+  current per-surface decisions (migrate / delete-with-ui / dev-exception) for
+  the remaining Streamlit-only surfaces before the removal ADR (#834).
 - [`ai_coaching_guide.md`](ai_coaching_guide.md): current AI provider and AI
   Coaching behavior.
 
