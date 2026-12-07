@@ -1,7 +1,7 @@
 # Спецификация и ревью ADR-0011
 
 - **Issue** — [#845](https://github.com/rbctmz/ai_trainer/issues/845).
-- **Автор** — Codex, Spec / Architecture Owner. **Checker** — независимый reviewer после публикации кандидата. **Merge owner** — владелец AI Trainer (`rbctmz`).
+- **Автор** — Codex, Spec / Architecture Owner. **Checker** — независимый разбор в PR #846, опубликован `rbctmz`. **Merge owner** — владелец AI Trainer (`rbctmz`).
 - **Дата** — 2026-12-07. **Baseline** — `23a014f`. **Candidate head** — зафиксирован в PR.
 
 ## Change Class
@@ -20,10 +20,10 @@
 
 ## Definition of Done
 
-- [x] Все 11 поверхностей имеют явный исход и ссылку на issue, если сценарий сохраняется.
+- [x] Все 11 поверхностей имеют исход и проверяемую привязку к существующему контракту, процедуре или задаче. #845 ведёт подтверждение исходов, отдельный issue удаления ведёт их повторную проверку.
 - [x] Документированы замены `run.sh`, `run_acceptance.sh`, обязательный `db_path`, диагностика и rollback.
 - [ ] Локальные проверки и GitHub CI записаны.
-- [ ] Независимое ревью завершено, ExecPlan отражает его итог.
+- [x] Получено независимое ревью, ExecPlan отражает ответы на замечания.
 - [ ] Владелец принял ADR и определил issue и исполнителя для PR удаления.
 
 ## Public Contracts
@@ -61,12 +61,22 @@ N/A для #845, поскольку он не меняет runtime. Порядо
 - **Кандидат** — Ruff и `git diff --check` прошли. Сверены 11 строк инвентаризации, пути относительных ссылок и регистрация ADR в трёх документах.
 - **Характеризация** — изолированный pytest для `test_api_state_boundary.py`, `test_doctor_env.py` и `test_acceptance_child_rechecks_environment_before_main`. Получено `21 passed`, одно предупреждение Starlette о deprecated использовании httpx.
 - **Точки проверки** — потребители `validate_acceptance_child_environment`, обязательный `db_path`, маршрут stderr, Docker API service и владельцы существующих сценариев.
-- **CI и независимое ревью** — ожидаются после публикации кандидата.
+- **Исходный CI #846** — web contract и Playwright прошли. Первый Contributor-safe pytest упал на `test_two_callers_serialize_and_deduplicate` в модуле снимков SQLite. Тот же тест прошёл на базовом CI `23a014f` в составе job и в локальной целевой проверке. [Исходное падение](https://github.com/rbctmz/ai_trainer/actions/runs/47842177124/job/146708411872).
+- **Независимое ревью** — [раунд 1](https://github.com/rbctmz/ai_trainer/pull/846#pullrequestreview-6223305717), три P2 и пять P3. Ручной native review и CI исправленного кандидата ожидаются.
 - **Изменённые runtime-контракты** — N/A для #845.
 
 ## Review Findings
 
-Независимый отчёт ожидается. Замечания и их disposition записываются здесь и в ExecPlan.
+| Severity | Observed и проверка | Решение |
+| --- | --- | --- |
+| P2 | `Closes #845` в PR при Proposed ADR. | `Refs #845`. Владелец принимает ADR и назначает issue удаления перед закрытием #845. |
+| P2 | Закрытые issues в таблице не дают владельца предстоящей проверки. | Указаны действующие контракты и операторские процедуры. Issue-ссылки обозначены как evidence, #845 и issue удаления ведут подтверждение. |
+| P2 | Поиск на базовом дереве нашёл 34 тестовых файла с прямыми импортами `app`, `ui`, `state` или `streamlit`. | В ADR добавлены команды поиска, группы и исходы проверок. |
+| P3 | `app.py` сам импортирует проверку из Streamlit launcher. | Перенос функции и переключение всех потребителей предшествуют удалению старой команды. |
+| P3 | `services/acceptance_mode.py` используют legacy UI и тесты. | Названы удаляемый сервис, экспорт и тесты. Общая scratch-проверка остаётся. |
+| P3 | Proposed ADR находился в Current. | Ссылка перенесена в Drafts and Research. |
+| P3 | Два документа EOL ссылаются на старый launcher. | Запись о переключении добавляется в оба документа в PR удаления. |
+| P3 | Команда Ruff использовала путь к Python напрямую. | Сначала активируется venv, затем используется `python -m ruff`. |
 
 ## Native Review Rounds
 
