@@ -17,10 +17,16 @@ type SyncControlProps = {
   detailed?: boolean;
 };
 
+// Issue #838: explicit full-reload windows. `null` keeps the default
+// incremental sync (cursors only); a number forces a full reload of that
+// period on the server (`services/sync.py` treats `days` as "full").
+const SYNC_RANGE_OPTIONS = [7, 14, 30, 60, 90] as const;
+
 export function SyncControl({ onDone, detailed = false }: SyncControlProps) {
   const { data, error } = useSWR<SyncProvidersResponse>("/api/sync/providers", fetcher);
   const { mutate } = useSWRConfig();
   const [selectedSource, setSelectedSource] = useState<SyncSource | null>(null);
+  const [syncDays, setSyncDays] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [probeMessage, setProbeMessage] = useState<string | null>(null);
@@ -43,7 +49,11 @@ export function SyncControl({ onDone, detailed = false }: SyncControlProps) {
     setBusy(true);
     setMessage(null);
     try {
-      const started = await postJSON<SyncJobResponse>("/api/sync", { source: selectedSource });
+      const payload =
+        syncDays === null
+          ? { source: selectedSource }
+          : { source: selectedSource, days: syncDays };
+      const started = await postJSON<SyncJobResponse>("/api/sync", payload);
       setMessage(formatSyncJob(started, selectedSource));
       const final = isTerminalSyncState(started.sync_state)
         ? started
@@ -124,6 +134,35 @@ export function SyncControl({ onDone, detailed = false }: SyncControlProps) {
           </p>
         ) : null}
 
+        <div className="rounded-xl border border-surface-border bg-surface-muted/60 p-3 text-left">
+          <label className="flex flex-wrap items-center gap-2 text-xs text-ink-soft">
+            <span className="font-medium">Период синхронизации</span>
+            <select
+              aria-label="Период синхронизации"
+              value={syncDays ?? ""}
+              onChange={(event) => {
+                const value = event.target.value;
+                setSyncDays(value === "" ? null : Number(value));
+              }}
+              disabled={busy}
+              className="rounded-lg border border-surface-border bg-surface px-2 py-1.5 text-xs font-medium text-ink-soft disabled:opacity-50"
+            >
+              <option value="">Обычная (только новое)</option>
+              {SYNC_RANGE_OPTIONS.map((days) => (
+                <option key={days} value={days}>
+                  Полная за {days} дней
+                </option>
+              ))}
+            </select>
+          </label>
+          {syncDays !== null ? (
+            <p className="mt-2 text-[11px] text-tone-warning">
+              Полная перезагрузка: данные за {syncDays} дней будут запрошены заново. Обычно это
+              не нужно — обычная синхронизация догружает только пропущенное.
+            </p>
+          ) : null}
+        </div>
+
         <div className="flex flex-wrap items-center justify-center gap-3">
           <button
             type="button"
@@ -133,7 +172,9 @@ export function SyncControl({ onDone, detailed = false }: SyncControlProps) {
           >
             {busy
               ? "Синхронизирую…"
-              : `🔄 Синхронизировать ${selectedProvider?.label ?? "данные"}`}
+              : syncDays === null
+                ? `🔄 Синхронизировать ${selectedProvider?.label ?? "данные"}`
+                : `🔄 Перезагрузить ${syncDays} дн. · ${selectedProvider?.label ?? "данные"}`}
           </button>
           {selectedSource === "intervals" && selectedProvider?.configured ? (
             <button
