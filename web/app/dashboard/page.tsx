@@ -48,6 +48,15 @@ export default function DashboardPage() {
 
       <DataCoverageCard />
 
+      {data?.has_data ? (
+        <details className="rounded-card border border-surface-border bg-surface p-4 shadow-card">
+          <summary className="cursor-pointer text-sm font-medium text-ink-soft">
+            Синхронизация: подробнее и полная перезагрузка
+          </summary>
+          <SyncControl detailed onDone={() => mutate()} />
+        </details>
+      ) : null}
+
       {isLoading ? <SkeletonState /> : null}
 
       {error ? (

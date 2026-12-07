@@ -20,7 +20,7 @@
 | Поверхность | Где | Web-аналог | Решение |
 |---|---|---|---|
 | Инкрементальная синхронизация | `ui/pages/admin.py::render_data_management_page`, `app.py:173` | `SyncControl` на `/dashboard` (`web/app/dashboard/page.tsx:42,128`) | **delete-with-ui** |
-| Явная полная перезагрузка периода (7–90 дней) | `ui/pages/admin.py:150-160` | API поддерживает `SyncRequest.days`, UI не передаёт | **migrate** → [#838](https://github.com/rbctmz/ai_trainer/issues/838) |
+| Явная полная перезагрузка периода (7–90 дней) | `ui/pages/admin.py:150-160` | API поддерживает `SyncRequest.days`, UI передаёт `days` только при явном выборе (`web/components/sync/SyncControl.tsx`) | **migrate** → [#838](https://github.com/rbctmz/ai_trainer/issues/838) (реализовано в этом срезе) |
 | Статистика БД (активности/HRV/сон/здоровье) | `ui/pages/admin.py:162-191` | `DataCoverageCard` + `GET /api/sync/coverage` (`api/routers/system.py:96-102`) | **delete-with-ui**: покрытие важнее сырых счётчиков |
 | Очистка БД | `ui/pages/admin.py:193`, `app.py:240-266` | нет (осознанно) | **delete-with-ui**: destructive-действие не переносится в продукт; оператор использует `scripts/sqlite_backup_restore.py` |
 | Логи синхронизации | `ui/pages/admin.py::render_sync_logs_page` | нет | **dev-exception**: файлы `logs/garmin_sync_*.log` + `scripts/doctor_env.py` |
@@ -33,7 +33,9 @@
 
 ## Что это значит для ADR об удалении
 
-1. До удаления `ui/` закрыть единственный `migrate`-пункт — #838.
+1. Единственный `migrate`-пункт — #838 — закрывается этим срезом: период полной
+   перезагрузки доступен в web `SyncControl`. После merge блокеров для ADR не
+   остаётся.
 2. `dev-exception` не блокируют удаление продукта, но ADR должен назвать их
    судьбу: логи синхронизации и acceptance-runtime нельзя молча потерять.
 3. `delete-with-ui` фиксируют осознанный отказ от сценария: очистка БД и сырые

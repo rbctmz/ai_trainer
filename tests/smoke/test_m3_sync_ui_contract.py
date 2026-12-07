@@ -21,7 +21,7 @@ def test_m3_dashboard_uses_source_aware_sync_control() -> None:
 
     assert 'from "@/components/sync/SyncControl"' in dashboard
     assert 'useSWR<SyncProvidersResponse>("/api/sync/providers"' in control
-    assert 'postJSON<SyncJobResponse>("/api/sync", { source: selectedSource })' in control
+    assert 'postJSON<SyncJobResponse>("/api/sync", payload)' in control
     assert "job.source" in control
     assert 'postJSON<SyncProviderTestResponse>("/api/sync/providers/intervals/test"' in control
 
