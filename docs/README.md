@@ -37,6 +37,9 @@ of truth; it does not turn historical plans into current instructions.
   prioritized register of confirmed open technical debt.
 - [`architecture/adr_0001_web_primary_ui.md`](architecture/adr_0001_web_primary_ui.md):
   active web-first migration policy and Streamlit EOL criteria.
+- [`architecture/adr_0011_streamlit_removal.md`](architecture/adr_0011_streamlit_removal.md) —
+  proposed Streamlit EOL decision and migration and rollback plan (#845).
+  The [ExecPlan](streamlit_removal_adr_execplan.md) tracks review and owner acceptance.
 - [`architecture/adr_0008_intervals_activity_ingestion.md`](architecture/adr_0008_intervals_activity_ingestion.md):
   current multi-provider activity-ingestion contract.
 - [`activity_tss_methodology.md`](activity_tss_methodology.md): current
