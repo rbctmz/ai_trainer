@@ -1291,3 +1291,41 @@ Escaped defects: none observed as of 2026-12-07; the observation remains open.
 Non-blocking follow-up: [#831](https://github.com/rbctmz/ai_trainer/issues/831)
 records the acceptance-launcher test hygiene found during this run. It is
 independent of the merged diff and was not fixed here.
+
+## Class C Post-Merge Records — PR #833 and PR #835 (2026-12-07)
+
+Two docs-only PRs completed the Streamlit EOL bookkeeping after #832. Both were
+Class C, both used one native review round, and neither changed code, schema, or
+observable behavior.
+
+[PR #833](https://github.com/rbctmz/ai_trainer/pull/833) merged as `78e65ab` at
+10:45:58 UTC. PR cycle time was 26m 32s; issue lead time was not captured
+because the metrics update was a direct follow-up to #832. One native review of
+`1d4c73ece6` reported no findings and no open threads; the owner accepted that
+head. CI passed on the current head (Contributor-safe 9m 19s, Web E2E 12m 52s,
+web contract, secret scan, link).
+[Native review](https://github.com/rbctmz/ai_trainer/pull/833#issuecomment-7273669467)
+
+[PR #835](https://github.com/rbctmz/ai_trainer/pull/835) merged as `bdb2284` at
+11:23:11 UTC. PR cycle time was 17m 31s; issue lead time was not captured. One
+native review of `29752327c9` reported no findings and no open threads, and the
+owner accepted that head. CI passed (Contributor-safe 10m 18s, Web E2E 12m 26s,
+web contract, secret scan, link).
+[Native review](https://github.com/rbctmz/ai_trainer/pull/835#issuecomment-7273791729)
+
+**Observed:** the #835 readiness gate first refused the PR with `no linked
+issue` even though the change was docs-only, so the owner created follow-up
+issue #836 and linked it before acceptance.
+
+**Inferred:** the gate treats every PR as needing a closing issue reference, not
+only Class A/B work. The cheapest check is to look for a documented Class C
+exemption in the gate policy; none was found in
+`docs/loop_engineering_instruction.md` during this run.
+
+**Verified by:** the gate comment changed from `no linked issue` to
+`review result is not accepted` only after `Closes #836` was added to the PR
+body; the PR then merged cleanly. This is a process observation, not a product
+defect, and no gate change was proposed in this slice.
+
+Escaped defects: none observed for either PR as of 2026-12-07; observations
+remain open.
