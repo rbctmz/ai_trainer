@@ -68,6 +68,17 @@ def test_full_reload_button_states_the_window() -> None:
     assert "🔄 Перезагрузить ${syncDays} дн." in control
 
 
+def test_detailed_reload_is_reachable_on_a_populated_dashboard() -> None:
+    """Review P2 (#838): the detailed control must not live only in onboarding."""
+    dashboard = (ROOT / "web" / "app" / "dashboard" / "page.tsx").read_text(encoding="utf-8")
+
+    details_mount = dashboard.index("<SyncControl detailed")
+    onboarding_mount = dashboard.index("function Onboarding()")
+    assert details_mount < onboarding_mount
+    assert "Синхронизация: подробнее и полная перезагрузка" in dashboard
+    assert "data?.has_data ?" in dashboard
+
+
 # --- API side: the existing days contract is what the web now uses ------------
 
 
