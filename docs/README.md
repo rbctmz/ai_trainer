@@ -82,6 +82,9 @@ These completed ExecPlans describe the current product behavior and the invarian
 
 ## Drafts and Research
 
+- [`architecture/adr_0011_streamlit_removal.md`](architecture/adr_0011_streamlit_removal.md) —
+  proposed Streamlit EOL decision and migration and rollback plan (#845).
+  The [ExecPlan](streamlit_removal_adr_execplan.md) tracks review and owner acceptance.
 - [`bike_hr_tss_m0_execplan.md`](bike_hr_tss_m0_execplan.md): M0 research for
   issue #444 (personal bike TSS from HR without power) — data inventory,
   candidate comparison, and the M0 decision; the M1–M3 plan outline is a

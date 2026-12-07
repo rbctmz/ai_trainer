@@ -83,8 +83,9 @@ maintenance-only.
   backup status, chat management, dev tools, acceptance runtime) —
   [#834](https://github.com/rbctmz/ai_trainer/issues/834); решения записаны в
   [`streamlit_eol_surface_inventory.md`](streamlit_eol_surface_inventory.md);
-- ADR об удалении после решений по инвентаризации: границы `ui/`, `state/`,
-  `services/data_cache.py:59`, `run.sh`, `run_acceptance.sh`;
+- [ADR-0011 об удалении](architecture/adr_0011_streamlit_removal.md) в статусе
+  Proposed описывает границы `ui/`, `state/`, `services/data_cache.py`, `run.sh`
+  и `run_acceptance.sh` ([#845](https://github.com/rbctmz/ai_trainer/issues/845));
 - при появлении релизов перечитать критерий (b) по релизам.
 
 ## Реестр
