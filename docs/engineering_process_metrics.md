@@ -1253,3 +1253,41 @@ Ruff and contract freshness. GitHub CI and secret scan passed.
 The local Coach page and draft endpoint returned HTTP 200 after the update
 to `7344577`. The retained source was still at revision 0. The post-merge
 check used reads only. The live parse result on that source remains pending.
+
+## Class B Post-Merge Record — PR #832 / issue #603 (2026-12-07)
+
+[PR #832](https://github.com/rbctmz/ai_trainer/pull/832) merged as `f872dcb`
+at 10:18:28 UTC. PR cycle time was 26m 56s. Calendar lead time for
+[#603](https://github.com/rbctmz/ai_trainer/issues/603) was 80d 13h 15m 34s;
+the issue was opened on 2026-09-17 and waited for scheduling, so the value is
+calendar time, not active work. GitHub closed the issue on merge.
+
+One native review of `43458290bf` found no issues and left no open threads.
+Round 1 of the 2-round budget was used and no second pass was requested. The
+owner accepted that head with `status: review accepted`, and GitHub reported
+CLEAN before the SHA-bound merge.
+[Native review](https://github.com/rbctmz/ai_trainer/pull/832#issuecomment-7273547119)
+
+The change moved the remaining legacy display aggregations into the shared
+layer (`sum_activity_sport_totals`, `daily_activity_totals`/`hrv_rmssd_trend`,
+`sleep_averages`/`sleep_phase_averages`) and re-audited the Streamlit EOL
+criteria. The re-audit corrected the earlier claim that criterion (b) was met:
+two user-flow fixes to `ui/pages/dashboard.py` landed on 2026-09-20 (#598), so
+the two clean release cycles now start no earlier than September 2026.
+
+Behavior preservation was checked rather than assumed: 12 focused tests passed
+(6 existing, 6 characterization), a randomized probe compared the previous and
+new plan/fact index over 300 synthetic activity frames and found zero
+differences, and Ruff passed. The full local smoke run reported 4879 passed,
+10 skipped and 1 failed. The failure was environment-specific:
+`test_acceptance_default_runs_in_owned_scope_and_cleans_it` launches the real
+Streamlit because `ai_trainer_env/bin/python` takes precedence over the
+`PYTHON_BIN` stub; this diff does not touch the launcher or that test. The
+contributor-safe contour with that test deselected reported 4922 passed,
+15 skipped and 194 deselected. GitHub CI, web contract, Playwright and secret
+scan passed. [CI](https://github.com/rbctmz/ai_trainer/actions/runs/47794249558)
+
+Escaped defects: none observed as of 2026-12-07; the observation remains open.
+Non-blocking follow-up: [#831](https://github.com/rbctmz/ai_trainer/issues/831)
+records the acceptance-launcher test hygiene found during this run. It is
+independent of the merged diff and was not fixed here.
