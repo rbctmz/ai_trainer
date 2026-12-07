@@ -87,3 +87,12 @@ delivery, /recovery, /adherence, /hrv, /sleep, /activities). Streamlit-only
    извлечённой в shared-слой.
 3. Само удаление — отдельный ADR при выполнении критериев, с планом
    миграции `run.sh`/`run_acceptance.sh`.
+
+## Criterion (b) operationalization (added 2026-12-07)
+
+Репозиторий не версионирует релизы: `git tag` и `gh release list` пусты.
+Поэтому «полный релизный цикл» в критерии (b) до появления релизов трактуется
+как календарный месяц. При введении тегов/релизов критерий перечитывается по
+ним, и это решение пересматривается. Статус и evidence:
+[`../streamlit_eol_assessment.md`](../streamlit_eol_assessment.md). Это
+уточнение не меняет сам критерий и не назначает дату EOL.
