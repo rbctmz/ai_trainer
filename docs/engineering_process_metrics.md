@@ -1329,3 +1329,33 @@ defect, and no gate change was proposed in this slice.
 
 Escaped defects: none observed for either PR as of 2026-12-07; observations
 remain open.
+
+## Class A Post-Merge Record — PR #846 / issue #845 (2026-12-07)
+
+[PR #846](https://github.com/rbctmz/ai_trainer/pull/846) merged as `814c759` at
+20:53:08 UTC. PR cycle time was 6h 25m 24s. Calendar lead time for
+[#845](https://github.com/rbctmz/ai_trainer/issues/845) was 6h 37m 41s. The
+owner accepted the ADR and created the removal issue #847 before merge; #845
+remains open by design and closes after the removal PR.
+
+One working-session review round found three P2 and five P3 findings; the
+author answered all eight in `f6c3b0d` and the reviewer verified the delta.
+One native Codex review of `f20fcf2f27` reported no findings and no open
+threads; the owner accepted that head.
+[Native review](https://github.com/rbctmz/ai_trainer/pull/846#issuecomment-7488413587)
+
+**Observed:** the first Contributor-safe run failed on
+`tests/smoke/test_automatic_snapshots.py::test_two_callers_serialize_and_deduplicate`
+while the PR changed six Markdown files only; the same test passed locally and
+in the rerun. Final CI was green (Contributor-safe 8m 33s, Web E2E 12m 21s,
+contract, secret scan, link).
+
+**Inferred:** the failure is a timing-sensitive concurrency assertion, not a
+product regression from this diff. **Verified by:** local focused pass plus a
+green rerun on the unchanged head; the observation remains open for the test
+owner rather than being claimed as fixed.
+
+Owner wait between the clean native review and merge was 4h 34m (calendar time,
+not active work). Escaped defects: none observed as of 2026-12-07; the
+observation remains open. The removal work continues in
+[#847](https://github.com/rbctmz/ai_trainer/issues/847).
