@@ -8,7 +8,12 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from services.data_cache import load_activities, load_hrv
-from services.athlete_aggregates import hrv_baseline_rmssd, hrv_training_correlations
+from services.athlete_aggregates import (
+    daily_activity_totals,
+    hrv_baseline_rmssd,
+    hrv_rmssd_trend,
+    hrv_training_correlations,
+)
 from state import StateManager
 from ui.plotly_theme import get_plotly_theme
 
@@ -246,9 +251,10 @@ def render_hrv_page(state: StateManager) -> None:
         activities_df = load_activities(period_days)
 
         if not activities_df.empty:
-            activities_df["date"] = pd.to_datetime(activities_df["date"])
-
-            daily_training = activities_df.groupby("date").agg({"tss": "sum", "duration_minutes": "sum"}).reset_index()
+            daily_training = daily_activity_totals(
+                activities_df, columns=("tss", "duration_minutes")
+            )
+            daily_training["date"] = pd.to_datetime(daily_training["date"])
 
             combined_df = pd.merge(hrv_df, daily_training, on="date", how="left")
             combined_df["tss"] = combined_df["tss"].fillna(0)
@@ -422,8 +428,7 @@ def render_hrv_page(state: StateManager) -> None:
     ModernUI.render_section_title("Рекомендации по HRV", caption="Интерпретация динамики")
 
     if not hrv_df.empty and len(hrv_df) > 7:
-        recent_data = hrv_df.tail(7)
-        rmssd_trend = recent_data["rmssd"].ffill().pct_change().mean() * 100
+        rmssd_trend = hrv_rmssd_trend(hrv_df)
 
         col1, col2 = st.columns(2)
 

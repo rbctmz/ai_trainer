@@ -10,7 +10,7 @@ from plotly.subplots import make_subplots
 import streamlit as st
 
 from services.data_cache import load_sleep
-from services.athlete_aggregates import sleep_averages
+from services.athlete_aggregates import sleep_averages, sleep_phase_averages
 from state import StateManager
 from utils.sleep_metrics import compute_sleep_regularity
 
@@ -64,6 +64,11 @@ def render_sleep_page(state: StateManager) -> None:
             tone="warning",
         )
         return
+
+    # One shared computation per window (#603): every card and the
+    # recommendation copy read these instead of re-averaging inline.
+    averages = sleep_averages(filtered_df)
+    phases = sleep_phase_averages(filtered_df)
 
     latest_sleep = None
     if not filtered_df.empty:
@@ -415,7 +420,6 @@ def render_sleep_page(state: StateManager) -> None:
             hovermode="x unified",
         )
 
-        averages = sleep_averages(filtered_df)
         avg_score = averages["score"]
         avg_hours = averages["hours"]
         avg_efficiency = averages["efficiency"]
@@ -513,7 +517,7 @@ def render_sleep_page(state: StateManager) -> None:
         col1, col2, col3, col4 = st.columns(4)
 
         with col1:
-            avg_quality = filtered_df["sleep_score"].mean()
+            avg_quality = averages["score"]
             if pd.isna(avg_quality):
                 avg_quality = 0
 
@@ -533,7 +537,7 @@ def render_sleep_page(state: StateManager) -> None:
             )
 
         with col2:
-            avg_duration = filtered_df["total_sleep_minutes"].mean() / 60
+            avg_duration = averages["hours"]
             duration_status = "success" if 7 <= avg_duration <= 9 else "warning" if 6 <= avg_duration <= 10 else "danger"
 
             ModernUI.status_card(
@@ -544,7 +548,7 @@ def render_sleep_page(state: StateManager) -> None:
             )
 
         with col3:
-            avg_eff = filtered_df["sleep_efficiency"].mean()
+            avg_eff = averages["efficiency"]
             eff_status = "success" if avg_eff >= 85 else "warning" if avg_eff >= 75 else "danger"
 
             ModernUI.status_card(
@@ -555,7 +559,7 @@ def render_sleep_page(state: StateManager) -> None:
             )
 
         with col4:
-            avg_awake = filtered_df["awakenings_count"].mean()
+            avg_awake = averages["awakenings"]
             awake_status = "success" if avg_awake <= 2 else "warning" if avg_awake <= 4 else "danger"
 
             ModernUI.status_card(
@@ -568,9 +572,9 @@ def render_sleep_page(state: StateManager) -> None:
     if len(filtered_df) > 0:
         ModernUI.render_section_title("Распределение фаз сна", caption="Доля фаз за период")
 
-        avg_deep = filtered_df["deep_sleep_minutes"].mean()
-        avg_light = filtered_df["light_sleep_minutes"].mean()
-        avg_rem = filtered_df["rem_sleep_minutes"].mean()
+        avg_deep = phases["deep"]
+        avg_light = phases["light"]
+        avg_rem = phases["rem"]
 
         total_avg = avg_deep + avg_light + avg_rem
 
@@ -625,12 +629,13 @@ def render_sleep_page(state: StateManager) -> None:
 
         recommendations = []
 
-        avg_quality = filtered_df["sleep_score"].mean()
-        avg_duration = filtered_df["total_sleep_minutes"].mean() / 60
-        avg_deep = filtered_df["deep_sleep_minutes"].mean()
-        avg_rem = filtered_df["rem_sleep_minutes"].mean()
+        avg_quality = averages["score"]
+        avg_duration = averages["hours"]
+        avg_deep = phases["deep"]
+        avg_light = phases["light"]
+        avg_rem = phases["rem"]
         total_avg = avg_deep + avg_light + avg_rem
-        avg_awake = filtered_df["awakenings_count"].mean()
+        avg_awake = averages["awakenings"]
 
         if pd.isna(avg_quality):
             avg_quality = 0

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Any, Dict, List, Mapping
+from typing import Any, Dict, Iterable, List, Mapping, Tuple
 
 from models.planning_summary import (
     EXECUTION_ADAPTATION_FOLLOW_UP_MODE_LABELS_RU,
@@ -235,45 +235,95 @@ def _iter_activity_records(recent_activities: Any) -> List[Mapping[str, Any]]:
         return []
 
 
+def sum_activity_sport_totals(
+    rows: Iterable[Mapping[str, Any]],
+    *,
+    round_updates_to: int | None = None,
+) -> Dict[Tuple[str, str], Dict[str, Any]]:
+    """Aggregate prepared activity rows by (ISO date, normalized sport).
+
+    Row preparation stays with the caller: the plan/fact execution index
+    normalizes a narrower sport vocabulary and clamps negatives, while the
+    legacy planning page keeps unknown sports for its day totals. The
+    grouping and sums live here so both consumers share one implementation
+    and cannot drift (issue #603).
+
+    ``round_updates_to`` preserves the execution index's historical
+    round-after-every-addition behavior; without it totals stay raw and the
+    caller rounds once for display.
+    """
+    totals: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    for row in rows:
+        day = str(row.get("date") or "").strip()
+        if not day:
+            continue
+        sport = str(row.get("sport") or "").strip()
+        summary = totals.setdefault(
+            (day, sport),
+            {
+                "date": day,
+                "sport": sport,
+                "activity_count": 0,
+                "total_tss_raw": 0.0,
+                "total_duration_minutes_raw": 0.0,
+            },
+        )
+        summary["activity_count"] += 1
+        tss = _coerce_float(row.get("tss"))
+        duration = _coerce_float(row.get("duration_minutes"))
+        if round_updates_to is None:
+            summary["total_tss_raw"] += tss
+            summary["total_duration_minutes_raw"] += duration
+        else:
+            summary["total_tss_raw"] = round(
+                float(summary["total_tss_raw"]) + tss, round_updates_to
+            )
+            summary["total_duration_minutes_raw"] = round(
+                float(summary["total_duration_minutes_raw"]) + duration,
+                round_updates_to,
+            )
+    return totals
+
+
 def _build_recent_activity_index(
     recent_activities: Any,
 ) -> Dict[tuple[str, str], Dict[str, Any]]:
-    index: Dict[tuple[str, str], Dict[str, Any]] = {}
+    prepared_rows: List[Dict[str, Any]] = []
     for activity in _iter_activity_records(recent_activities):
         activity_date = _coerce_date(activity.get("date"))
         normalized_sport = _normalize_execution_sport(activity.get("sport"))
         if activity_date is None or not normalized_sport:
             continue
-        key = (activity_date.isoformat(), normalized_sport)
-        summary = index.setdefault(
-            key,
+        prepared_rows.append(
             {
                 "date": activity_date.isoformat(),
                 "sport": normalized_sport,
-                "activity_count": 0,
-                "actual_total_tss_raw": 0.0,
-                "actual_duration_minutes": 0.0,
-            },
-        )
-        summary["activity_count"] += 1
-        summary["actual_total_tss_raw"] = round(
-            float(summary["actual_total_tss_raw"] or 0.0)
-            + max(0.0, _coerce_float(activity.get("tss"))),
-            1,
-        )
-        summary["actual_duration_minutes"] = round(
-            float(summary["actual_duration_minutes"] or 0.0)
-            + max(
-                0.0,
-                _coerce_float(
-                    activity.get(
-                        "duration_minutes",
-                        activity.get("duration"),
-                    )
+                "tss": max(0.0, _coerce_float(activity.get("tss"))),
+                "duration_minutes": max(
+                    0.0,
+                    _coerce_float(
+                        activity.get(
+                            "duration_minutes",
+                            activity.get("duration"),
+                        )
+                    ),
                 ),
-            ),
-            1,
+            }
         )
+
+    index: Dict[tuple[str, str], Dict[str, Any]] = {}
+    for key, summary in sum_activity_sport_totals(
+        prepared_rows, round_updates_to=1
+    ).items():
+        index[key] = {
+            "date": summary["date"],
+            "sport": summary["sport"],
+            "activity_count": int(summary["activity_count"]),
+            "actual_total_tss_raw": round(float(summary["total_tss_raw"]), 1),
+            "actual_duration_minutes": round(
+                float(summary["total_duration_minutes_raw"]), 1
+            ),
+        }
     return index
 
 
