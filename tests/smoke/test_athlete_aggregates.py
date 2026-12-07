@@ -138,3 +138,119 @@ def test_pages_consume_shared_aggregates_without_inline_math():
 
     sleep = PAGES["sleep"].read_text(encoding="utf-8")
     assert "['sleep_score'].mean()" not in sleep
+
+
+# --- Issue #603: remaining shared-aggregation duplicates -------------------
+#
+# Characterization gate: the two Streamlit sites that still re-implemented a
+# shared aggregation must now read the shared helper, and both implementations
+# must return identical values for the same rows. The pages need Streamlit at
+# import time, so the page contract is checked textually the same way #349 did.
+
+EOL_603_PAGES = {
+    "planning": REPO_ROOT / "ui/pages/planning.py",
+    "hrv": REPO_ROOT / "ui/pages/hrv.py",
+    "sleep": REPO_ROOT / "ui/pages/sleep.py",
+}
+
+
+def _activity_records() -> list[dict[str, object]]:
+    return [
+        {"date": "2026-08-01", "sport": "running", "tss": 50.0, "duration_minutes": 60.0},
+        {"date": "2026-08-02", "sport": "cycling", "tss": 80.0, "duration_minutes": 120.0},
+        {"date": "2026-08-02", "sport": "running", "tss": 30.0, "duration_minutes": 30.0},
+        {"date": "2026-08-02", "sport": "strength", "tss": 0.0, "duration_minutes": 45.0},
+    ]
+
+
+def test_plan_fact_index_matches_shared_sport_totals():
+    from models.planning_execution import _build_recent_activity_index
+    from models.planning_execution import sum_activity_sport_totals
+
+    index = _build_recent_activity_index(_activity_records())
+
+    day_key = ("2026-08-02", "bike")
+    assert index[day_key]["activity_count"] == 1
+    assert index[day_key]["actual_total_tss_raw"] == 80.0
+    assert index[day_key]["actual_duration_minutes"] == 120.0
+
+    shared = sum_activity_sport_totals(
+        [
+            {
+                "date": record["date"],
+                "sport": "bike" if record["sport"] == "cycling" else record["sport"],
+                "tss": record["tss"],
+                "duration_minutes": record["duration_minutes"],
+            }
+            for record in _activity_records()
+        ]
+    )
+    run_totals = shared[("2026-08-02", "running")]
+    assert run_totals["activity_count"] == 1
+    assert run_totals["total_tss_raw"] == index[("2026-08-02", "run")]["actual_total_tss_raw"]
+    assert run_totals["total_duration_minutes_raw"] == index[("2026-08-02", "run")]["actual_duration_minutes"]
+
+
+def test_plan_fact_page_reads_shared_sport_totals():
+    planning = EOL_603_PAGES["planning"].read_text(encoding="utf-8")
+
+    assert "from models.planning_execution import sum_activity_sport_totals" in planning
+    assert 'groupby("normalized_sport")' not in planning
+    assert 'sport_df["tss"].sum()' not in planning
+
+
+def test_hrv_page_reads_shared_day_totals_and_trend():
+    hrv = EOL_603_PAGES["hrv"].read_text(encoding="utf-8")
+
+    assert "daily_activity_totals" in hrv
+    assert "hrv_rmssd_trend" in hrv
+    assert 'groupby("date").agg' not in hrv
+    assert 'pct_change().mean() * 100' not in hrv
+
+
+def test_hrv_rmssd_trend_matches_previous_inline_math():
+    from services.athlete_aggregates import hrv_rmssd_trend
+
+    df = pd.DataFrame(
+        {
+            "rmssd": [30.0, 33.0, 31.0, 35.0, 36.0, 34.0, 38.0, 40.0],
+        }
+    )
+
+    expected = df["rmssd"].tail(7).ffill().pct_change().mean() * 100
+    assert hrv_rmssd_trend(df) == expected
+
+
+def test_sleep_phase_averages_match_previous_inline_math():
+    from services.athlete_aggregates import sleep_phase_averages
+
+    df = pd.DataFrame(
+        {
+            "deep_sleep_minutes": [60.0, 80.0],
+            "light_sleep_minutes": [200.0, 220.0],
+            "rem_sleep_minutes": [90.0, 100.0],
+        }
+    )
+
+    phases = sleep_phase_averages(df)
+
+    assert phases["deep"] == df["deep_sleep_minutes"].mean()
+    assert phases["light"] == df["light_sleep_minutes"].mean()
+    assert phases["rem"] == df["rem_sleep_minutes"].mean()
+
+
+def test_sleep_page_uses_shared_averages_without_inline_math():
+    sleep = EOL_603_PAGES["sleep"].read_text(encoding="utf-8")
+
+    assert "sleep_phase_averages" in sleep
+    for column in (
+        "sleep_score",
+        "total_sleep_minutes",
+        "sleep_efficiency",
+        "awakenings_count",
+        "deep_sleep_minutes",
+        "light_sleep_minutes",
+        "rem_sleep_minutes",
+    ):
+        assert f'["{column}"].mean()' not in sleep
+    assert '["total_sleep_minutes"].mean() / 60' not in sleep

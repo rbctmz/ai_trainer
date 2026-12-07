@@ -76,6 +76,20 @@ def hrv_training_correlations(combined: pd.DataFrame) -> Dict[str, Any]:
     }
 
 
+def hrv_rmssd_trend(df: pd.DataFrame) -> float:
+    """Mean percent change of RMSSD over the last seven entries (#603)."""
+    return float(df["rmssd"].tail(7).ffill().pct_change().mean() * 100)
+
+
+def sleep_phase_averages(df: pd.DataFrame) -> Dict[str, float]:
+    """Window averages for the deep/light/REM phase minutes (#603)."""
+    return {
+        "deep": float(df["deep_sleep_minutes"].mean()),
+        "light": float(df["light_sleep_minutes"].mean()),
+        "rem": float(df["rem_sleep_minutes"].mean()),
+    }
+
+
 def sleep_averages(df: pd.DataFrame) -> Dict[str, float]:
     """Window averages for score, hours, efficiency and awakenings."""
     return {

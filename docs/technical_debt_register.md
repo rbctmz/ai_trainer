@@ -71,6 +71,17 @@
   (последние правки `ui/pages/` — 2026-08-01); режим maintenance-only,
   повторный аудит после двух релизных циклов без Streamlit user-flow фиксов.
 
+- **Обновление (2026-12-07):** перепроверка #603 по текущему дереву. Критерий
+  (b) остаётся невыполненным: после аудита 03.08 появились два user-flow фикса
+  `ui/pages/dashboard.py` (#598, `6226267` и `38ed4f0`, 20.09.2026), поэтому
+  заявление в issue #603 о фактическом выполнении (b) не подтверждается.
+  Критерий (c) сокращён: агрегации `planning.py` вынесены в
+  `models/planning_execution.sum_activity_sport_totals`, `hrv.py` читает
+  `daily_activity_totals`/`hrv_rmssd_trend`, `sleep.py` — `sleep_averages` и
+  `sleep_phase_averages`; встроенных доменных агрегатов в `ui/pages/*` не
+  осталось. EOL не назначается; режим maintenance-only. Документ:
+  [`streamlit_eol_assessment.md`](streamlit_eol_assessment.md).
+
 ### TD-005 — Отложенные compatibility-срезы M1
 
 - **ASR:** ASR-MOD-3, ASR-PERF-3

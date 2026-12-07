@@ -24,6 +24,7 @@ from models.planning_near_term import (
 )
 from models.planning_execution import rebuild_goal_plan_with_adjustment
 from models.planning_execution import summarize_execution_corrective_microcycle
+from models.planning_execution import sum_activity_sport_totals
 from ui.plotly_theme import apply_plotly_theme
 from models.planning_summary import (
     NEAR_TERM_EDIT_POST_STRATEGIES,
@@ -738,25 +739,57 @@ def _build_plan_fact_activity_index(activities_df: pd.DataFrame | None) -> Dict[
     normalized_df["duration_minutes"] = pd.to_numeric(duration_series, errors="coerce").fillna(0.0)
     normalized_df["tss"] = pd.to_numeric(tss_series, errors="coerce").fillna(0.0)
 
+    prepared_rows = [
+        {
+            "date": day.isoformat(),
+            "sport": str(sport or ""),
+            "tss": float(tss),
+            "duration_minutes": float(duration),
+        }
+        for day, sport, tss, duration in zip(
+            normalized_df["date"].dt.date,
+            normalized_df["normalized_sport"],
+            normalized_df["tss"],
+            normalized_df["duration_minutes"],
+        )
+    ]
+    totals_by_day: Dict[str, List[Dict[str, Any]]] = {}
+    for summary in sum_activity_sport_totals(prepared_rows).values():
+        totals_by_day.setdefault(str(summary["date"]), []).append(summary)
+
     by_date: Dict[str, Dict[str, Any]] = {}
     for day_value, day_df in normalized_df.groupby(normalized_df["date"].dt.date):
         if day_df.empty:
             continue
+        day_key = day_value.isoformat()
+        day_totals = totals_by_day.get(day_key, [])
         main_row = day_df.sort_values(["duration_minutes", "tss"], ascending=False).iloc[0]
         sport_breakdown: Dict[str, Dict[str, Any]] = {}
-        for sport_key, sport_df in day_df.groupby("normalized_sport"):
+        for summary in day_totals:
+            sport_key = str(summary["sport"] or "")
             if not sport_key:
                 continue
-            sport_breakdown[str(sport_key)] = {
-                "count": int(len(sport_df)),
-                "total_tss": round(float(sport_df["tss"].sum()), 1),
-                "total_duration_minutes": round(float(sport_df["duration_minutes"].sum()), 1),
+            sport_breakdown[sport_key] = {
+                "count": int(summary["activity_count"]),
+                "total_tss": round(float(summary["total_tss_raw"]), 1),
+                "total_duration_minutes": round(
+                    float(summary["total_duration_minutes_raw"]), 1
+                ),
             }
-        by_date[day_value.isoformat()] = {
-            "date": day_value.isoformat(),
-            "activity_count": int(len(day_df)),
-            "actual_total_tss": round(float(day_df["tss"].sum()), 1),
-            "actual_total_duration_minutes": round(float(day_df["duration_minutes"].sum()), 1),
+        by_date[day_key] = {
+            "date": day_key,
+            "activity_count": int(
+                sum(int(item["activity_count"]) for item in day_totals)
+            ),
+            "actual_total_tss": round(
+                float(sum(float(item["total_tss_raw"]) for item in day_totals)), 1
+            ),
+            "actual_total_duration_minutes": round(
+                float(
+                    sum(float(item["total_duration_minutes_raw"]) for item in day_totals)
+                ),
+                1,
+            ),
             "main_sport": str(main_row.get("normalized_sport") or ""),
             "main_sport_label": SPORT_LABELS_RU.get(
                 str(main_row.get("normalized_sport") or ""),
