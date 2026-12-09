@@ -80,7 +80,7 @@ def _validate_state_database(state: HeadlessState) -> None:
     """Recheck the selected owned store before any acceptance seed/reset."""
     import os
     from config.database_paths import ScratchPathError
-    from scripts.acceptance_launcher import validate_acceptance_child_environment
+    from scripts.scratch_runtime import validate_acceptance_child_environment
 
     scope = validate_acceptance_child_environment(dict(os.environ))
     try:

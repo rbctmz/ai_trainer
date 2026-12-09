@@ -11,25 +11,13 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from config.database_paths import ScratchPathError, assert_disjoint_database_families
-from scripts.scratch_runtime import ScratchScope
+from scripts.scratch_runtime import (
+    ScratchScope,
+    validate_acceptance_child_environment as validate_acceptance_child_environment,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "scripts" / "_scratch_site"
-
-
-def validate_acceptance_child_environment(env: dict[str, str]) -> ScratchScope:
-    """Refuse unknown identity or changed targets before application imports."""
-    try:
-        scope = ScratchScope.inherit(env["AI_TRAINER_SCRATCH_SCOPE"])
-        real = scope.validate_target(env["DATABASE_PATH"], purpose="bootstrap")
-        demo = scope.validate_target(env["DEMO_DATABASE_PATH"], purpose="bootstrap")
-        scope.validate_directory(Path(env["CHATS_DIR"]))
-        if real is None or demo is None:
-            raise ScratchPathError("scratch_target_unowned", purpose="bootstrap")
-        assert_disjoint_database_families(real, [demo])
-    except (KeyError, TypeError):
-        raise ScratchPathError("scratch_identity_unknown", purpose="bootstrap") from None
-    return scope
 
 
 def prepare_environment(scope: ScratchScope, original: dict[str, str]) -> dict[str, str]:

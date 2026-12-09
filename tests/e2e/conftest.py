@@ -243,7 +243,7 @@ def web_stack(request):
             "AI_TRAINER_E2E_SCOPE": "1",
             "AI_TRAINER_SCRATCH_SCOPE": json.dumps(session_scope.descriptor()),
         }
-        from scripts.acceptance_launcher import validate_acceptance_child_environment
+        from scripts.scratch_runtime import validate_acceptance_child_environment
         validate_acceptance_child_environment(api_env)
         with api_log.open("wb") as log_handle:
             api_proc = subprocess.Popen(

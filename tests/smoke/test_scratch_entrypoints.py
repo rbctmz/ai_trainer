@@ -54,25 +54,44 @@ def test_acceptance_default_runs_in_owned_scope_and_cleans_it(tmp_path):
 
 
 @pytest.mark.parametrize("mode", ["ACCEPTANCE_MODE", "AI_TRAINER_E2E_SCOPE"])
-def test_acceptance_child_rechecks_environment_before_main(tmp_path, mode):
+@pytest.mark.parametrize("scenario", ["valid", "foreign_database", "changed_receipt"])
+def test_acceptance_child_rechecks_environment_before_main(tmp_path, mode, scenario):
     import json
     import sys
+    from scripts.scratch_pytest import child_environment
     from scripts.scratch_runtime import ScratchScope
 
     scope = ScratchScope.create(parent=tmp_path)
-    marker = tmp_path / 'child-main-ran'
-    env = dict(os.environ,
-               AI_TRAINER_SCRATCH_SCOPE=json.dumps(scope.descriptor()),
-               DATABASE_PATH=str(tmp_path / 'foreign.db'),
-               DEMO_DATABASE_PATH=str(scope.root / 'demo.db'),
-               CHATS_DIR=str(scope.root / 'chats'), MARKER=str(marker))
-    env[mode] = '1'
-    result = subprocess.run([sys.executable, '-c', 'import os; open(os.environ["MARKER"], "w").close()'],
-                            env=env, cwd=tmp_path, capture_output=True, text=True, timeout=15)
-    assert result.returncode != 0
-    assert not marker.exists()
-    assert not (tmp_path / 'foreign.db').exists()
-    scope.cleanup()
+    marker = tmp_path / "child-main-ran"
+    foreign_db = tmp_path / "foreign.db"
+    try:
+        env = child_environment(os.environ)
+        descriptor = scope.descriptor()
+        if scenario == "changed_receipt":
+            descriptor["token"] = "changed"
+        db_path = foreign_db if scenario == "foreign_database" else scope.root / "runtime.db"
+        env.update({
+            "AI_TRAINER_SCRATCH_SCOPE": json.dumps(descriptor),
+            "DATABASE_PATH": str(db_path),
+            "DEMO_DATABASE_PATH": str(scope.root / "demo.db"),
+            "CHATS_DIR": str(scope.root / "chats"),
+            "MARKER": str(marker),
+            mode: "1",
+        })
+        result = subprocess.run(
+            [sys.executable, "-c", 'import os; open(os.environ["MARKER"], "w").close()'],
+            env=env, cwd=tmp_path, capture_output=True, text=True, timeout=15,
+        )
+        if scenario == "valid":
+            assert result.returncode == 0, result.stderr
+            assert marker.is_file()
+        else:
+            assert result.returncode == 2, result.stderr
+            assert "scratch_identity_unknown: bootstrap" in result.stderr
+            assert not marker.exists()
+            assert not foreign_db.exists()
+    finally:
+        scope.cleanup()
 
 
 def test_acceptance_reset_refuses_mismatched_store_before_delete(tmp_path, monkeypatch):
