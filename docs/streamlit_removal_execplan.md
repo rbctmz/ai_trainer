@@ -15,7 +15,7 @@
 - [x] (2026-12-09) M4. Сняты старые entrypoints, зависимости и проверки legacy UI. Doctor проверяет API. Чистая установка прошла без Streamlit и Plotly. Docker-сборка проверяется в CI вместе с health и сохранением SQLite после пересоздания API.
 - [x] (2026-12-09) M5. Обновлены команды и runbooks. Штатный web-стек запустился на восстановленной SQLite, оба режима sync проверены в браузере со стабом.
 - [x] (2026-12-09) M5. Тестовый merge и `git revert -m 1` дали дерево, равное исходному. Восстановленный launcher прошёл health на временной SQLite. Локальные web lint/build/contract прошли.
-- [ ] M5. Подтвердить полный CI и Compose-проверку сохранения SQLite. Зафиксировать независимое ревью до решения владельца о merge.
+- [x] (2026-12-09) M5. Полный CI на `18e5bf5` зелёный: Contributor-safe 4805 passed, Playwright 170 passed, web contract, Gitleaks и Docker API image. Compose-проверка сохранила SQLite после пересоздания API. Native Codex review чистый на `18e5bf5`; независимое ревью подтвердило кандидата и потребовало только обновить evidence, не меняя runtime.
 
 ## Surprises & Discoveries
 
@@ -34,6 +34,8 @@
 ## Outcomes & Retrospective
 
 M1 завершён. На исходном дереве прошли 14 целевых проверок. Расширенная матрица из шести случаев прошла до переноса функции. После переноса прошли 18 целевых проверок, отдельная проверка health старой команды и 5 Playwright-сценариев. Положительные и отрицательные сценарии работают через общий модуль. M2–M4 сохранили общий runtime и тесты домена. На M5 synthetic backup и restore показали integrity ok. `run_web.sh` прочитал восстановленную активность через API и открыл Dashboard и Coach. Playwright проверил отправку sync без поля days и с days=30. Отсутствие listener на :8510 подтверждено после целевых проверок.
+
+Финальный head `18e5bf5`: CI зелёный (Contributor-safe 4805 passed, Playwright 170 passed, contract, Gitleaks, Docker API image), Compose сохранил SQLite после пересоздания API, native Codex review чистый. Независимое ревью не нашло дефектов кода; единственная находка — устаревший evidence bundle, обновлён этим docs-коммитом без изменения runtime.
 
 ## Context and Orientation
 

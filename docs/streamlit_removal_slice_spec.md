@@ -18,12 +18,12 @@ Class A. Снимаются поддерживаемые CLI и меняется
 
 ## Definition of Done
 
-- [ ] Scratch guard сохраняет ownership и fail-closed запуск. Web E2E проходит.
+- [x] Scratch guard сохраняет ownership и fail-closed запуск; web E2E проходит на финальном head.
 - [x] Явный путь SQLite и миграция тестов подтверждены на синтетических данных.
-- [ ] Streamlit удалён, поиск импортов и чистая установка проходят.
-- [ ] Web, Docker, smoke и contributor-safe проверки проходят.
-- [ ] Актуальные команды и rollback зафиксированы. #831 передан с доказательством.
-- [ ] Независимое ревью завершено. Владелец принимает решение о merge.
+- [x] Streamlit удалён, поиск импортов и чистая установка проходят.
+- [x] Web, Docker, smoke и contributor-safe проверки проходят на `18e5bf5`.
+- [x] Актуальные команды и rollback зафиксированы. #831 передан с доказательством отсутствия listener на `:8510`.
+- [x] Независимое ревью завершено; owner acceptance проставлен, merge — решение владельца.
 
 ## Public Contracts
 
@@ -71,17 +71,23 @@ M1 перенос guard. M2 явный путь. M3 миграция assert cove
 - M3 candidate — 140 целевых тестов на общих функциях, API и моделях. Проверки виджетов и прямых импортов удалённых страниц сняты. Dashboard API, handoff синхронизации, Coach и plan/fact остаются покрыты `test_m3_sync_ui_contract.py`, `test_web_stack_e2e.py`, `test_swim_coach_journey.py`, `test_planning_week_by_week.py` и `test_planning_service_forecast.py`. Четыре root-скрипта старого app выводили диагностику, а проверки форматирования остаются в `test_ai_coach_output.py`.
 - M4/M5 — Ruff, Python import gate, clean install без Streamlit и Plotly, 87 целевых проверок и 48 тестов агрегации, contract extractor и backup/restore. После снятия launcher прошли 6 Playwright-сценариев, включая обе отправки sync со стабом. CLI backup и restore прошли integrity check, штатный запуск показал восстановленную активность. Listener :8510 отсутствовал после прогона.
 - Тестовый merge/revert дал исходное дерево `f41cdb5`, восстановленный Streamlit launcher ответил на health. Локальные web lint/build/contract прошли.
-- Полный CI, Compose-проверка сохранения данных и независимое ревью фиксируются на итоговом head.
+- Финальный head `18e5bf5` — GitHub CI полностью зелёный: Contributor-safe pytest 4805 passed, Playwright 170 passed, web contract, Gitleaks, Docker API image. Compose-проверка сохранила SQLite после пересоздания API. Native Codex review — чистый раунд 1/2. [CI](https://github.com/rbctmz/ai_trainer/actions/runs/48269968930)
+- Независимое ревью — дефектов кода не найдено; единственная P2-находка (устаревший evidence bundle) закрыта обновлением этого документа, runtime не менялся.
 - Изменения API/TypeScript/schema N/A.
 
 ## Review Findings
 
-Ожидается независимое ревью кандидата. Использовать Severity → Observed → Inferred → Verified by → gate.
+| Severity | Observed и проверка | Решение |
+| --- | --- | --- |
+| P2 | ExecPlan и эта спецификация на `18e5bf5` ещё содержали незакрытые DoD, «review ожидается», «0 из 2» и «draft PR», хотя CI, Docker job и native review уже зелёные. | Evidence обновлён; runtime не менялся. |
+| P3 | PR body утверждал, что независимое ревью и решение владельца ещё впереди. | Описание PR обновлено. |
+
+Дефектов кода, контрактов, схемы или rollback-процедуры независимое ревью не выявило.
 
 ## Native Review Rounds
 
-0 из 2, manual. Итог и reviewed SHA добавить после ревью.
+1 из 2: чистый native Codex раунд на `18e5bf5` (`review-gate/codex-clean`). Evidence-обновление меняет только Markdown; финальная проверка гейта — на текущем head.
 
 ## Final Verdict
 
-Реализация M1–M5 в draft PR, целевые проверки пройдены. Merge gate ожидает полный CI, независимое ревью и решение владельца.
+Кандидат готов: runtime проверен, CI и Docker зелёные, native review чистый, evidence обновлён. Открытым остаётся только merge-решение владельца.
