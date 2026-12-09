@@ -13,13 +13,9 @@ from api.routers.dashboard import _generate_daily_outlook
 from models.banister import tsb_zone as _tsb_zone
 from data.database import Database
 from models.training_planner import current_periodization_phase
-from state import StateManager
+from utils.app_state import make_headless_state
 
 _PHASES = {"Base", "Build", "Peak", "Taper"}
-
-
-def _headless_state() -> StateManager:
-    return StateManager({})
 
 
 def test_tsb_zone_boundaries_match_state_label_thresholds():
@@ -113,7 +109,7 @@ def test_summary_and_widgets_agree_on_todays_tsb(tmp_path):
         )
     db.save_activities(activities)
 
-    state = _headless_state()
+    state = make_headless_state(db)
     summary_payload = dashboard_summary(db=db, state=state)
     widgets_payload = dashboard_widgets(db=db, state=state)
 

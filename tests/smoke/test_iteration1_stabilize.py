@@ -3,17 +3,10 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from ui.components import get_garmin_form_defaults
 from utils.sleep_metrics import compute_sleep_regularity
 
 
 pytestmark = pytest.mark.smoke
-
-
-def test_garmin_form_defaults_never_prefill_credentials():
-    defaults = get_garmin_form_defaults()
-
-    assert defaults == {"email": "", "password": ""}
 
 
 def test_sleep_regularity_smoke_metrics_are_computed():

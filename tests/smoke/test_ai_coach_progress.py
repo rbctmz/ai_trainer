@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import pytest
 
-from ui.pages import ai_coaching
+from models import ai_coach_progress
+from models.coach_tool_presenter import format_tool_result
 
 
 pytestmark = pytest.mark.smoke
@@ -88,15 +89,15 @@ def _build_success_responses():
 
 
 def test_progress_request_detects_monthly_phrasing():
-    assert ai_coaching.is_progress_request("Покажи прогресс за месяц")
-    assert ai_coaching.is_progress_request("Monthly progress")
-    assert not ai_coaching.is_progress_request("Что по пульсу сегодня?")
+    assert ai_coach_progress.is_progress_request("Покажи прогресс за месяц")
+    assert ai_coach_progress.is_progress_request("Monthly progress")
+    assert not ai_coach_progress.is_progress_request("Что по пульсу сегодня?")
 
 
-def test_build_progress_report_keeps_existing_wrapper_contract():
+def test_build_progress_report_keeps_existing_sections():
     state = _DummyState(_build_success_responses())
 
-    report = ai_coaching.build_progress_report(state, period_days=30, previous_days=30)
+    report = ai_coach_progress.build_progress_report(state, format_tool_result, period_days=30, previous_days=30)
 
     assert report is not None
     assert "## 📈 Прогресс за период" in report
@@ -123,10 +124,11 @@ def test_progress_report_filtering_preserves_free_text_and_hardens_bad_tool_payl
         }
     )
 
-    result = ai_coaching.maybe_append_progress_report(
+    result = ai_coach_progress.maybe_append_progress_report(
         state,
         "Покажи прогресс за месяц",
         "Сначала короткий вывод.\n\n## 📊 Анализ тренировочной нагрузки\n\nСлужебный блок",
+        format_tool_result,
     )
 
     assert "Сначала короткий вывод." in result

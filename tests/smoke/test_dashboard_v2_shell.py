@@ -7,14 +7,9 @@ import pandas as pd
 import pytest
 
 from models.dashboard_summary import build_dashboard_summary, project_readiness_snapshot
-from ui.pages.dashboard import _build_dashboard_v2_summary
 
 
 pytestmark = pytest.mark.smoke
-
-
-def test_legacy_dashboard_summary_import_delegates_to_headless_builder() -> None:
-    assert _build_dashboard_v2_summary is build_dashboard_summary
 
 
 def test_readiness_snapshot_projection_overrides_conflicting_dashboard_metrics() -> None:
@@ -84,7 +79,7 @@ def test_dashboard_v2_summary_prioritizes_today_and_week_plan() -> None:
         ]
     )
 
-    summary = _build_dashboard_v2_summary(
+    summary = build_dashboard_summary(
         _fake_state(goal_plan),
         {"readiness": 70, "tsb": -4.2, "ctl": 31.5, "hrv": 39},
         {"training_readiness": 82},
@@ -106,7 +101,7 @@ def test_dashboard_v2_summary_prioritizes_today_and_week_plan() -> None:
 
 def test_dashboard_v2_summary_handles_missing_plan_without_noise() -> None:
     reference_date = date(2026, 6, 22)
-    summary = _build_dashboard_v2_summary(
+    summary = build_dashboard_summary(
         _fake_state(),
         {"readiness": 40, "tsb": -24, "ctl": 22},
         {},

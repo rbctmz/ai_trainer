@@ -9,14 +9,10 @@ import pytest
 
 from data.database import Database
 from models.signals_engine import SIGNALS_SOURCE, assemble_signals
-from state import StateManager
+from utils.app_state import make_headless_state
 
 
 pytestmark = pytest.mark.smoke
-
-
-def _headless_state() -> StateManager:
-    return StateManager({})
 
 
 def _seed_daily_tss(db: Database, daily_tss_oldest_first: list[float]) -> None:
@@ -75,7 +71,7 @@ def test_dashboard_widgets_and_planning_expose_signals_contract(tmp_path) -> Non
 
     db = Database(str(tmp_path / "signals.db"))
     _seed_daily_tss(db, [50.0] * 60 + [70.0, 20.0, 65.0, 30.0, 80.0])
-    state = _headless_state()
+    state = make_headless_state(db)
 
     summary_payload = dashboard_summary(db=db, state=state)
     widgets_payload = dashboard_widgets(db=db, state=state)

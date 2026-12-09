@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from models.ai_tools import AITools
-from ui.components.ai_coach_output import format_tool_result
+from models.coach_tool_presenter import format_tool_result
 from tests.athlete_clock import athlete_today
 from utils.product_semantics import TODAY_PARTIAL_NOTE_RU
 
