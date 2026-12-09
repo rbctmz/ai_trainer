@@ -26,7 +26,7 @@ def render_sleep_page(state: StateManager) -> None:
         eyebrow="Sleep cockpit",
     )
 
-    sleep_df = load_sleep(90)
+    sleep_df = load_sleep(90, str(state.database.db_path))
 
     if sleep_df.empty:
         ModernUI.render_text_card(

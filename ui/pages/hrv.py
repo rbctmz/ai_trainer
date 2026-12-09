@@ -30,7 +30,7 @@ def render_hrv_page(state: StateManager) -> None:
         eyebrow="Recovery cockpit",
     )
 
-    hrv_df = load_hrv(90)
+    hrv_df = load_hrv(90, str(state.database.db_path))
 
     from models.hrv_analyzer import HRVAnalyzer
 
@@ -248,7 +248,7 @@ def render_hrv_page(state: StateManager) -> None:
     if not hrv_df.empty:
         ModernUI.render_section_title("Анализ взаимосвязей", caption="HRV и тренировочная нагрузка")
 
-        activities_df = load_activities(period_days)
+        activities_df = load_activities(period_days, str(state.database.db_path))
 
         if not activities_df.empty:
             daily_training = daily_activity_totals(

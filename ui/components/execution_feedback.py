@@ -311,6 +311,7 @@ def render_execution_feedback_editor(
     goal_plan: Mapping[str, Any] | None,
     *,
     key_prefix: str,
+    db_path: str,
     title: str = "### ♻️ Факт выполнения",
     allow_open_as_draft: bool = False,
     focus_state_key: str | None = None,
@@ -434,7 +435,8 @@ def render_execution_feedback_editor(
                     _resolve_execution_activity_lookback_days(
                         daily_plan,
                         weeks=weeks,
-                    )
+                    ),
+                    db_path=db_path,
                 )
             except Exception:
                 recent_activities = None

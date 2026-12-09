@@ -51,14 +51,16 @@ def _calculate_current_status(
     hrv_df: pd.DataFrame | None = None,
     sleep_df: pd.DataFrame | None = None,
     training_status: dict[str, Any] | None = None,
+    *,
+    db_path: str,
 ) -> dict[str, Any]:
-    """Load Streamlit caches when needed, then delegate to the headless builder."""
+    """Load data for the selected database when needed, then delegate to the headless builder."""
     if activities_df is None:
-        activities_df = load_activities(30)
+        activities_df = load_activities(30, db_path)
     if hrv_df is None:
-        hrv_df = load_hrv(90)
+        hrv_df = load_hrv(90, db_path)
     if sleep_df is None:
-        sleep_df = load_sleep(7)
+        sleep_df = load_sleep(7, db_path)
     # Эта страница не применяет project_readiness_snapshot, поэтому без
     # канонического окна и якоря замороженные CTL/ATL/TSB доходят до атлета
     # напрямую (issue #598). Окно отображения остаётся 30 дней, а метрики берут
@@ -70,7 +72,7 @@ def _calculate_current_status(
         sleep_df,
         training_status=training_status,
         metrics_activities_df=load_activities_between(
-            *load_metrics_window_bounds(metrics_anchor)
+            *load_metrics_window_bounds(metrics_anchor), db_path=db_path
         ),
         as_of=metrics_anchor,
     )
@@ -88,7 +90,8 @@ def render_dashboard_page(
     if state.use_custom_theme:
         ModernUI.apply_modern_styles(dark_mode=state.dark_mode)
 
-    activities_df = load_activities(30)
+    db_path = str(database.db_path)
+    activities_df = load_activities(30, db_path)
     if activities_df.empty:
         _render_empty_dashboard_state(state, on_sync)
         return
@@ -100,7 +103,7 @@ def render_dashboard_page(
         )
 
     latest_training_status = _get_latest_training_status(database)
-    current_status = _calculate_current_status(training_status=latest_training_status)
+    current_status = _calculate_current_status(training_status=latest_training_status, db_path=db_path)
 
     _render_dashboard_v2_shell(
         state,
@@ -563,6 +566,7 @@ def _render_execution_feedback_loop(state: StateManager) -> None:
     editor_result = render_execution_feedback_editor(
         goal_plan_context,
         key_prefix="dashboard_execution_feedback",
+        db_path=str(state.database.db_path),
     )
     if editor_result is not None:
         previous_checkpoint = getattr(state, "latest_planning_checkpoint", None)

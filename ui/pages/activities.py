@@ -42,7 +42,7 @@ def render_activities_page(state: StateManager) -> None:
         eyebrow="Activities cockpit",
     )
 
-    activities_df = load_activities(30)
+    activities_df = load_activities(30, str(state.database.db_path))
     if activities_df.empty:
         ModernUI.render_text_card(
             "Нет активностей",

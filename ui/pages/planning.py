@@ -2056,7 +2056,7 @@ def render_planning_page(state: "StateManager") -> None:
     from utils.modern_ui import ModernUI
     from utils.visualizations import Visualizations
 
-    activities_df = load_activities(90)
+    activities_df = load_activities(90, str(state.database.db_path))
 
     if activities_df.empty:
         st.warning("📭 Нет данных для анализа. Синхронизируйте данные с Garmin Connect.")
@@ -2720,6 +2720,7 @@ def render_planning_page(state: "StateManager") -> None:
                 execution_feedback_result = render_execution_feedback_editor(
                     goal_plan,
                     key_prefix="planning_execution_feedback",
+                    db_path=str(state.database.db_path),
                     title="### Факт выполнения по дням",
                     allow_open_as_draft=True,
                     focus_state_key="planning_execution_feedback_focus_day",
