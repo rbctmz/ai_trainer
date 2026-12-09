@@ -682,12 +682,9 @@ role contract, импорт `@AGENTS.md`, отсутствие дублиров�
 | [ADR-0008](adr_0008_intervals_activity_ingestion.md) | Multi-provider ingest, provider links и provenance |
 | [ADR-0009](adr_0009_versioned_scientific_plan_policy.md) | Версионированная научная проверка плана без runtime-зависимости от Blocks |
 | [ADR-0010](adr_0010_coach_autonomy_boundary.md) | Три оси автономии коуча и DDA для мутаций |
-| [ADR-0011](adr_0011_streamlit_removal.md) | Предложение об удалении Streamlit и переходе на web |
+| [ADR-0011](adr_0011_streamlit_removal.md) | Принятое решение об удалении Streamlit |
 
-**Streamlit EOL (#845, Proposed).** ADR-0011 связывает `ASR-MOD-2` с сохранением
-API- и web-проверок, `ASR-MOD-3` с чтением существующей схемы SQLite,
-`ASR-DEP-2` с остановленным backup и проверяемым откатом. Проверки после
-удаления и переключение выполняются отдельным PR после принятия ADR.
+**Streamlit EOL (#847, ADR-0011 Accepted).** `ASR-MOD-2` сохраняет API и web-приёмку, `ASR-MOD-3` — чтение существующей SQLite, `ASR-DEP-2` — stopped backup и откат. Проверки переключения ведутся в [ExecPlan #847](../streamlit_removal_execplan.md).
 
 ### Intervals subjective observations (#555)
 

@@ -30,8 +30,26 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install -r requirements-dev.txt
 
+      - name: Set up Node 20
+        uses: actions/setup-node@v5
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies for contract probes
+        run: npm --prefix web ci
+
       - name: Lint Python (ruff)
         run: python -m ruff check .
+
+      - name: Check removed Python imports
+        run: |
+          if git grep -nE '^[[:space:]]*(from|import)[[:space:]]+(ui|state|streamlit)([[:space:].,]|$)' -- '*.py' ':!docs/**' ':!archived/**' ':!backups/**' ':!spikes/**' ':!debug/**' ':!examples/**' ':!research/**' ':!output/**'; then
+            exit 1
+          else
+            test "$?" -eq 1
+          fi
 
       - name: Run contributor-safe tests
         run: >
@@ -140,3 +158,28 @@ jobs:
           name: e2e-failure
           path: logs/e2e
           if-no-files-found: ignore
+
+  docker-api:
+    name: Docker API image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Build API image and verify SQLite survives API recreation
+        env:
+          COMPOSE_PROJECT_NAME: ai-trainer-eol-ci
+        run: |
+          printf '%s\n' BASIC_AUTH_USER=ci BASIC_AUTH_HASH=ci-placeholder AUTO_BACKUP_ENABLED=0 ACCEPTANCE_MODE=1 > .env
+          trap 'docker compose down' EXIT
+          docker compose build api
+          docker compose run --rm --no-deps api python -c \
+            'from importlib.util import find_spec; assert find_spec("streamlit") is None; from data.database import Database; Database("/data/ai_trainer.db").set_user_setting("eol_ci_probe", "persisted")'
+          docker compose up -d --wait --no-deps api
+          docker compose down
+          docker compose up -d --wait --no-deps api
+          docker compose ps api
+          docker compose exec -T api python -c \
+            'from data.database import Database; assert Database("/data/ai_trainer.db").get_user_setting("eol_ci_probe") == "persisted"'

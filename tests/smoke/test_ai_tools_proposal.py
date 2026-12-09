@@ -190,7 +190,7 @@ def test_propose_plan_adjustment_returns_proposal_for_changed_rows(tmp_path, mon
 
 
 def test_noop_plan_adjustment_formatter_does_not_request_confirmation() -> None:
-    from ui.components.ai_coach_output import format_tool_result
+    from models.coach_tool_presenter import format_tool_result
 
     text = format_tool_result(
         "propose_plan_adjustment",

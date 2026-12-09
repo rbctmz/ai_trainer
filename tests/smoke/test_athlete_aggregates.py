@@ -1,12 +1,5 @@
-"""BDD gates for #349: Streamlit display aggregations move to shared layer.
-
-The extracted helpers must return exactly what the previous inline pandas
-expressions produced (no formula change), and the four Streamlit pages must
-consume the shared module instead of re-implementing the math.
-"""
+"""Characterization of the shared activity, HRV and sleep aggregations."""
 from __future__ import annotations
-
-from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -22,13 +15,6 @@ from services.athlete_aggregates import (
 
 
 pytestmark = pytest.mark.smoke
-REPO_ROOT = Path(__file__).resolve().parents[2]
-PAGES = {
-    "dashboard": REPO_ROOT / "ui/pages/dashboard.py",
-    "hrv": REPO_ROOT / "ui/pages/hrv.py",
-    "activities": REPO_ROOT / "ui/pages/activities.py",
-    "sleep": REPO_ROOT / "ui/pages/sleep.py",
-}
 
 
 def _activities_df() -> pd.DataFrame:
@@ -120,40 +106,6 @@ def test_sleep_averages_match_previous_math():
     assert averages["awakenings"] == df["awakenings_count"].mean()
 
 
-def test_pages_consume_shared_aggregates_without_inline_math():
-    for name, path in PAGES.items():
-        assert "services.athlete_aggregates" in path.read_text(encoding="utf-8")
-
-    dashboard = PAGES["dashboard"].read_text(encoding="utf-8")
-    assert "['distance_km'].sum()" not in dashboard
-    assert "['duration_minutes'].sum()" not in dashboard
-    assert "['tss'].mean()" not in dashboard
-
-    hrv = PAGES["hrv"].read_text(encoding="utf-8")
-    assert '["rmssd"].mean()' not in hrv
-    assert '["rmssd", "tss_prev"]].corr()' not in hrv
-
-    activities = PAGES["activities"].read_text(encoding="utf-8")
-    assert "['distance_km'].sum()" not in activities
-
-    sleep = PAGES["sleep"].read_text(encoding="utf-8")
-    assert "['sleep_score'].mean()" not in sleep
-
-
-# --- Issue #603: remaining shared-aggregation duplicates -------------------
-#
-# Characterization gate: the two Streamlit sites that still re-implemented a
-# shared aggregation must now read the shared helper, and both implementations
-# must return identical values for the same rows. The pages need Streamlit at
-# import time, so the page contract is checked textually the same way #349 did.
-
-EOL_603_PAGES = {
-    "planning": REPO_ROOT / "ui/pages/planning.py",
-    "hrv": REPO_ROOT / "ui/pages/hrv.py",
-    "sleep": REPO_ROOT / "ui/pages/sleep.py",
-}
-
-
 def _activity_records() -> list[dict[str, object]]:
     return [
         {"date": "2026-08-01", "sport": "running", "tss": 50.0, "duration_minutes": 60.0},
@@ -191,23 +143,6 @@ def test_plan_fact_index_matches_shared_sport_totals():
     assert run_totals["total_duration_minutes_raw"] == index[("2026-08-02", "run")]["actual_duration_minutes"]
 
 
-def test_plan_fact_page_reads_shared_sport_totals():
-    planning = EOL_603_PAGES["planning"].read_text(encoding="utf-8")
-
-    assert "from models.planning_execution import sum_activity_sport_totals" in planning
-    assert 'groupby("normalized_sport")' not in planning
-    assert 'sport_df["tss"].sum()' not in planning
-
-
-def test_hrv_page_reads_shared_day_totals_and_trend():
-    hrv = EOL_603_PAGES["hrv"].read_text(encoding="utf-8")
-
-    assert "daily_activity_totals" in hrv
-    assert "hrv_rmssd_trend" in hrv
-    assert 'groupby("date").agg' not in hrv
-    assert 'pct_change().mean() * 100' not in hrv
-
-
 def test_hrv_rmssd_trend_matches_previous_inline_math():
     from services.athlete_aggregates import hrv_rmssd_trend
 
@@ -237,20 +172,3 @@ def test_sleep_phase_averages_match_previous_inline_math():
     assert phases["deep"] == df["deep_sleep_minutes"].mean()
     assert phases["light"] == df["light_sleep_minutes"].mean()
     assert phases["rem"] == df["rem_sleep_minutes"].mean()
-
-
-def test_sleep_page_uses_shared_averages_without_inline_math():
-    sleep = EOL_603_PAGES["sleep"].read_text(encoding="utf-8")
-
-    assert "sleep_phase_averages" in sleep
-    for column in (
-        "sleep_score",
-        "total_sleep_minutes",
-        "sleep_efficiency",
-        "awakenings_count",
-        "deep_sleep_minutes",
-        "light_sleep_minutes",
-        "rem_sleep_minutes",
-    ):
-        assert f'["{column}"].mean()' not in sleep
-    assert '["total_sleep_minutes"].mean() / 60' not in sleep

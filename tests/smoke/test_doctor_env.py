@@ -61,16 +61,16 @@ def test_check_workspace_reports_dataless_project_files(
     doctor_env = _load_doctor_env_module()
 
     for relative_path in (
-        Path("app.py"),
-        Path("utils/modern_ui.py"),
-        Path("ui/navigation.py"),
-        Path("ui/pages/__init__.py"),
+        Path("api/main.py"),
+        Path("api/routers/dashboard.py"),
+        Path("web/app/dashboard/page.tsx"),
+        Path("web/package-lock.json"),
     ):
         file_path = tmp_path / relative_path
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_text("# probe\n", encoding="utf-8")
 
-    dataless_target = tmp_path / "utils/modern_ui.py"
+    dataless_target = tmp_path / "web/app/dashboard/page.tsx"
 
     def fake_path_flags(path: Path) -> int:
         if path == dataless_target:
@@ -86,7 +86,7 @@ def test_check_workspace_reports_dataless_project_files(
         "workspace-availability",
     ]
     assert results[1].ok is False
-    assert "utils/modern_ui.py" in results[1].details
+    assert "web/app/dashboard/page.tsx" in results[1].details
     assert "dataless/offloaded workspace files" in results[1].details
 
 

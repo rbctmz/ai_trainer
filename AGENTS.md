@@ -38,11 +38,10 @@ fixtures, or isolated acceptance surfaces; the absence of a showcase does not
 authorize a UI agent to move business logic into the browser.
 
 ## Project Structure & Module Organization
-AI Trainer is in an active web migration. The main product development path is `api/` + `web/`: `api/` exposes FastAPI contracts over shared Python logic, `web/` is the Next.js UI. Legacy Streamlit entry point is `app.py` — a thin fallback shell (page dispatch, sync callbacks, theme) while migration continues; Streamlit stays supported until parity, so never describe the project as already migrated.
+AI Trainer uses FastAPI in `api/` and Next.js in `web/` as its product surface. Shared Python owns domain behavior and API contracts. See `docs/architecture/adr_0011_streamlit_removal.md` for the retirement decision.
 
-- Intervals.icu is the recommended PRIMARY data source (`PRIMARY_ACTIVITY_SOURCE=intervals`, `services/intervals_icu.py`); Garmin Connect is the compatible optional second source (`data/garmin_client.py`). Route new ingestion through the service boundary in `services/` (sync, demo, acceptance orchestration) plus `config/settings.py` for all defaults/env lookups.
-- `models/` = AI providers, coach runtime, planning, readiness/Banister metrics. `utils/` = shared helpers (metrics, Plotly/theme).
-- `ui/pages/`, `ui/components/`, `state/` are legacy Streamlit surfaces; `state/manager.py` is Streamlit-specific and must not become the contract for new product flows. Treat them as maintenance/fallback unless the task explicitly targets Streamlit.
+- Intervals.icu is the recommended PRIMARY data source (`PRIMARY_ACTIVITY_SOURCE=intervals`, `services/intervals_icu.py`); Garmin Connect is the compatible optional second source (`data/garmin_client.py`). Route new ingestion through the service boundary in `services/` (sync and demo orchestration) plus `config/settings.py` for all defaults/env lookups.
+- `models/` = AI providers, coach runtime, planning, readiness/Banister metrics. `utils/` = shared helpers (metrics and state helpers).
 - Ignore `archived/`, `backups/`, `spikes/`, `debug/`, `examples/`, `research/`, `output/` (ruff-excluded experiment areas). `ai_trainer.db` at root is the local SQLite cache.
 
 ## Development Commands
@@ -53,8 +52,6 @@ pip install -r requirements-web.txt         # only for API/web runtime work
 ./setup_env.sh                              # bootstrap fresh environment
 
 ./run_web.sh        # FastAPI :8000 + Next.js :3000; auto-installs missing deps; override API_PORT=/WEB_PORT= if busy
-./run.sh            # legacy Streamlit (:8501)
-ACCEPTANCE_PORT=8510 ./run_acceptance.sh    # isolated temp-DB/demo-mode surface for browser checks
 python scripts/doctor_env.py check|repair --runtime|--dev    # dependency diagnostics
 ```
 
@@ -86,14 +83,13 @@ api↔web contract: mirrored in `web/lib/types.ts`, scenarios in `tests/contract
 Self-hosted deployment: `Dockerfile.api` + `docker-compose.yml` + `deploy/Caddyfile` (Caddy auth+proxy, only Caddy exposed). Details in `docs/self_hosted_deployment_execplan.md`, `docs/sqlite_backup_restore.md`.
 
 ## Product Surface Policy
-New product-facing behavior goes through shared Python logic + explicit API contracts in `api/`, consumed by `web/`. Streamlit changes are acceptable only for bug fixes, acceptance/admin tooling, compatibility bridges, or extracting reusable logic out of legacy UI code. Never ship a new product feature only in `ui/pages/*`, and never duplicate business logic between the Streamlit and api/web paths.
+New product-facing behavior goes through shared Python logic and explicit contracts in `api/`, consumed by `web/`. Keep domain rules in shared Python. Browser acceptance runs against the isolated web stack in `tests/e2e/`.
 
 ## Architecture Context (ADD 3.0)
-Before significant architecture/planning work, read `docs/architecture/asr_catalog.md` (ASR catalog + ADR registry — the living single source of truth for quality attributes) and `docs/architecture/architecture_analysis_add3.md` (tactics, ATAM-style risk heatmap, ASR→Module→Tactic map). UI/backend migration policy lives in `docs/architecture/adr_0001_web_primary_ui.md`; keep plans and PR scope aligned with it.
+Before significant architecture/planning work, read `docs/architecture/asr_catalog.md` (ASR catalog + ADR registry — the living single source of truth for quality attributes) and `docs/architecture/architecture_analysis_add3.md` (tactics, ATAM-style risk heatmap, ASR→Module→Tactic map). The product surface and transition boundary are recorded in `docs/architecture/adr_0001_web_primary_ui.md` and `docs/architecture/adr_0011_streamlit_removal.md`; keep plans and PR scope aligned with it.
 
 ## Coding Style
 - Type hints expected on public functions (see `models/`); keep docstrings in the language the file already uses (many core modules are Russian-first — match the file, don't translate).
-- For legacy Streamlit work prefer existing helpers in `utils/modern_ui.py` and `ui/components/*` over inline HTML; keep data clients UI-agnostic (return structured status/errors).
 
 ## Testing Quirks
 Many integration suites expect populated SQLite data; favor targeted modules unless you have synced Intervals/Garmin credentials. Generate sample data via `tests/add_test_data.py`. Wipe the cache with `tests/clean_database.py`.

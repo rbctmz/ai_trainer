@@ -7,7 +7,7 @@ Never import this module into the production application.
 import json
 import os
 
-from scripts.acceptance_launcher import validate_acceptance_child_environment
+from scripts.scratch_runtime import validate_acceptance_child_environment
 from scripts.scratch_runtime import scope_from_environment
 
 if os.environ.get("AI_TRAINER_E2E_SCOPE") != "1" or scope_from_environment() is None:

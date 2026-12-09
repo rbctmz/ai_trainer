@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from ui.pages import dashboard
+from models.dashboard_summary import choose_primary_next_step
 
 
 pytestmark = pytest.mark.smoke
@@ -17,7 +17,7 @@ class _DummyState:
 def test_next_step_prioritizes_recovery_when_tsb_is_low():
     state = _DummyState(ai_coach=object())
 
-    next_step = dashboard._choose_primary_next_step(
+    next_step = choose_primary_next_step(
         state,
         {"tsb": -25, "hrv": 45},
     )
@@ -29,7 +29,7 @@ def test_next_step_prioritizes_recovery_when_tsb_is_low():
 def test_next_step_prioritizes_ai_setup_when_coach_missing():
     state = _DummyState(ai_coach=None)
 
-    next_step = dashboard._choose_primary_next_step(
+    next_step = choose_primary_next_step(
         state,
         {"tsb": 4, "hrv": 40},
     )
@@ -41,7 +41,7 @@ def test_next_step_prioritizes_ai_setup_when_coach_missing():
 def test_next_step_prioritizes_ai_guidance_when_coach_ready():
     state = _DummyState(ai_coach=object())
 
-    next_step = dashboard._choose_primary_next_step(
+    next_step = choose_primary_next_step(
         state,
         {"tsb": 3, "hrv": 38},
     )

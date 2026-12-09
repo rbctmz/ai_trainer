@@ -1,4 +1,4 @@
-"""State schema definitions for the Streamlit app."""
+"""State schema definitions for AI Trainer."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field

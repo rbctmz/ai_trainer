@@ -10,7 +10,13 @@ import stat
 import tempfile
 from typing import Any
 
-from config.database_paths import ScratchPathError, database_family, database_namespace_key, sqlite_target_path
+from config.database_paths import (
+    ScratchPathError,
+    assert_disjoint_database_families,
+    database_family,
+    database_namespace_key,
+    sqlite_target_path,
+)
 
 _SCOPE_ENV = "AI_TRAINER_SCRATCH_SCOPE"
 _MARKER = ".scratch-owner.json"
@@ -170,3 +176,18 @@ class ScratchScope:
 def scope_from_environment() -> ScratchScope | None:
     descriptor = os.environ.get(_SCOPE_ENV)
     return ScratchScope.inherit(descriptor) if descriptor else None
+
+
+def validate_acceptance_child_environment(env: dict[str, str]) -> ScratchScope:
+    """Refuse unknown identity or changed targets before application imports."""
+    try:
+        scope = ScratchScope.inherit(env["AI_TRAINER_SCRATCH_SCOPE"])
+        real = scope.validate_target(env["DATABASE_PATH"], purpose="bootstrap")
+        demo = scope.validate_target(env["DEMO_DATABASE_PATH"], purpose="bootstrap")
+        scope.validate_directory(Path(env["CHATS_DIR"]))
+        if real is None or demo is None:
+            raise ScratchPathError("scratch_target_unowned", purpose="bootstrap")
+        assert_disjoint_database_families(real, [demo])
+    except (KeyError, TypeError):
+        raise ScratchPathError("scratch_identity_unknown", purpose="bootstrap") from None
+    return scope

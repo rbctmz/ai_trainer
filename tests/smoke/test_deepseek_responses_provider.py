@@ -285,13 +285,6 @@ def test_chat_provider_remains_registered():
     assert isinstance(chat, DeepSeekProvider)
 
 
-def test_picker_exposes_responses_option():
-    from ui.components.ai_coach_provider import _build_provider_options
-
-    options = _build_provider_options(demo_mode=False)
-    assert options.get("DeepSeek (Responses API)") == "deepseek_responses"
-
-
 # ---------------------------------------------------------------------------
 # Thinking policy and answer budget (issue #558)
 # ---------------------------------------------------------------------------
@@ -396,4 +389,3 @@ def test_connection_probe_reports_an_empty_answer_honestly():
     assert probe["success"] is True
     assert probe["response_length"] == 0
     assert "пустой текст" in probe["message"]
-

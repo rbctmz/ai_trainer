@@ -1,8 +1,6 @@
-streamlit>=1.28.0
 pandas>=1.5.0
 numpy>=1.26.0,<1.27.0
 scipy>=1.9.0
-plotly>=5.15.0
 garminconnect>=0.1.55
 python-fitparse>=1.2.0
 pyhrv>=0.4.0
@@ -11,7 +9,7 @@ python-dotenv>=1.0.0
 sqlalchemy>=2.0.0
 fastapi>=0.115.0,<1.0.0
 uvicorn>=0.30.0,<1.0.0
-# Python 3.11 Google/gRPC stack requires protobuf 4.x; run.sh still uses the
+# Python 3.11 Google/gRPC stack requires protobuf 4.x; run_web.sh uses the
 # pure-Python protobuf implementation for Gemini runtime compatibility.
 protobuf>=4.25.0,<5.0.0
 grpcio-status>=1.49.1,<1.63.0

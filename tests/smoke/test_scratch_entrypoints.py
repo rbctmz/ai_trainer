@@ -10,134 +10,45 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.parametrize("override", ["ACCEPTANCE_DB_PATH", "DATABASE_PATH", "DEMO_DATABASE_PATH", "CHATS_DIR"])
-def test_acceptance_refuses_external_database_before_doctor_or_server(tmp_path, override):
-    sentinel = tmp_path / 'synthetic-user.db'
-    sentinel.write_bytes(b'unchanged')
-    marker = tmp_path / 'runtime-started'
-    stub = tmp_path / 'runtime-stub'
-    stub.write_text('#!/bin/sh\nprintf started > "$MARKER"\nexit 0\n')
-    stub.chmod(0o700)
-    env = dict(os.environ, ACCEPTANCE_ROOT=str(tmp_path / 'roots'), ACCEPTANCE_SKIP_DOCTOR='1',
-               PYTHON_BIN=str(stub), STREAMLIT_BIN=str(stub), MARKER=str(marker))
-    for key in ('DATABASE_PATH', 'DEMO_DATABASE_PATH', 'CHATS_DIR', 'ACCEPTANCE_DB_PATH'):
-        env.pop(key, None)
-    env[override] = str(sentinel)
-    result = subprocess.run(['bash', str(ROOT / 'run_acceptance.sh')], env=env,
-                            cwd=tmp_path, capture_output=True, text=True, timeout=15)
-    assert result.returncode == 2
-    assert 'scratch_target_unowned' in result.stderr
-    assert not marker.exists()
-    assert sentinel.read_bytes() == b'unchanged'
-    assert str(sentinel) not in result.stdout + result.stderr
-
-
-def test_acceptance_default_runs_in_owned_scope_and_cleans_it(tmp_path):
-    marker = tmp_path / 'runtime-observation'
-    stub = tmp_path / 'runtime-stub'
-    stub.write_text('#!/bin/sh\nprintf "%s\\n%s\\n%s\\n" "$DATABASE_PATH" "$DEMO_DATABASE_PATH" "${GARMIN_PASSWORD-unset}" > "$MARKER"\n')
-    stub.chmod(0o700)
-    root = tmp_path / 'roots'
-    root.mkdir()
-    env = dict(os.environ, ACCEPTANCE_ROOT=str(root), ACCEPTANCE_SKIP_DOCTOR='1',
-               PYTHON_BIN=str(stub), MARKER=str(marker), GARMIN_PASSWORD='synthetic-secret')
-    for key in ('DATABASE_PATH', 'DEMO_DATABASE_PATH', 'CHATS_DIR', 'ACCEPTANCE_DB_PATH'):
-        env.pop(key, None)
-    result = subprocess.run(['bash', str(ROOT / 'run_acceptance.sh')], env=env,
-                            cwd=tmp_path, capture_output=True, text=True, timeout=15)
-    assert result.returncode == 0, result.stdout + result.stderr
-    db, demo, secret = marker.read_text().splitlines()
-    assert Path(db).parent == Path(demo).parent
-    assert Path(db).parent.parent == root
-    assert secret == 'unset'
-    assert not Path(db).parent.exists()
-
-
 @pytest.mark.parametrize("mode", ["ACCEPTANCE_MODE", "AI_TRAINER_E2E_SCOPE"])
-def test_acceptance_child_rechecks_environment_before_main(tmp_path, mode):
+@pytest.mark.parametrize("scenario", ["valid", "foreign_database", "changed_receipt"])
+def test_acceptance_child_rechecks_environment_before_main(tmp_path, mode, scenario):
     import json
     import sys
+    from scripts.scratch_pytest import child_environment
     from scripts.scratch_runtime import ScratchScope
 
     scope = ScratchScope.create(parent=tmp_path)
-    marker = tmp_path / 'child-main-ran'
-    env = dict(os.environ,
-               AI_TRAINER_SCRATCH_SCOPE=json.dumps(scope.descriptor()),
-               DATABASE_PATH=str(tmp_path / 'foreign.db'),
-               DEMO_DATABASE_PATH=str(scope.root / 'demo.db'),
-               CHATS_DIR=str(scope.root / 'chats'), MARKER=str(marker))
-    env[mode] = '1'
-    result = subprocess.run([sys.executable, '-c', 'import os; open(os.environ["MARKER"], "w").close()'],
-                            env=env, cwd=tmp_path, capture_output=True, text=True, timeout=15)
-    assert result.returncode != 0
-    assert not marker.exists()
-    assert not (tmp_path / 'foreign.db').exists()
-    scope.cleanup()
-
-
-def test_acceptance_reset_refuses_mismatched_store_before_delete(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-    from config.settings import Settings
-    from config.database_paths import ScratchPathError
-    from services import acceptance_mode
-
-    monkeypatch.setattr(Settings, 'ACCEPTANCE_MODE', True)
-    sentinel = tmp_path / 'another.db'
-    sentinel.write_bytes(b'unchanged')
-    state = SimpleNamespace(database=SimpleNamespace(db_path=str(sentinel)), acceptance_bootstrapped=False)
-    calls = []
-    monkeypatch.setattr(acceptance_mode.demo_mode_service, 'activate_demo_mode', lambda _state: calls.append(True))
-    with pytest.raises(ScratchPathError):
-        acceptance_mode.reset_acceptance_dataset(state)
-    assert calls == []
-    assert not state.acceptance_bootstrapped
-    assert sentinel.read_bytes() == b'unchanged'
-
-
-@pytest.mark.skipif(os.name != 'posix', reason='process-group lifecycle requires POSIX')
-def test_acceptance_starts_real_isolated_streamlit_health(tmp_path):
-    import importlib.util
-    import signal
-    import socket
-    import sys
-    import time
-    import urllib.error
-    import urllib.request
-
-    if importlib.util.find_spec('streamlit') is None:
-        pytest.skip('streamlit is not installed')
-    with socket.socket() as sock:
-        sock.bind(('127.0.0.1', 0))
-        port = sock.getsockname()[1]
-    root = tmp_path / 'acceptance-roots'
-    root.mkdir()
-    env = dict(os.environ, ACCEPTANCE_ROOT=str(root), ACCEPTANCE_SKIP_DOCTOR='1',
-               PYTHON_BIN=sys.executable, ACCEPTANCE_PORT=str(port))
-    for key in ('DATABASE_PATH', 'DEMO_DATABASE_PATH', 'CHATS_DIR', 'ACCEPTANCE_DB_PATH'):
-        env.pop(key, None)
-    process = subprocess.Popen(['bash', str(ROOT / 'run_acceptance.sh')], env=env,
-                               cwd=tmp_path, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               start_new_session=True, text=True)
+    marker = tmp_path / "child-main-ran"
+    foreign_db = tmp_path / "foreign.db"
     try:
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline and process.poll() is None:
-            try:
-                with urllib.request.urlopen(f'http://127.0.0.1:{port}/_stcore/health', timeout=1) as response:
-                    if response.read() == b'ok':
-                        break
-            except (OSError, urllib.error.URLError):
-                time.sleep(0.25)
+        env = child_environment(os.environ)
+        descriptor = scope.descriptor()
+        if scenario == "changed_receipt":
+            descriptor["token"] = "changed"
+        db_path = foreign_db if scenario == "foreign_database" else scope.root / "runtime.db"
+        env.update({
+            "AI_TRAINER_SCRATCH_SCOPE": json.dumps(descriptor),
+            "DATABASE_PATH": str(db_path),
+            "DEMO_DATABASE_PATH": str(scope.root / "demo.db"),
+            "CHATS_DIR": str(scope.root / "chats"),
+            "MARKER": str(marker),
+            mode: "1",
+        })
+        result = subprocess.run(
+            [sys.executable, "-c", 'import os; open(os.environ["MARKER"], "w").close()'],
+            env=env, cwd=tmp_path, capture_output=True, text=True, timeout=15,
+        )
+        if scenario == "valid":
+            assert result.returncode == 0, result.stderr
+            assert marker.is_file()
         else:
-            output = process.communicate(timeout=5)[0] if process.poll() is not None else '<process still running>'
-            pytest.fail(f'isolated Streamlit health did not become ready: {output}')
+            assert result.returncode == 2, result.stderr
+            assert "scratch_identity_unknown: bootstrap" in result.stderr
+            assert not marker.exists()
+            assert not foreign_db.exists()
     finally:
-        if process.poll() is None:
-            os.killpg(process.pid, signal.SIGINT)
-        try:
-            process.communicate(timeout=15)
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.communicate(timeout=5)
+        scope.cleanup()
 
 
 @pytest.mark.parametrize('suffix', ['-wal', '-shm', '-journal'])
@@ -231,35 +142,6 @@ def test_maintenance_previews_are_read_only_and_do_not_call_provider(tmp_path, m
     missing = tmp_path / 'missing.db'
     assert backfill_bike_hr_pairs.main(['--database', str(missing)]) == 2
     assert not missing.exists()
-
-
-@pytest.mark.parametrize('module_name', ['tests.e2e_acceptance_live', 'tests.e2e_acceptance_flows'])
-def test_live_acceptance_credentials_require_explicit_opt_in(tmp_path, monkeypatch, module_name):
-    import importlib
-
-    module = importlib.import_module(module_name)
-    (tmp_path / '.env').write_text('GARMIN_EMAIL=fake\nGARMIN_PASSWORD=fake\n')
-    monkeypatch.chdir(tmp_path)
-    touched = []
-    monkeypatch.setattr(Path, 'read_text', lambda *args, **kwargs: touched.append('read') or 'GARMIN_EMAIL=fake\nGARMIN_PASSWORD=fake')
-    with pytest.raises(RuntimeError, match='operator_confirmation_required'):
-        module.load_env_creds()
-    assert touched == []
-
-
-@pytest.mark.parametrize('module_name', ['tests.e2e_acceptance_live', 'tests.e2e_acceptance_flows'])
-def test_live_acceptance_refuses_before_server_or_output_without_opt_in(tmp_path, monkeypatch, module_name):
-    import importlib
-
-    module = importlib.import_module(module_name)
-    touched = []
-    monkeypatch.setattr(module, 'SCREENSHOT_DIR', tmp_path / 'screenshots')
-    monkeypatch.setattr(module, 'sync_playwright', lambda: touched.append('browser'))
-    with pytest.raises(SystemExit) as error:
-        module.main(['--base-url', 'http://127.0.0.1:1'])
-    assert error.value.code == 2
-    assert touched == []
-    assert not (tmp_path / 'screenshots').exists()
 
 
 @pytest.mark.parametrize(('module_name', 'function_name'), [

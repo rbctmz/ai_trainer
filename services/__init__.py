@@ -4,7 +4,6 @@ from importlib import import_module
 from types import ModuleType
 
 __all__ = [
-    "acceptance_mode",
     "data_cache",
     "demo_mode",
     "garmin",

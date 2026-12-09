@@ -1,4 +1,4 @@
-"""Headless builders shared by the Dashboard API and Streamlit fallback."""
+"""Headless builders for the Dashboard API."""
 from __future__ import annotations
 
 from copy import deepcopy

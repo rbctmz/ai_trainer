@@ -6,6 +6,7 @@
 
 `AGENTS.md` is the canonical repository constitution and is imported above.
 Do not duplicate its architecture, commands, workflow, or review rules here.
+Web/API launch, isolated browser acceptance, and the operator runbook are linked from `AGENTS.md`.
 Its **Evidence Discipline** section remains mandatory: follow `.agent/PLANS.md`
 and `docs/AI_Feature_Development_Workflow.md` for causal claims and validation.
 

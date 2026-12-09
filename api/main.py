@@ -4,8 +4,7 @@ Run locally with:
     PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python \
         uvicorn api.main:app --reload --port 8000
 
-The Streamlit app (``app.py``) remains the fallback/dev surface; this API is the
-new boundary that the Next.js frontend in ``web/`` talks to.
+This API serves the Next.js frontend in ``web/``.
 """
 from __future__ import annotations
 
@@ -19,7 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from utils.logging_setup import configure_logging
 
-# Keep Gemini/gRPC runtime happy (same default as run.sh).
+# Keep Gemini/gRPC runtime compatible.
 os.environ.setdefault("PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION", "python")
 load_dotenv()
 

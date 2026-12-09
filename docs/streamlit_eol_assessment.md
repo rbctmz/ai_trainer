@@ -69,7 +69,16 @@ Evidence:
 Ранее перечисленные аудитом 03.08 сайты (`dashboard.py`, `activities.py`,
 `hrv.py`, `sleep.py`) закрыты #349 и #603.
 
-## Решение (обновлено 2026-12-07)
+## Переход на web (2026-12-09)
+
+Владелец принял [ADR-0011](architecture/adr_0011_streamlit_removal.md).
+Переключение назначено на merge [PR #850](https://github.com/rbctmz/ai_trainer/pull/850)
+по [#847](https://github.com/rbctmz/ai_trainer/issues/847). Команда продукта —
+`./run_web.sh`. Изолированная приёмка — `python -m pytest -m e2e tests/e2e -q`.
+Диагностика синхронизации доступна в stderr FastAPI или через
+`docker compose logs --tail=100 api`. Свидетельства ниже описывают состояние до принятия ADR.
+
+## Решение на момент аудита (2026-12-07)
 
 Все три критерия выполнены: (a) — формально, (b) — при определении цикла как
 календарного месяца, (c) — после merge #832. **Дата EOL и удаление по-прежнему

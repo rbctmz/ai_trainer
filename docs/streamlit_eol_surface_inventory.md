@@ -1,6 +1,6 @@
 # Streamlit EOL — инвентаризация оставшихся поверхностей (#834)
 
-- **Статус:** Current, решение 2026-12-07
+- **Статус:** инвентаризация от 2026-12-07 и итог в PR удаления
 - **Родитель:** [`streamlit_eol_assessment.md`](streamlit_eol_assessment.md),
   `docs/architecture/adr_0001_web_primary_ui.md`
 - **Метод:** сверка `app.py`, `ui/` с web-маршрутами `web/app/`, API-контрактами
@@ -57,3 +57,14 @@
   Intervals-primary и ASR-SEC-1).
 - **Приёмка** — web E2E уже существует; `run_acceptance.sh` остаётся
   dev-инструментом до ADR.
+
+## Итог для переключения (2026-12-09)
+
+[ADR-0011](architecture/adr_0011_streamlit_removal.md) принят. С момента merge
+[PR #850](https://github.com/rbctmz/ai_trainer/pull/850) продукт запускается
+через `./run_web.sh`. Ручная приёмка снимается. Web E2E через
+`python -m pytest -m e2e tests/e2e -q` самостоятельно запускает изолированный
+FastAPI/Next.js. Просмотр логов в Streamlit снимается. Оператор читает stderr
+FastAPI, `docker compose logs --tail=100 api` и существующие файлы
+`logs/garmin_sync_*.log`. Полная перезагрузка периода остаётся в web под
+шапкой Dashboard. Исходная таблица сохранена как свидетельство #834.

@@ -6,6 +6,8 @@ Issue [#625](https://github.com/rbctmz/ai_trainer/issues/625), parent [#622](htt
 Baseline `12615561218bf2b5e5288d3a5ed2f9cf01f11145`; [ExecPlan](database_path_guardrails_execplan.md).
 Author: Spec / Architecture Owner; independent checker: pending; merge owner: rbctmz.
 
+**2026-12-09, #847.** Браузерную приёмку ведёт `tests/e2e/`. Общая проверка путей реализована в `scripts/scratch_runtime.py` и вызывается до старта дочернего приложения. Исторический инвентарь M1 сохранён ниже.
+
 ## Цель и класс
 
 Тест, acceptance или scratch-диагностика не должны открыть рабочую БД даже для
@@ -77,7 +79,7 @@ path regression cases. Это **не** число реально открыва�
    очистку существующего каталога: произвольный существующий basetemp отвергается
    до pytest cleanup; безопасный launcher создаёт собственный leaf. Default
    invocation и launcher должны быть проверены отдельно, без .env/user data.
-5. **Acceptance и demo.** `run_acceptance.sh` и web E2E bootstrap получают
+5. **Acceptance и demo.** Web E2E и дочерний bootstrap получают
    отдельные owned roots и real/demo/chats targets до старта child. Override
    внутри области разрешается лишь при доказанном ownership; внешний/alias
    отвергается до doctor/seed/server. При обычном product demo расширяется

@@ -1,5 +1,7 @@
 # Заметки проекта Codex — AI Trainer
 
+> Historical. Current web launch and browser acceptance are documented in the [project README](../README.md).
+
 ## Обзор
 
 - **Назначение**: тренировочный кокпит для аналитики Garmin-данных, планирования и AI-коучинга.

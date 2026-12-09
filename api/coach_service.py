@@ -35,7 +35,7 @@ def resolve_provider(provider_type: Optional[str] = None) -> Optional[AIProvider
     """Return an available provider.
 
     Priority: explicit request → DEFAULT_AI_PROVIDER → first available
-    (incl. Mock as last resort, same as the Streamlit app).
+    (including Mock as last resort).
     """
     candidates: list[str] = []
     if provider_type:

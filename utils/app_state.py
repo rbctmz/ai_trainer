@@ -1,27 +1,7 @@
-"""Typed-фасад состояния приложения без зависимости от Streamlit.
+"""Типизированный фасад общего состояния приложения для API и сервисов.
 
-Issue #602. До этого разрыва продукт-API тянул legacy-UI цепочкой
-``api/deps.py`` → ``from state import StateManager`` → ``state/manager.py`` →
-``import streamlit``. Следствия были не только архитектурные: при импорте API
-инициализировался runtime кэша Streamlit, а сам API не мог импортироваться без
-установленного Streamlit.
-
-Здесь живёт всё, что не требует Streamlit:
-
-- обёртка над произвольным ``MutableMapping`` (в API это dict с доступом по
-  атрибутам, в Streamlit — ``st.session_state``);
-- дефолты состояния и ленивые провайдеры зависимостей (``database``,
-  ``chat_manager``, ``ai_tools`` и прочие);
-- typed-снимок ``snapshot()``.
-
-Streamlit-специфика (``st.session_state`` по умолчанию и подсказка темы) живёт
-в ``state.manager.StateManager``, который наследует этот фасад. Направление
-зависимости — от Streamlit к фасаду, и никогда наоборот.
-
-Модуль лежит в ``utils/``, а не в ``state/``: обращение к ``state.<имя>``
-исполняет ``state/__init__.py``, который импортирует Streamlit-обёртку. Пакет
-``state`` целиком является Streamlit-слоем, поэтому headless-код в нём жить не
-может.
+Хранит значения в переданном mapping, лениво создаёт зависимости и отдаёт
+типизированный снимок через snapshot().
 """
 from __future__ import annotations
 
@@ -38,11 +18,7 @@ if TYPE_CHECKING:  # pragma: no cover - only for type checking
 
 
 class HeadlessState:
-    """Typed-фасад состояния поверх произвольного mapping.
-
-    Не импортирует Streamlit: фасад пригоден для FastAPI, тестов и любого
-    другого headless-потребителя.
-    """
+    """Фасад состояния поверх изменяемого mapping."""
 
     def __getattr__(self, item):
         if item.startswith('_'):
@@ -97,11 +73,7 @@ class HeadlessState:
     # Bootstrap helpers
     # ------------------------------------------------------------------
     def _theme_base(self) -> Optional[str]:
-        """Тема оформления по умолчанию — None в headless-режиме.
-
-        Streamlit-обёртка переопределяет это, чтобы подхватить
-        ``theme.base`` из ``.streamlit/config.toml``.
-        """
+        """Тема оформления по умолчанию для состояния API."""
         return None
 
     def _bootstrap_defaults(self) -> None:

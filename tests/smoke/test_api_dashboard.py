@@ -12,18 +12,14 @@ from datetime import datetime
 import pytest
 
 from data.database import Database
-from state import StateManager
-
-
-def _headless_state() -> StateManager:
-    return StateManager({})
+from utils.app_state import make_headless_state
 
 
 def test_dashboard_summary_empty_db_envelope(tmp_path):
     from api.routers.dashboard import dashboard_summary
 
     empty_db = Database(str(tmp_path / "empty.db"))
-    payload = dashboard_summary(db=empty_db, state=_headless_state())
+    payload = dashboard_summary(db=empty_db, state=make_headless_state(empty_db))
 
     assert payload["has_data"] is False
     assert payload["summary"] is None
@@ -51,7 +47,7 @@ def test_dashboard_summary_contract_with_data(tmp_path):
         ]
     )
 
-    payload = dashboard_summary(db=db, state=_headless_state())
+    payload = dashboard_summary(db=db, state=make_headless_state(db))
 
     assert payload["has_data"] is True
     summary = payload["summary"]
@@ -77,7 +73,7 @@ def test_dashboard_widgets_empty_db_envelope(tmp_path):
     from api.routers.dashboard import dashboard_widgets
 
     empty_db = Database(str(tmp_path / "empty.db"))
-    payload = dashboard_widgets(db=empty_db, state=_headless_state())
+    payload = dashboard_widgets(db=empty_db, state=make_headless_state(empty_db))
 
     assert payload["has_data"] is False
     # Keys are always present, but the activity-derived widgets are withheld.
@@ -107,7 +103,7 @@ def test_dashboard_widgets_contract_with_data(tmp_path):
         ]
     )
 
-    payload = dashboard_widgets(db=db, state=_headless_state())
+    payload = dashboard_widgets(db=db, state=make_headless_state(db))
 
     assert payload["has_data"] is True
     score = payload["training_score"]
@@ -162,7 +158,7 @@ def test_dashboard_endpoints_use_one_acwr_window(tmp_path):
             for i in range(100)
         ]
     )
-    state = _headless_state()
+    state = make_headless_state(db)
 
     summary_acwr = dashboard_summary(db=db, state=state)["signals"]["load"]["acwr"]
     widgets_acwr = dashboard_widgets(db=db, state=state)["signals"]["load"]["acwr"]

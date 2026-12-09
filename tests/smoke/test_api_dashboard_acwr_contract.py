@@ -12,7 +12,7 @@ from datetime import timedelta
 import pytest
 
 from data.database import Database
-from state import StateManager
+from utils.app_state import make_headless_state
 from utils.athlete_time import athlete_local_date
 
 
@@ -77,7 +77,7 @@ def test_dashboard_summary_acwr_contract(tmp_path) -> None:
     from api.routers.dashboard import dashboard_summary
 
     db = _seed(Database(str(tmp_path / "acwr-api.db")))
-    payload = dashboard_summary(db=db, state=StateManager({}))
+    payload = dashboard_summary(db=db, state=make_headless_state(db))
 
     acwr = payload["signals"]["load"]["acwr"]
 
@@ -116,7 +116,7 @@ def test_dashboard_summary_provider_status_uses_new_scale(tmp_path) -> None:
         }
     )
 
-    payload = dashboard_summary(db=db, state=StateManager({}))
+    payload = dashboard_summary(db=db, state=make_headless_state(db))
     acwr = payload["signals"]["load"]["acwr"]
 
     assert acwr["provider_status"] in _EXPECTED_SCALE, (

@@ -36,7 +36,7 @@ from models.readiness import (
     _tsb_metrics,
     load_metrics_window_bounds,
 )
-from state import StateManager
+from utils.app_state import make_headless_state
 from utils.athlete_time import athlete_local_date
 
 
@@ -190,7 +190,7 @@ def test_api_summary_payload_agrees_with_itself(tmp_path) -> None:
 
     db = _seed(_db(tmp_path, "api.db"), _HARD_BLOCK, end_offset_days=14)
 
-    payload = dashboard_summary(db=db, state=StateManager({}))
+    payload = dashboard_summary(db=db, state=make_headless_state(db))
 
     signals = payload["signals"]
     load = signals["load"]
@@ -213,35 +213,6 @@ def test_api_summary_payload_agrees_with_itself(tmp_path) -> None:
         assert "TSB критически низкий" not in item.get("description", ""), (
             f"рекомендация построена на замороженном TSB: {item}"
         )
-
-
-def test_legacy_dashboard_status_is_anchored(monkeypatch, tmp_path) -> None:
-    """AC3: второй потребитель — легаси-страница Streamlit.
-
-    Страница не применяет `project_readiness_snapshot`, поэтому замороженные
-    значения доходили до атлета напрямую. Кэш-загрузчики подменяются на реальную
-    временную БД, чтобы проверить именно проводку страницы.
-    """
-    import ui.pages.dashboard as page
-
-    db = _seed(_db(tmp_path, "legacy.db"), _HARD_BLOCK, end_offset_days=14)
-    monkeypatch.setattr(page, "load_activities", lambda days=30: db.get_activities(days))
-    monkeypatch.setattr(
-        page,
-        "load_activities_between",
-        lambda start, end: pd.DataFrame(db.get_activities_between(start, end)),
-    )
-    monkeypatch.setattr(page, "load_hrv", lambda days=90: db.get_hrv_data(days))
-    monkeypatch.setattr(page, "load_sleep", lambda days=7: db.get_sleep_data(days))
-
-    status = page._calculate_current_status(training_status={})
-
-    assert status["atl"] < 60.0, (
-        f"легаси-страница показывает ATL={status['atl']}: метрики заморожены"
-    )
-    assert status["tsb"] > 0.0, (
-        f"легаси-страница показывает TSB={status['tsb']} у отдохнувшего атлета"
-    )
 
 
 def test_metrics_frame_matches_the_canonical_window(tmp_path) -> None:
@@ -279,7 +250,7 @@ def test_metrics_frame_matches_the_canonical_window(tmp_path) -> None:
         ]
     )
 
-    payload = dashboard_summary(db=db, state=StateManager({}))
+    payload = dashboard_summary(db=db, state=make_headless_state(db))
     load = payload["signals"]["load"]
 
     expected = tsb_zone(float(load["tsb"]))["label"]
