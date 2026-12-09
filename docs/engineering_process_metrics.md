@@ -1359,3 +1359,47 @@ Owner wait between the clean native review and merge was 4h 34m (calendar time,
 not active work). Escaped defects: none observed as of 2026-12-07; the
 observation remains open. The removal work continues in
 [#847](https://github.com/rbctmz/ai_trainer/issues/847).
+
+## Class A Post-Merge Record — PR #850 / issue #847 (2026-12-09)
+
+[PR #850](https://github.com/rbctmz/ai_trainer/pull/850) merged as `0a7d188`
+at 10:04:16 UTC. PR cycle time was 1h 14m 31s. Calendar lead time for
+[#847](https://github.com/rbctmz/ai_trainer/issues/847) was 1d 17h 47m 40s;
+the issue was created on 2026-12-07. GitHub closed #847 and #845 on merge.
+
+The change removed the Streamlit surface under ADR-0011: `app.py`, `ui/`,
+`state/`, `run.sh`, `run_acceptance.sh`, the manual acceptance launcher,
+Streamlit and Plotly runtime dependencies, and 17,892 deleted lines in total.
+`run_web.sh` remains the supported entrypoint. #831 was closed as obsolete
+because the launcher that carried its `PYTHON_BIN` precedence defect was
+deleted.
+
+One working-session review round found no code, contract, schema, or rollback
+defects. It found two documentation defects: the ExecPlan and slice spec still
+showed unchecked DoD and a pending review, and the PR body claimed review was
+still ahead. Both were fixed in `18c5037`; the delta was Markdown only.
+
+One native Codex review of `18e5bf5` reported no findings and no open threads.
+A second native round on `18c5037` could not start because Codex reported a
+usage limit; the merge owner applied `status: native review waived` for the
+Markdown-only delta. Final CI on `18c5037` was green: Contributor-safe 4805
+passed in 12m 56s, Playwright 170 passed in 9m 36s, Docker API image 1m 50s,
+web contract, secret scan, and link.
+[Native review](https://github.com/rbctmz/ai_trainer/pull/850#issuecomment-7546859178)
+
+**Observed:** the readiness workflow run triggered by the waiver label ended
+with `startup_failure`; a manual `workflow_dispatch` recomputed the gate and
+reported `Ready to merge` on `18c5037`.
+
+**Inferred:** the failure was a workflow-start problem rather than a gate
+decision; the manual dispatch used the same trusted implementation and
+accepted the owner waiver. **Verified by:** the dispatch run completed
+successfully and the gate comment changed to `Ready to merge`; no second
+same-head waiver event was needed. This remains a process observation for the
+workflow owner.
+
+Verification before merge: clean Python install without Streamlit and Plotly,
+Docker Compose preserved SQLite across API recreation, CLI backup/restore
+passed an integrity check, and a test `git revert -m 1` returned the tree to
+the parent SHA. Escaped defects: none observed as of 2026-12-09; the
+observation remains open.
