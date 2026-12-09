@@ -70,7 +70,8 @@ M1 перенос guard. M2 явный путь. M3 миграция assert cove
 - M2 candidate — 47 целевых тестов. Подтверждены отдельные SQLite, чтение свежих строк и включительные даты.
 - M3 candidate — 140 целевых тестов на общих функциях, API и моделях. Проверки виджетов и прямых импортов удалённых страниц сняты. Dashboard API, handoff синхронизации, Coach и plan/fact остаются покрыты `test_m3_sync_ui_contract.py`, `test_web_stack_e2e.py`, `test_swim_coach_journey.py`, `test_planning_week_by_week.py` и `test_planning_service_forecast.py`. Четыре root-скрипта старого app выводили диагностику, а проверки форматирования остаются в `test_ai_coach_output.py`.
 - M4/M5 — Ruff, Python import gate, clean install без Streamlit и Plotly, 87 целевых проверок и 48 тестов агрегации, contract extractor и backup/restore. После снятия launcher прошли 6 Playwright-сценариев, включая обе отправки sync со стабом. CLI backup и restore прошли integrity check, штатный запуск показал восстановленную активность. Listener :8510 отсутствовал после прогона.
-- Полный CI, Docker-сборка и независимое ревью фиксируются на итоговом head.
+- Тестовый merge/revert дал исходное дерево `f41cdb5`, восстановленный Streamlit launcher ответил на health. Локальные web lint/build/contract прошли.
+- Полный CI, Compose-проверка сохранения данных и независимое ревью фиксируются на итоговом head.
 - Изменения API/TypeScript/schema N/A.
 
 ## Review Findings
@@ -83,4 +84,4 @@ M1 перенос guard. M2 явный путь. M3 миграция assert cove
 
 ## Final Verdict
 
-Реализация M1–M5 в draft PR, целевые проверки пройдены. Merge gate ожидает полный CI, проверку отката, независимое ревью и решение владельца.
+Реализация M1–M5 в draft PR, целевые проверки пройдены. Merge gate ожидает полный CI, независимое ревью и решение владельца.

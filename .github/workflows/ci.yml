@@ -168,10 +168,18 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v6
 
-      - name: Build API image
-        run: docker build -f Dockerfile.api -t ai-trainer-api:eol .
-
-      - name: Verify the API image imports without Streamlit
+      - name: Build API image and verify SQLite survives API recreation
+        env:
+          COMPOSE_PROJECT_NAME: ai-trainer-eol-ci
         run: |
-          docker run --rm --entrypoint python ai-trainer-api:eol -c \
-            'from importlib.util import find_spec; assert find_spec("streamlit") is None; from api.main import health; assert health() == {"status": "ok"}'
+          printf '%s\n' BASIC_AUTH_USER=ci BASIC_AUTH_HASH=ci-placeholder AUTO_BACKUP_ENABLED=0 ACCEPTANCE_MODE=1 > .env
+          trap 'docker compose down' EXIT
+          docker compose build api
+          docker compose run --rm --no-deps api python -c \
+            'from importlib.util import find_spec; assert find_spec("streamlit") is None; from data.database import Database; Database("/data/ai_trainer.db").set_user_setting("eol_ci_probe", "persisted")'
+          docker compose up -d --wait --no-deps api
+          docker compose down
+          docker compose up -d --wait --no-deps api
+          docker compose ps api
+          docker compose exec -T api python -c \
+            'from data.database import Database; assert Database("/data/ai_trainer.db").get_user_setting("eol_ci_probe") == "persisted"'
