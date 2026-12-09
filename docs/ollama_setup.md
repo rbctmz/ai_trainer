@@ -93,16 +93,8 @@ curl http://localhost:11434/api/tags
 
 ## 🎮 Использование в приложении
 
-1. **Запустите приложение**:
-   ```bash
-   streamlit run app.py
-   ```
-
-2. **Перейдите в "🤖 AI Коучинг"**
-
-3. **В боковой панели выберите "Ollama (Локально)"**
-
-4. **Наслаждайтесь локальным AI коучингом!**
+Добавьте `DEFAULT_AI_PROVIDER=ollama` в `.env` рядом с `OLLAMA_HOST` и
+`OLLAMA_MODEL`. Запустите `./run_web.sh` и откройте `http://localhost:3000/coach`.
 
 ## 💡 Советы по оптимизации
 

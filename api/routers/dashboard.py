@@ -1,8 +1,4 @@
-"""Dashboard endpoints.
-
-Uses headless dashboard builders shared with the Streamlit fallback so both
-surfaces show the same numbers without coupling FastAPI to legacy UI modules.
-"""
+"""Dashboard endpoints over shared metrics and readiness builders."""
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta

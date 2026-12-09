@@ -2,7 +2,7 @@
 
 - Status: Accepted (записан задним числом)
 - Date: 2026-07-20
-- Related: `models/mock_ai_provider.py`, `services/` demo/acceptance, `run_acceptance.sh`, ASR-REL-2
+- Related: `models/mock_ai_provider.py`, `services/demo_mode.py`, `tests/e2e/`, ASR-REL-2
 
 ## Context
 
@@ -11,7 +11,7 @@
 ## Decision
 
 1. `MockAIProvider` — полноправный провайдер в фабрике: детерминированные ответы, ноль сети.
-2. Demo-режим = Mock AI + детерминированные локальные данные; acceptance-режим = изолированная временная SQLite и отключаемый Garmin-логин.
+2. Demo-режим = Mock AI + детерминированные локальные данные; web-приёмка запускает FastAPI и Next.js на временной SQLite с отключёнными live-интеграциями.
 3. Изоляция важнее fidelity: контракты «модель ↔ рантайм» проверяются стаб-клиентами (см. #190: адаптеры провайдеров пиннятся без сети), а fidelity живого провайдера — отдельными явно авторизуемыми live-пробами, чей транскрипт записывается в ExecPlan.
 
 ## Consequences

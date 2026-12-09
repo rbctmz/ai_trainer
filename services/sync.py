@@ -13,7 +13,6 @@ from config.settings import Settings
 from data.data_processor import ActivityProcessor, resolve_athlete_tss_profile
 from data.data_processor_phase1 import Phase1DataProcessor
 from models.activity_intervals import normalize_garmin_splits_payload
-from services.cache_registry import clear_caches
 from services.activity_ingest import ingest_provider_activity, normalize_provider_activity
 from services.swim_workout_fact import sync_garmin_swim_references
 from services.sync_cursor import resolve_window_from_cursor
@@ -421,7 +420,6 @@ def sync_garmin_data(
                 f"{rejected_readiness}"
             )
 
-    clear_caches()
 
     # Scientific capture is derived and fail-open: a valid Garmin sync is not
     # rolled back if the prospective journal cannot be refreshed. Test/fake

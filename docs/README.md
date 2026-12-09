@@ -36,7 +36,9 @@ of truth; it does not turn historical plans into current instructions.
 - [`technical_debt_register.md`](technical_debt_register.md): single
   prioritized register of confirmed open technical debt.
 - [`architecture/adr_0001_web_primary_ui.md`](architecture/adr_0001_web_primary_ui.md):
-  active web-first migration policy and Streamlit EOL criteria.
+  web-first architecture decision and historical Streamlit EOL criteria.
+- [ADR-0011](architecture/adr_0011_streamlit_removal.md) — accepted Streamlit EOL decision and rollback plan.
+  The [implementation ExecPlan](streamlit_removal_execplan.md) records #847 verification.
 - [`architecture/adr_0008_intervals_activity_ingestion.md`](architecture/adr_0008_intervals_activity_ingestion.md):
   current multi-provider activity-ingestion contract.
 - [`activity_tss_methodology.md`](activity_tss_methodology.md): current
@@ -46,8 +48,7 @@ of truth; it does not turn historical plans into current instructions.
 - [`sqlite_backup_restore.md`](sqlite_backup_restore.md): current stopped-service
   SQLite backup, restore, rollback, and Docker volume runbook.
 - [`streamlit_eol_surface_inventory.md`](streamlit_eol_surface_inventory.md):
-  current per-surface decisions (migrate / delete-with-ui / dev-exception) for
-  the remaining Streamlit-only surfaces before the removal ADR (#834).
+  historical inventory (#834) with the resulting diagnostic and acceptance paths.
 - [`ai_coaching_guide.md`](ai_coaching_guide.md): current AI provider and AI
   Coaching behavior.
 
@@ -82,9 +83,6 @@ These completed ExecPlans describe the current product behavior and the invarian
 
 ## Drafts and Research
 
-- [`architecture/adr_0011_streamlit_removal.md`](architecture/adr_0011_streamlit_removal.md) —
-  proposed Streamlit EOL decision and migration and rollback plan (#845).
-  The [ExecPlan](streamlit_removal_adr_execplan.md) tracks review and owner acceptance.
 - [`bike_hr_tss_m0_execplan.md`](bike_hr_tss_m0_execplan.md): M0 research for
   issue #444 (personal bike TSS from HR without power) — data inventory,
   candidate comparison, and the M0 decision; the M1–M3 plan outline is a
@@ -130,7 +128,6 @@ explicitly revives them.
   link to that ID instead of maintaining competing lists.
 - Keep quick-start commands aligned with `README.md`, `AGENTS.md`, and `CLAUDE.md`.
 - Keep process guidance aligned between `AGENTS.md`, `docs/AI_Feature_Development_Workflow.md`, and `docs/architecture/adr_0001_web_primary_ui.md`.
-- During the migration window, explicitly say whether a doc section targets `web`/`api` or legacy Streamlit fallback.
 - Use `python -m pytest tests/smoke -q` as the default contributor-safe test command in docs.
 - Avoid absolute machine paths in new docs.
 - Do not document `.env` values in a way that exposes real secrets or encourages pre-filling secret UI fields.

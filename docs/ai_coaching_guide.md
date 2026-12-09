@@ -2,7 +2,7 @@
 
 ## Обзор
 
-AI Coaching в AI Trainer работает поверх локального тренировочного контекста: активности, HRV, сон, readiness, planning checkpoints, execution feedback и история чатов. UI провайдера живёт в `ui/components/ai_coach_provider.py`, сами провайдеры — в `models/ai_providers.py`.
+AI Coaching в AI Trainer работает поверх локального тренировочного контекста: активности, HRV, сон, readiness, planning checkpoints, execution feedback и история чатов. Интерфейс доступен по `/coach`, выбор провайдера выполняет `api/coach_service.py`, адаптеры находятся в `models/ai_providers.py`.
 
 Демо-режим не требует внешнего API: он автоматически использует `Mock AI (Demo)` и детерминированный локальный dataset.
 
@@ -50,20 +50,18 @@ DEFAULT_AI_PROVIDER=deepseek
 
 DeepSeek V4.1 Flash runs with thinking enabled by default, and the hidden reasoning is billed from the same output budget as the visible answer (`AI_RESPONSE_MAX_TOKENS`). Coach calls therefore disable thinking (`AI_DEEPSEEK_THINKING=0`, the default) so athlete-facing answers are not truncated to nothing, and so the deterministic tool sampling of `AI_TOOLS_TEMPERATURE` actually applies — thinking mode ignores `temperature`. Set `AI_DEEPSEEK_THINKING=1` only together with a much larger `AI_RESPONSE_MAX_TOKENS`; if the budget still runs out, the coach surfaces an explicit "answer not received" message instead of an empty answer (non-streaming, Responses and streaming synthesis paths alike) — the failure is intermittent, since it depends on how long the model chooses to reason for a given prompt (issue #558).
 
-Secrets from `.env` must not be rendered back into the UI. The provider setup form intentionally leaves password fields empty; when the user does not type an override, the hidden `.env` value is used automatically.
+Provider secrets are loaded by the backend from `.env`.
 
 ## Using AI Coaching
 
 1. Start the app:
 
 ```bash
-./run.sh
+./run_web.sh
 ```
 
-2. Enter demo mode or authenticate with Garmin and sync real data.
-3. Open `AI Коучинг`.
-4. If a real provider is configured, the page attempts to auto-connect it. In demo mode, Mock AI is connected automatically.
-5. If needed, choose another provider in the sidebar and connect it manually.
+2. Enable demo mode or configure and sync a data source from Dashboard.
+3. Open `/coach`. Configure the preferred provider with `DEFAULT_AI_PROVIDER` in `.env`. Isolated demo verification uses Mock AI.
 
 The AI page uses the current local context. A useful answer depends more on synced/planned data quality than on the provider alone.
 
@@ -83,11 +81,11 @@ Set `OLLAMA_HOST` and `OLLAMA_MODEL` in `.env`. Ollama keeps prompts local, but 
 ```bash
 # Contributor-safe coverage for provider and AI UI contracts
 python -m pytest tests/smoke/test_ai_provider_probes.py -q
-python -m pytest tests/smoke/test_ai_coaching_demo_flow.py -q
-python -m pytest tests/smoke/test_ai_coaching_real_flow.py -q
+python -m pytest tests/smoke/test_ai_coach_runtime.py -q
+python -m pytest -m e2e tests/e2e/test_swim_coach_journey.py -q
 
 # Broader local pass without live external systems
-python -m pytest -m "not live and not debug" tests/
+python scripts/run_isolated_tests.py -m "not live and not debug and not e2e" tests/
 ```
 
 Avoid using live provider tests as the default loop; they may require secrets, network access, account balance, or local Ollama.
@@ -106,14 +104,14 @@ Avoid using live provider tests as the default loop; they may require secrets, n
 Use the app launcher or runtime doctor instead of ad-hoc package edits:
 
 ```bash
-./run.sh
+./run_web.sh
 python scripts/doctor_env.py check --runtime
-python scripts/doctor_env.py repair --runtime
+python -m pip install -r requirements.txt -r requirements-web.txt
 ```
 
-### The UI shows one provider but answers like another
+### The configured provider is unavailable
 
-This should be covered by smoke tests. Manual provider changes must clear stale `state.ai_coach` when the provider type changes. The relevant contract is in `ui/components/ai_coach_provider.py`.
+Check backend logs for provider resolution. The order and availability checks live in `api/coach_service.py`.
 
 ### Answers are generic
 

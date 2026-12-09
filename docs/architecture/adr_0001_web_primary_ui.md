@@ -6,6 +6,8 @@
   - `docs/SPEC_WEB_MIGRATION.md`
   - `docs/AI_Feature_Development_Workflow.md`
 
+> **2026-12-09.** [ADR-0011](adr_0011_streamlit_removal.md) supersedes the fallback and manual acceptance decisions. Current launch and acceptance instructions are in the [project README](../../README.md). The migration context below is historical.
+
 ## Context
 
 AI Trainer started as a Streamlit application. The repository is now in an active migration to a web stack, but that migration is not finished yet.

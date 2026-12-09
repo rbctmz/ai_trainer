@@ -1,5 +1,7 @@
 # Codex Project Notes – AI Trainer
 
+> Historical. Current web launch and browser acceptance are documented in the [project README](../README.md).
+
 ## Overview
 
 - **Purpose**: training cockpit for Garmin-backed endurance analytics, planning, and AI coaching.

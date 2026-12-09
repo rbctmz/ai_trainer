@@ -166,18 +166,9 @@ class Settings:
     # evidence fails closed if this value is invalid.
     ATHLETE_TIMEZONE = os.getenv("ATHLETE_TIMEZONE", "Europe/Moscow")
 
-    # Acceptance mode: isolated runtime for safe browser verification
+    # Disable live side effects during isolated API verification.
     ACCEPTANCE_MODE = _env_flag("ACCEPTANCE_MODE", "0")
-    ACCEPTANCE_AUTO_DEMO = _env_flag(
-        "ACCEPTANCE_AUTO_DEMO",
-        "1" if ACCEPTANCE_MODE else "0",
-    )
-    ACCEPTANCE_DISABLE_GARMIN = _env_flag(
-        "ACCEPTANCE_DISABLE_GARMIN",
-        "1" if ACCEPTANCE_MODE else "0",
-    )
-    ACCEPTANCE_LABEL = os.getenv("ACCEPTANCE_LABEL", "Acceptance Mode")
-    
+
     # Пороги пользователя
     USER_FTP = int(os.getenv("USER_FTP", 250))
     USER_LTHR = int(os.getenv("USER_LTHR", 170))
@@ -199,6 +190,3 @@ class Settings:
 
     # Garmin FIT SDK (опционально) — путь к FitCSVTool.jar для сборки .fit из CSV
     FIT_SDK_JAR = os.getenv("FIT_SDK_JAR", "")
-
-    # Developer-only controls in the main product shell
-    SHOW_DEVELOPMENT_TOOLS = os.getenv("SHOW_DEVELOPMENT_TOOLS", "0") == "1"

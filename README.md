@@ -5,10 +5,8 @@
 для бега, велоспорта и триатлона и предлагает объяснимые изменения с
 подтверждением и откатом. Intervals.icu — рекомендуемый основной источник для
 нового запуска; Garmin Connect сохраняется как совместимый необязательный
-источник. Приложение запускается локально или self-hosted; основной продуктовый
-стек — FastAPI + Next.js, Streamlit сохраняется как fallback на время миграции.
-
-Репозиторий находится в активной миграции со Streamlit на web-стек FastAPI + Next.js. Новые продуктовые сценарии идут через `api/` + `web/`, при этом Streamlit остаётся рабочим fallback-контуром до полной parity.
+источник. FastAPI и Next.js поддерживают локальный и self-hosted запуск.
+Решение о завершении поддержки Streamlit записано в [ADR-0011](docs/architecture/adr_0011_streamlit_removal.md).
 
 ## 📋 Требования
 
@@ -210,48 +208,7 @@ target описаны в
 Полный контракт, HTTPS-режим и сценарии приёмки описаны в
 [`docs/self_hosted_deployment_execplan.md`](docs/self_hosted_deployment_execplan.md).
 
-#### Legacy Streamlit fallback
-```bash
-./run.sh
-```
-
-Если скрипт не исполняется, сделайте его исполняемым: `chmod +x run.sh`.
-
-#### Альтернативный запуск Streamlit
-```bash
-export PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python
-streamlit run app.py
-```
-
-```powershell
-# Windows PowerShell
-$env:PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION = "python"
-streamlit run app.py
-
-# Windows Command Prompt (cmd)
-set PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python
-streamlit run app.py
-```
-
-#### Если возникает ошибка с Google Gemini
-```bash
-# Проверьте runtime-зависимости
-python scripts/doctor_env.py check --runtime
-
-# При необходимости выполните одноразовое восстановление
-python scripts/doctor_env.py repair --runtime
-```
-
-#### Если `./run.sh` сообщает о поврежденных runtime-зависимостях
-```bash
-# Одноразовая диагностика
-python scripts/doctor_env.py check --runtime
-
-# Одноразовое восстановление
-python scripts/doctor_env.py repair --runtime
-```
-
-#### Если проект лежит в iCloud/`~/Documents` и Streamlit/pytest подвисают
+#### Если проект лежит в iCloud/`~/Documents` и web-стек или pytest подвисают
 ```bash
 # Проверка локальной доступности workspace
 python scripts/doctor_env.py check --workspace
@@ -261,9 +218,7 @@ python scripts/doctor_env.py check --workspace
 - В Finder выполните `Download Now` или `Keep Downloaded` для папки репозитория.
 - Лучше перенесите проект в локальную директорию вроде `~/Code/ai_trainer` или `~/GitHub/ai_trainer`.
 
-Во время миграции обе поверхности поддерживаются:
-- `http://localhost:3000` — web UI
-- `http://localhost:8501` — legacy Streamlit UI
+Откройте web-интерфейс по адресу `http://localhost:3000`. Документация API доступна по адресу `http://localhost:8000/docs`.
 
 ## 📊 Возможности
 
@@ -344,8 +299,7 @@ python scripts/doctor_env.py check --workspace
 ```text
 ai_trainer/
 ├── api/                       # FastAPI контракты для web-фронта
-├── web/                       # Next.js UI, миграционный product surface
-├── app.py                     # Legacy Streamlit shell: fallback/dev/acceptance surface
+├── web/                       # Next.js UI
 ├── config/
 │   └── settings.py            # Конфигурация и константы
 ├── data/
@@ -353,26 +307,20 @@ ai_trainer/
 │   ├── data_processor.py      # Обработка данных активностей
 │   └── database.py            # SQLite для локального кеширования
 ├── services/                  # Garmin/Intervals.icu sync, demo и orchestration
-├── state/                     # Streamlit-oriented state helpers
-├── ui/
-│   ├── pages/                 # Legacy Streamlit pages
-│   └── components/            # Legacy Streamlit components
 ├── models/
 │   ├── ai_providers.py        # Универсальная архитектура AI провайдеров
 │   ├── ai_coach_universal.py  # Универсальная система коучинга
 │   ├── banister.py            # Модель Банистера (fitness/fatigue)
 │   ├── hrv_analyzer.py        # Анализ HRV (RMSSD, DFA α1)
 │   ├── readiness.py           # Канонический readiness fusion
-│   ├── signals_engine.py      # Общие сигналы для API/web/legacy
+│   ├── signals_engine.py      # Канонические сигналы для API/web
 │   ├── training_planner.py    # Периодизация и дневной план
 │   ├── workout_catalog.py     # Версионированные стимулы, шаги и brick-сессии
 │   ├── plan_actual_reconciliation.py # Evidence-first plan/fact
 │   └── mock_ai_provider.py    # Mock провайдер для тестирования
 ├── utils/
-│   ├── modern_ui.py           # Streamlit UI helpers and shared CSS
 │   ├── metrics.py             # Расчёт метрик (TSS, NP, CTL, ATL)
 │   ├── sleep_metrics.py       # Регулярность сна, агрегация по дням недели
-│   └── visualizations.py      # Plotly визуализации
 ├── tests/                     # Тесты и отладочные скрипты
 ├── debug/                     # Скрипты отладки
 ├── examples/                  # Демо и примеры использования
@@ -383,13 +331,11 @@ ai_trainer/
 
 ### Product surfaces
 - **FastAPI** - Контрактный backend для product/web flows
-- **Next.js 14** - Основной web UI во время миграции
-- **Streamlit** - Legacy fallback/admin/acceptance surface
+- **Next.js 14** - Web UI
 
 ### Основные библиотеки
 - **pandas/numpy** - Обработка и анализ данных
 - **scipy** - Научные вычисления (оптимизация, обработка сигналов)
-- **plotly** - Интерактивные визуализации
 - **SQLAlchemy** - ORM для работы с базой данных
 
 ### Интеграции
@@ -449,7 +395,6 @@ ai_trainer/
 
 ### 🔄 В разработке / ближайший долг
 - Единый приоритизированный реестр: [docs/technical_debt_register.md](docs/technical_debt_register.md)
-- Доведение parity между web и legacy Streamlit поверхностями
 - Декомпозиция крупных модулей Planning/Dashboard
 - История/статус доставки и post-delivery reconciliation в основном web-контуре
 - Proactive morning/push/messaging канал поверх готового readiness/replan backend
@@ -468,8 +413,8 @@ ai_trainer/
 # Contributor-safe smoke path
 python -m pytest tests/smoke -q
 
-# Более широкий локальный прогон без live/debug сценариев
-python -m pytest -m "not live and not debug" tests/
+# Contributor-safe проверка
+python scripts/run_isolated_tests.py -m "not live and not debug and not e2e" tests/
 
 # Покрытие product-кода: отчёт, не гейт (baseline и разбор — docs/code_quality_measurements.md)
 python -m pytest -m "not live and not debug and not e2e" tests/ -q \
@@ -478,12 +423,10 @@ python -m pytest -m "not live and not debug and not e2e" tests/ -q \
 # Проверка типов включённого allowlist (mypy.ini), команда должна быть зелёной
 python -m mypy
 
-# Изолированный acceptance-запуск с временной БД
-ACCEPTANCE_PORT=8510 ./run_acceptance.sh
-
-# Live acceptance probes against a running acceptance instance
-ACCEPTANCE_BASE_URL=http://localhost:8510/ python tests/e2e_acceptance_live.py
-ACCEPTANCE_BASE_URL=http://localhost:8510/ python tests/e2e_acceptance_flows.py
+# Изолированная браузерная приёмка на временной SQLite
+npm --prefix web ci
+python -m playwright install chromium
+python -m pytest -m e2e tests/e2e -q
 
 # Тестирование AI провайдеров
 python tests/test_ai_providers_advanced.py
@@ -512,19 +455,19 @@ ollama pull mistral
 
 ## 🐛 Решение проблем
 
-### Ошибка Google Gemini runtime
-```bash
-# Стандартный запуск уже применяет runtime defaults
-./run.sh
+### API не запускается
 
-# Диагностика и восстановление зависимостей
-python scripts/doctor_env.py check --runtime
-python scripts/doctor_env.py repair --runtime
+Проверьте зависимости в активном окружении и при необходимости переустановите их.
+
+```bash
+python scripts/doctor_env.py check --runtime --workspace
+python -m pip install -r requirements.txt -r requirements-web.txt
+./run_web.sh
 ```
 
-### Ошибка `ImportError: cannot import name 'Dataframe_pb2'`
-- Причина: некоторые версии `streamlit` на macOS могут устанавливаться с конфликтом имён файлов в `streamlit/proto`.
-- Решение: выполните `python scripts/doctor_env.py repair --runtime`, затем повторите `./run.sh`.
+`run_web.sh` сохраняет настройку protobuf для Gemini/gRPC. Для диагностики
+синхронизации используйте stderr FastAPI в терминале или
+`docker compose logs --tail=100 api`.
 
 ### `python -m pytest` не запускается
 - Причина: dev-зависимости установлены не полностью или пакет `pytest` в текущем `venv` повреждён.

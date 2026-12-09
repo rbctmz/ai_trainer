@@ -5,7 +5,6 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from services.activity_ingest import backfill_provider_links
-from services.cache_registry import clear_caches
 from utils.app_state import HeadlessState
 
 DEMO_PROVIDER = "mock"
@@ -72,7 +71,6 @@ def activate_demo_mode(state: HeadlessState) -> dict[str, int]:
     database.sync_daily_health(health_data)
     database.sync_training_status(training_status)
     mark_dataset_origin(state, DATASET_ORIGIN_DEMO)
-    clear_caches()
 
     state.clear_cached_context()
     state.current_chat_id = None
@@ -96,7 +94,6 @@ def deactivate_demo_mode(state: HeadlessState) -> None:
     """Clear the temporary demo dataset and leave demo mode."""
     database = state.database
     database.clear_all_data()
-    clear_caches()
     state.reset_planner_overrides()
     state.clear_cached_context()
     state.current_chat_id = None

@@ -18,7 +18,7 @@ CLI не умеет надёжно доказать, что другой про�
 оператора, а не механизмом остановки.
 
 Перед командой остановите все процессы AI Trainer, которые используют эту БД:
-FastAPI/web stack, Streamlit и ручные sync/maintenance scripts. Не запускайте
+FastAPI/web stack и ручные sync/maintenance scripts. Не запускайте
 их снова, пока CLI не вернул код `0` и JSON с
 `"integrity_check": "ok"`.
 
@@ -81,7 +81,7 @@ user_version/application_id/encoding. Строки данных и SQL не пе
 `--rollback-output` в dry-run опционален; без него путь snapshot ещё не проверен.
 SQLite читается через `mode=ro`, без DDL/DML; read-lock/SHM metadata могут меняться.
 
-После отдельного решения оператора остановить **всех** writers (API, Streamlit,
+После отдельного решения оператора остановить **всех** writers (API,
 sync/CLI, другие экземпляры); flag ниже — подтверждение оператора, не детектор
 процессов. Повторный apply заново проверяет source и пути:
 
@@ -166,8 +166,7 @@ Retaining/удаление старых snapshots — отдельное реш�
 
 ## Bare-metal backup
 
-Остановите запущенный через `run_web.sh`, `run.sh`, Uvicorn или Streamlit
-процесс. Затем из корня репозитория:
+Остановите web-стек и все отдельные процессы Uvicorn, использующие выбранную БД. Затем из корня репозитория:
 
     mkdir -p backups
     ./ai_trainer_env/bin/python scripts/sqlite_backup_restore.py backup \
@@ -321,10 +320,10 @@ volume не открываются.
 
 ## Защищённые acceptance и служебные команды (#625 M3)
 
-`./run_acceptance.sh` создаёт собственную временную БД; внешние пути DB/demo
-и chats отклоняются до запуска приложения. Не используйте acceptance для
-работы с личной БД. E2E и standalone-тесты также используют свои временные
-области. Старые генераторы данных без аргументов работают с временной БД.
+`python -m pytest -m e2e tests/e2e -q` запускает изолированную web-приёмку.
+До старта API проверяются принадлежащие ей SQLite и каталог чатов.
+Standalone-тесты используют свои временные области. Старые генераторы
+данных без аргументов работают с временной БД.
 
 Для явной работы с существующей БД сначала остановите все процессы записи и
 создайте свежую проверенную копию SQLite Backup API, например:
@@ -362,9 +361,7 @@ launcher forces backup off and an owned scratch directory before Settings loads.
 `GET /api/backup/status` reads the last receipt without creating a snapshot.
 `POST /api/backup/check` accepts only no body / `{}` and performs a bounded backup
 retry, never a business command or caller-selected path. Failed attempts are
-retried no faster than once per minute. Web and Streamlit display the same status,
-copy time and retry action. Older Streamlit versions without fragments refresh
-that display on rerun; the shared lifecycle timer still runs independently.
+retried no faster than once per minute. Web displays status, copy time and the retry action. The shared lifecycle timer runs independently.
 `ready` reports the last successful check; it does not prove no later writes.
 
 Provider sync becomes partial with warning code `backup_failed` if only its

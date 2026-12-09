@@ -74,9 +74,7 @@ class _StubState:
 
 def test_activate_demo_mode_seeds_temporary_dataset(monkeypatch: pytest.MonkeyPatch):
     state = _StubState()
-    cache_clears: list[str] = []
 
-    monkeypatch.setattr(demo_mode, "clear_caches", lambda: cache_clears.append("cleared"))
 
     result = demo_mode.activate_demo_mode(state)
 
@@ -97,16 +95,13 @@ def test_activate_demo_mode_seeds_temporary_dataset(monkeypatch: pytest.MonkeyPa
     assert len(state.database.health) == result["health_days"] > 0
     assert len(state.database.training_status) == result["training_status_days"] > 0
     assert state.database.user_settings[demo_mode.DATASET_ORIGIN_KEY] == demo_mode.DATASET_ORIGIN_DEMO
-    assert cache_clears == ["cleared"]
 
 
 def test_deactivate_demo_mode_clears_dataset(monkeypatch: pytest.MonkeyPatch):
     state = _StubState()
     state.demo_mode = True
     state.selected_provider = demo_mode.DEMO_PROVIDER
-    cache_clears: list[str] = []
 
-    monkeypatch.setattr(demo_mode, "clear_caches", lambda: cache_clears.append("cleared"))
 
     demo_mode.deactivate_demo_mode(state)
 
@@ -119,4 +114,3 @@ def test_deactivate_demo_mode_clears_dataset(monkeypatch: pytest.MonkeyPatch):
     assert state.clear_context_calls == 1
     assert state.reset_calls == 1
     assert state.database.clear_calls == 1
-    assert cache_clears == ["cleared"]

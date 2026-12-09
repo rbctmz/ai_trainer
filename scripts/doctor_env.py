@@ -10,22 +10,10 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-
-from repair_streamlit_proto import (
-    find_missing_aliases,
-    find_purelib_dir,
-    find_streamlit_proto_dir,
-    patch_proto_init,
-    repair_sniffio,
-)
+import sysconfig
 
 SF_DATALESS = 0x40000000
-WORKSPACE_IMPORT_PROBE = (
-    "from utils.modern_ui import ModernUI; "
-    "from ui.navigation import render_primary_navigation; "
-    "from ui.pages import render_dashboard_page; "
-    "print('workspace-import-ok')"
-)
+WORKSPACE_IMPORT_PROBE = "from api.main import app; assert app.routes; print('workspace-import-ok')"
 
 
 @dataclass
@@ -62,10 +50,10 @@ def _is_cloud_backed_workspace_path(path: Path) -> bool:
 
 def _iter_workspace_probe_paths(base_dir: Path) -> list[Path]:
     return [
-        base_dir / "app.py",
-        base_dir / "utils" / "modern_ui.py",
-        base_dir / "ui" / "navigation.py",
-        base_dir / "ui" / "pages" / "__init__.py",
+        base_dir / "api" / "main.py",
+        base_dir / "api" / "routers" / "dashboard.py",
+        base_dir / "web" / "app" / "dashboard" / "page.tsx",
+        base_dir / "web" / "package-lock.json",
     ]
 
 
@@ -112,32 +100,8 @@ def run_python_check(code: str, cwd: str | None = None) -> CheckResult:
 
 
 def check_runtime() -> list[CheckResult]:
-    results = []
-
-    streamlit_check = run_python_check("import streamlit; print(streamlit.__version__)")
-    results.append(
-        CheckResult(
-            name="streamlit-runtime",
-            ok=streamlit_check.ok,
-            details=streamlit_check.details,
-        )
-    )
-
-    sniffio_check = run_python_check(
-        "import sniffio; "
-        "assert hasattr(sniffio, 'current_async_library'); "
-        "assert hasattr(sniffio, 'AsyncLibraryNotFoundError'); "
-        "print('sniffio-ok')"
-    )
-    results.append(
-        CheckResult(
-            name="sniffio-runtime",
-            ok=sniffio_check.ok,
-            details=sniffio_check.details,
-        )
-    )
-
-    return results
+    result = run_python_check("import fastapi, uvicorn; print(f'FastAPI {fastapi.__version__}, Uvicorn {uvicorn.__version__}')")
+    return [CheckResult(name="api-runtime", ok=result.ok, details=result.details)]
 
 
 def check_dev() -> list[CheckResult]:
@@ -175,7 +139,7 @@ def check_workspace(base_dir: Path | None = None) -> list[CheckResult]:
     if cloud_backed:
         location_details = (
             f"workspace is under {workspace_dir}; on macOS this location is often iCloud-backed, "
-            "so keep the repo downloaded locally before running Streamlit or pytest"
+            "so keep the repo downloaded locally before running the web stack or pytest"
         )
     else:
         location_details = f"workspace path is local-only: {workspace_dir}"
@@ -231,30 +195,16 @@ def restore_legacy_pyc_files(package_dir: Path) -> int:
 
 
 def repair_runtime() -> list[str]:
-    messages: list[str] = []
-    purelib = find_purelib_dir()
-    proto_dir = find_streamlit_proto_dir()
-
-    repaired_sniffio = repair_sniffio(purelib)
-    if repaired_sniffio:
-        messages.append(f"Repaired {repaired_sniffio} sniffio runtime file(s)")
-
-    missing_aliases = find_missing_aliases(proto_dir)
-    if missing_aliases:
-        patched = patch_proto_init(proto_dir)
-        alias_names = ", ".join(item.name.replace(" 2", "", 1) for item in missing_aliases)
-        if patched:
-            messages.append(f"Installed Streamlit proto alias repair for: {alias_names}")
-        else:
-            messages.append(f"Streamlit proto alias repair already installed for: {alias_names}")
-
-    if not messages:
-        messages.append("Runtime environment already consistent")
-    return messages
+    if all(result.ok for result in check_runtime()):
+        return ["Runtime environment already consistent"]
+    return [
+        "Reinstall runtime dependencies in the active environment with "
+        "python -m pip install -r requirements.txt -r requirements-web.txt"
+    ]
 
 
 def repair_dev() -> list[str]:
-    purelib = find_purelib_dir()
+    purelib = Path(sysconfig.get_path("purelib"))
     repaired = 0
     for package_name in ("pytest", "_pytest", "pluggy", "iniconfig"):
         repaired += restore_legacy_pyc_files(purelib / package_name)
@@ -285,7 +235,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--runtime",
         action="store_true",
-        help="Target runtime dependencies needed to launch Streamlit.",
+        help="Target runtime dependencies needed to launch the API.",
     )
     parser.add_argument(
         "--dev",

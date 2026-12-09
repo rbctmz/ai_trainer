@@ -117,7 +117,7 @@ The repository contains one product with two UI surfaces and one shared Python c
 - `api/main.py` is the FastAPI entry point. All routes live under `/api/*` (routers in `api/routers/`). `GET /api/health` returns `{"status": "ok"}`. There is **no authentication anywhere** in this layer. On import it calls `load_dotenv()`, so a `.env` file in the working directory supplies secrets (`GARMIN_EMAIL`, AI provider keys, etc.).
 - `web/` is a Next.js 14 app. In local development the browser calls `/api/*` and `web/next.config.mjs` rewrites those to the backend selected by `run_web.sh`. In the self-hosted production topology Caddy routes same-origin `/api/*` directly to FastAPI because production Next rewrites are build-time artifacts. Production UI mode remains `npm run build` then `npm run start` (port 3000).
 - Persistence is SQLite. `config/settings.py` reads `DATABASE_PATH` (default `ai_trainer.db` in the working directory). `api/deps.py` derives an isolated demo database path from it (`ai_trainer_demo.db`) unless `DEMO_DATABASE_PATH` overrides it. Both files must live on a persistent volume in Docker.
-- `app.py` is the legacy Streamlit surface. It is NOT part of this deployment; `./run.sh` remains the local fallback.
+- The supported local launch is `./run_web.sh`. Operator sync diagnostics are available through `docker compose logs --tail=100 api`.
 - "Edge proxy" here means one Caddy container that is the only application component listening on host ports. Caddy checks a username/password (HTTP Basic Auth), routes `/api/*` to FastAPI and everything else to Next.js, and obtains/renews TLS certificates automatically when given a real domain name.
 
 New files created by this plan (all repository-relative):
@@ -156,7 +156,7 @@ Create `Dockerfile.api` at the repo root:
     # process-local (api/sync_jobs.py, api/deps.py). Do not add --workers.
     CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
 
-`PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python` mirrors `run.sh`/`run_web.sh` (Gemini/gRPC runtime compatibility). If `pip install` fails on a package needing compilation, add `RUN apt-get update && apt-get install -y --no-install-recommends build-essential && rm -rf /var/lib/apt/lists/*` before the pip step and record it in the Decision Log; on x86_64/arm64 all pinned packages are expected to have wheels for CPython 3.10.
+`PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python` mirrors `run_web.sh` (Gemini/gRPC runtime compatibility). If `pip install` fails on a package needing compilation, add `RUN apt-get update && apt-get install -y --no-install-recommends build-essential && rm -rf /var/lib/apt/lists/*` before the pip step and record it in the Decision Log; on x86_64/arm64 all pinned packages are expected to have wheels for CPython 3.10.
 
 Create `docker-compose.yml` with the `api` service only (the `web` and `caddy` services arrive in later milestones):
 

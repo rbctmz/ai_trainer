@@ -5,7 +5,6 @@ from __future__ import annotations
 import pandas as pd
 
 from data.database import Database
-from services.cache_registry import register_cache_clearer
 
 
 def _database(db_path: str) -> Database:
@@ -44,10 +43,3 @@ def load_sleep(days: int, db_path: str) -> pd.DataFrame:
 
 def load_daily_health(days: int, db_path: str) -> pd.DataFrame:
     return _copy_df(_database(db_path).get_daily_health(days))
-
-
-def clear_data_caches() -> None:
-    """Совместимость с ручной приёмкой до снятия legacy entrypoints."""
-
-
-register_cache_clearer(clear_data_caches)

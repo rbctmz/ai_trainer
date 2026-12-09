@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # Launch the web stack: FastAPI backend (:8000) + Next.js dev server (:3000).
-# Streamlit (./run.sh) remains the fallback surface.
 set -euo pipefail
 
 cd "$(dirname "$0")"
 
-# Same Google/gRPC runtime default as run.sh.
+# Keep Gemini/gRPC on the pure-Python protobuf implementation.
 export PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python
 
 API_PORT="${API_PORT:-8000}"

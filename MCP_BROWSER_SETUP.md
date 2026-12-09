@@ -1,5 +1,7 @@
 # 🌐 MCP Browser Server Setup - Complete Guide
 
+> Historical. Current web launch and browser acceptance are documented in the [project README](README.md).
+
 ## ✅ Successfully Installed and Configured!
 
 ### 🛠️ Installation Steps Completed:
