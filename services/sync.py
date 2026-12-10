@@ -982,8 +982,8 @@ def _collect_hrv_data(
                     ("timestamp", "utc"),
                     ("date", "athlete_local"),
                 )
-                for field, source in observed_at_sources:
-                    resolved = observation_local_date(source_payload.get(field), source=source)
+                for field_name, source in observed_at_sources:
+                    resolved = observation_local_date(source_payload.get(field_name), source=source)
                     if resolved is not None:
                         rmssd_observed_at = resolved.isoformat()
                         break
