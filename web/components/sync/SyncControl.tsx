@@ -13,8 +13,9 @@ import {
 } from "@/lib/types";
 
 type SyncControlProps = {
-  onDone: () => void;
+  onDone?: () => void;
   detailed?: boolean;
+  placement?: "today";
 };
 
 // Issue #838: explicit full-reload windows. `null` keeps the default
@@ -22,21 +23,23 @@ type SyncControlProps = {
 // period on the server (`services/sync.py` treats `days` as "full").
 const SYNC_RANGE_OPTIONS = [7, 14, 30, 60, 90] as const;
 
-export function SyncControl({ onDone, detailed = false }: SyncControlProps) {
+export function SyncControl({ onDone, detailed = false, placement }: SyncControlProps) {
+  const today = placement === "today";
   const { data, error } = useSWR<SyncProvidersResponse>("/api/sync/providers", fetcher);
   const { mutate } = useSWRConfig();
-  const [selectedSource, setSelectedSource] = useState<SyncSource | null>(null);
+  const [chosenSource, setChosenSource] = useState<SyncSource | null>(null);
   const [syncDays, setSyncDays] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [probeMessage, setProbeMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    if (data && selectedSource === null) {
-      setSelectedSource(data.recommended_source);
+    if (!today && data && chosenSource === null) {
+      setChosenSource(data.recommended_source);
     }
-  }, [data, selectedSource]);
+  }, [data, chosenSource, today]);
 
+  const selectedSource = today ? data?.recommended_source : chosenSource;
   const selectedProvider = useMemo(
     () => data?.providers.find((provider) => provider.source === selectedSource) ?? null,
     [data, selectedSource],
@@ -45,30 +48,28 @@ export function SyncControl({ onDone, detailed = false }: SyncControlProps) {
   const canSync = Boolean(selectedProvider?.configured && !busy);
 
   async function sync() {
-    if (!selectedSource || !selectedProvider?.configured) return;
+    if (!selectedSource || !canSync) return;
     setBusy(true);
-    setMessage(null);
+    setMessage(today ? "Запускаем синхронизацию…" : null);
     try {
-      const payload =
-        syncDays === null
-          ? { source: selectedSource }
-          : { source: selectedSource, days: syncDays };
+      const payload = syncDays === null
+        ? { source: selectedSource }
+        : { source: selectedSource, days: syncDays };
+      const showJob = (job: SyncJobResponse) => setMessage(formatSyncJob(job, selectedSource, today));
       const started = await postJSON<SyncJobResponse>("/api/sync", payload);
-      setMessage(formatSyncJob(started, selectedSource));
+      showJob(started);
       const final = isTerminalSyncState(started.sync_state)
         ? started
-        : await waitForSyncJob((next) => setMessage(formatSyncJob(next, selectedSource)));
-      setMessage(formatSyncJob(final, selectedSource));
-      if (final.sync_state === "failed") {
-        throw new Error(formatSyncJob(final, selectedSource));
+        : await waitForSyncJob(showJob);
+      if (final.sync_state !== "failed") {
+        onDone?.();
+        void mutate(() => true);
       }
-      onDone();
-      mutate(() => true);
     } catch (caught) {
       setMessage(caught instanceof Error ? caught.message : "Ошибка синхронизации");
     } finally {
       setBusy(false);
-      window.setTimeout(() => setMessage(null), 6000);
+      if (!today) window.setTimeout(() => setMessage(null), 6000);
     }
   }
 
@@ -86,6 +87,29 @@ export function SyncControl({ onDone, detailed = false }: SyncControlProps) {
     }
   }
 
+  if (today) {
+    return (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <button
+          type="button"
+          onClick={sync}
+          disabled={!canSync}
+          className="min-h-10 rounded-lg border border-surface-border bg-surface px-3 py-1.5 text-sm font-medium text-ink transition hover:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60"
+        >
+          {busy ? "Синхронизация…" : "Обновить данные"}
+        </button>
+        {selectedProvider?.configured ? (
+          <span className="text-xs text-ink-soft">{selectedProvider.label}</span>
+        ) : null}
+        <p role="status" className="basis-full text-sm text-ink-soft empty:absolute sm:basis-auto">
+          {message ?? (error
+            ? "Не удалось проверить настройки источников."
+            : data && !selectedProvider?.configured ? "Источник данных не настроен." : null)}
+        </p>
+      </div>
+    );
+  }
+
   if (detailed) {
     return (
       <div className="mt-5 space-y-4">
@@ -96,7 +120,7 @@ export function SyncControl({ onDone, detailed = false }: SyncControlProps) {
               <button
                 key={provider.source}
                 type="button"
-                onClick={() => setSelectedSource(provider.source)}
+                onClick={() => setChosenSource(provider.source)}
                 className={[
                   "rounded-xl border p-4 text-left transition",
                   selected
@@ -200,7 +224,7 @@ export function SyncControl({ onDone, detailed = false }: SyncControlProps) {
       <select
         aria-label="Источник синхронизации"
         value={selectedSource ?? ""}
-        onChange={(event) => setSelectedSource(event.target.value as SyncSource)}
+        onChange={(event) => setChosenSource(event.target.value as SyncSource)}
         disabled={!data || busy}
         className="rounded-lg border border-surface-border bg-surface px-2 py-1.5 text-xs font-medium text-ink-soft disabled:opacity-50"
       >
@@ -347,10 +371,11 @@ function isTerminalSyncState(state: string): boolean {
   return state === "succeeded" || state === "partial" || state === "failed";
 }
 
-function formatSyncJob(job: SyncJobResponse, fallbackSource: SyncSource): string {
+function formatSyncJob(job: SyncJobResponse, fallbackSource: SyncSource, today: boolean): string {
   const label = syncSourceLabel(job.source ?? fallbackSource);
   if (job.sync_state === "running") {
     const progress = job.progress;
+    if (today && (progress?.percent ?? 0) >= 100) return "Завершаем синхронизацию…";
     if (progress?.message) {
       const prefix = Number.isFinite(progress.percent) ? `${progress.percent}% · ` : "";
       return `${prefix}${progress.message}`;
