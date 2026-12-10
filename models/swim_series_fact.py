@@ -286,9 +286,11 @@ def _compare_split_flat_garmin_step(
         return _series_fact(matches, len(observations))
 
     first = indices[reset]
+    if first is None or not 0 <= first <= reset - 2:
+        return _series_fact(matches, len(observations))
     prefix = swims[:first]
     step_number = sum(span.metres != 0 for span in prefix)
-    if not 0 < step_number < len(matches) - 1 or reset - first < 2:
+    if not 0 < step_number < len(matches) - 1:
         return _series_fact(matches, len(observations))
     before = _match_flat_anchors(planned.steps[:step_number], prefix, observations)
     if before is None:

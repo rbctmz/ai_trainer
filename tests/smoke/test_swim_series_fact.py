@@ -240,3 +240,18 @@ def test_garmin_flat_block_preserves_confirmed_swims_with_recorded_rounds(
     assert len(indices) == (9 if cooldown else 8)
     if expected_status == "skipped":
         assert result.unassigned_observations == 0
+
+
+def test_garmin_rejects_negative_repeat_start():
+    from models.swim_series_fact import compare_garmin_series
+    from tests.swim_delivery_fixtures import garmin_flat_rounds_program
+
+    document = validate_program_document(garmin_flat_rounds_program())
+    plan = project_swim_delivery(document, "one")
+    native = [{"type": "main", "distance_meters": step.distance_meters} for step in plan.steps]
+    observations = [SwimObservation(metres, None, None, None) for metres in (400, 50, 0)]
+
+    result = compare_garmin_series(plan, observations, native, [0, 1, -1])
+
+    assert result.matched_swims == 0
+    assert result.unassigned_observations == 3
