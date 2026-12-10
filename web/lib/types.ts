@@ -315,6 +315,14 @@ export interface SwimSeriesFactRound {
   effort: SwimSeriesFactEffort | null;
 }
 
+export interface SwimSeriesRecordedSeries {
+  completed_rounds: number;
+  rounds: {
+    status: "completed" | "skipped" | "unknown";
+    steps: { distance_meters: number; active_seconds: number | null; pace_seconds_per_100m: number | null }[];
+  }[];
+}
+
 export interface SwimSeriesFactStep {
   node_id: string;
   name: string | null;
@@ -322,6 +330,7 @@ export interface SwimSeriesFactStep {
   equipment: string[];
   planned_distance_meters: number;
   observed_distance_meters?: number | null;
+  recorded_series?: SwimSeriesRecordedSeries;
   planned_rest_mode: "fixed" | "approximate" | "open" | null;
   planned_rest_seconds: number[] | null;
   planned_rest_breaths: number[] | null;

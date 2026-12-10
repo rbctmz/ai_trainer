@@ -200,21 +200,18 @@ def test_truncated_garmin_index_does_not_guess_between_adjacent_repeats():
     ("last_round", "cooldown", "expected_status", "expected_final_metres"),
     [("zero", True, "skipped", 100), ("zero", False, "unknown", None),
      ("absent", False, "unknown", None), ("different", True, None, 100),
-     ("unindexed", True, None, None)],
+     ("unindexed", True, None, 100)],
 )
 def test_garmin_flat_block_preserves_confirmed_swims_with_recorded_rounds(
     last_round, cooldown, expected_status, expected_final_metres,
 ):
     from models.swim_series_fact import compare_garmin_series
-    from tests.smoke._swim_program_fixtures import swim
+    from tests.swim_delivery_fixtures import GARMIN_SPLIT_ROUNDS_START, garmin_flat_rounds_program
 
-    program = example_program()
-    distances = [400, 50, 750, 100]
-    program["workouts"][0]["steps"] = [swim(f"demo-{i}", m) for i, m in enumerate(distances)]
-    plan = project_swim_delivery(validate_program_document(program), "one")
-    native = [{"type": "main", "distance_meters": m} for m in distances]
-    data = [(0, 400), (1, 0), (2, 50), (3, 0), (4, 150), (5, 75), (6, 25),
-            (4, 150), (5, 75), (6, 25)]
+    document = validate_program_document(garmin_flat_rounds_program())
+    plan = project_swim_delivery(document, "one")
+    native = [{"type": "main", "distance_meters": step.distance_meters} for step in plan.steps]
+    data = list(GARMIN_SPLIT_ROUNDS_START)
     if last_round == "zero":
         data.extend([(4, 0), (5, 0), (6, 0)])
     elif last_round == "different":
@@ -240,3 +237,6 @@ def test_garmin_flat_block_preserves_confirmed_swims_with_recorded_rounds(
     assert main.recorded_rounds[2].steps == ()
     indices = [index for step in result.steps for index in step.observation_indices]
     assert len(indices) == len(set(indices))
+    assert len(indices) == (9 if cooldown else 8)
+    if expected_status == "skipped":
+        assert result.unassigned_observations == 0

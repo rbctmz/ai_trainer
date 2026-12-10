@@ -1,7 +1,7 @@
 {
   "meta": {
     "source": "web/lib/types.ts",
-    "source_sha256": "b9e347e89f351e5d0601decb1b92b1f851a3bb294f78c501ae05819a87d792f2",
+    "source_sha256": "5fda89e1338f572085289976e0e784ed3ab6828e452d5b7697887f10b9eae6ba",
     "registry": "tests/contracts/registry.json",
     "registry_sha256": "e034700207c2e2d679a047015e670b26a0b94abeff9af6eaef95618e0f6318c8"
   },
@@ -40452,6 +40452,23 @@
             "array_length": null
           }
         },
+        "recorded_series": {
+          "optional": true,
+          "spec": {
+            "kinds": [
+              "object"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": "SwimSeriesRecordedSeries",
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
         "rest_seconds": {
           "optional": false,
           "spec": {
@@ -40487,6 +40504,174 @@
               "items": null,
               "fields": null,
               "ref": "SwimSeriesFactRound",
+              "wildcard": false,
+              "variants": null,
+              "record_values": null,
+              "array_length": null
+            },
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        }
+      },
+      "ref": null,
+      "wildcard": false,
+      "variants": null,
+      "record_values": null,
+      "array_length": null
+    },
+    "SwimSeriesRecordedSeries": {
+      "kinds": [
+        "object"
+      ],
+      "literals": [],
+      "widened": false,
+      "items": null,
+      "fields": {
+        "completed_rounds": {
+          "optional": false,
+          "spec": {
+            "kinds": [
+              "number"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "rounds": {
+          "optional": false,
+          "spec": {
+            "kinds": [
+              "array"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": {
+              "kinds": [
+                "object"
+              ],
+              "literals": [],
+              "widened": false,
+              "items": null,
+              "fields": {
+                "status": {
+                  "optional": false,
+                  "spec": {
+                    "kinds": [
+                      "string"
+                    ],
+                    "literals": [
+                      "completed",
+                      "skipped",
+                      "unknown"
+                    ],
+                    "widened": false,
+                    "items": null,
+                    "fields": null,
+                    "ref": null,
+                    "wildcard": false,
+                    "variants": null,
+                    "record_values": null,
+                    "array_length": null
+                  }
+                },
+                "steps": {
+                  "optional": false,
+                  "spec": {
+                    "kinds": [
+                      "array"
+                    ],
+                    "literals": [],
+                    "widened": false,
+                    "items": {
+                      "kinds": [
+                        "object"
+                      ],
+                      "literals": [],
+                      "widened": false,
+                      "items": null,
+                      "fields": {
+                        "active_seconds": {
+                          "optional": false,
+                          "spec": {
+                            "kinds": [
+                              "null",
+                              "number"
+                            ],
+                            "literals": [],
+                            "widened": false,
+                            "items": null,
+                            "fields": null,
+                            "ref": null,
+                            "wildcard": false,
+                            "variants": null,
+                            "record_values": null,
+                            "array_length": null
+                          }
+                        },
+                        "distance_meters": {
+                          "optional": false,
+                          "spec": {
+                            "kinds": [
+                              "number"
+                            ],
+                            "literals": [],
+                            "widened": false,
+                            "items": null,
+                            "fields": null,
+                            "ref": null,
+                            "wildcard": false,
+                            "variants": null,
+                            "record_values": null,
+                            "array_length": null
+                          }
+                        },
+                        "pace_seconds_per_100m": {
+                          "optional": false,
+                          "spec": {
+                            "kinds": [
+                              "null",
+                              "number"
+                            ],
+                            "literals": [],
+                            "widened": false,
+                            "items": null,
+                            "fields": null,
+                            "ref": null,
+                            "wildcard": false,
+                            "variants": null,
+                            "record_values": null,
+                            "array_length": null
+                          }
+                        }
+                      },
+                      "ref": null,
+                      "wildcard": false,
+                      "variants": null,
+                      "record_values": null,
+                      "array_length": null
+                    },
+                    "fields": null,
+                    "ref": null,
+                    "wildcard": false,
+                    "variants": null,
+                    "record_values": null,
+                    "array_length": null
+                  }
+                }
+              },
+              "ref": null,
               "wildcard": false,
               "variants": null,
               "record_values": null,

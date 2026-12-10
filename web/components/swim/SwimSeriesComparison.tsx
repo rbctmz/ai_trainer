@@ -1,4 +1,4 @@
-import type { SwimSeriesFact, SwimSeriesFactEffort, SwimSeriesFactStep } from "@/lib/types";
+import type { SwimSeriesFact, SwimSeriesFactEffort, SwimSeriesFactStep, SwimSeriesRecordedSeries } from "@/lib/types";
 import { metres } from "./ProgramStructure";
 
 const sources = { garmin: "Круги Garmin", intervals: "Интервалы Intervals.icu" };
@@ -37,6 +37,33 @@ function Effort({ value }: { value: SwimSeriesFactEffort }) {
   );
 }
 
+function RecordedRounds({ series }: { series: SwimSeriesRecordedSeries }) {
+  return (
+    <ol aria-label="Записанные круги" className="mt-2 space-y-2 text-xs">
+      {series.rounds.map((round, index) => (
+        <li key={index}>
+          <div className="font-medium">
+            Круг {index + 1}
+            {round.status === "skipped" ? " · Пропущен" : null}
+            {round.status === "unknown" ? " · Факт недоступен" : null}
+          </div>
+          {round.steps.length > 0 ? (
+            <ul aria-label="Отрезки круга" className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-ink-soft tabular-nums">
+              {round.steps.map((part, partIndex) => (
+                <li key={partIndex}>
+                  {metres(part.distance_meters)}
+                  {part.active_seconds != null ? ` · ${clock(part.active_seconds)}` : null}
+                  {part.pace_seconds_per_100m != null ? ` · ${clock(part.pace_seconds_per_100m)} /100 м` : null}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export function SwimSeriesComparison({ fact }: { fact: SwimSeriesFact }) {
   const explainedGroups = new Set<string>();
   return (
@@ -53,9 +80,28 @@ export function SwimSeriesComparison({ fact }: { fact: SwimSeriesFact }) {
         {fact.source ? sources[fact.source] : "Нет данных об отрезках"} ·
         {" "}Сопоставлено {fact.matched_swims} из {fact.planned_swims} отрезков
       </p>
-      {fact.matched_swims < fact.planned_swims || fact.unassigned_observations > 0 ? (
-        <p className="mt-1 text-xs text-ink-soft">Для части тренировки данных не хватило.</p>
-      ) : null}
+      {fact.unassigned_observations > 0
+        || fact.steps.some(step => step.planned_distance_meters > 0 && (
+          step.recorded_series
+            ? step.recorded_series.rounds.some(round => round.status === "unknown")
+            : step.observed_distance_meters !== step.planned_distance_meters
+        )) ? (
+          <p className="mt-1 text-xs text-ink-soft">Для части тренировки данных не хватило.</p>
+        ) : null}
+      {fact.steps.map((step, index) => {
+        const series = step.recorded_series;
+        if (!series) return null;
+        const total = series.rounds.length;
+        return (
+          <p key={index} className="mt-2 text-sm text-ink">
+            {step.name ? `${step.name} · ` : null}
+            {series.completed_rounds} из {total} кругов выполнено
+            {series.rounds.at(-1)?.status === "skipped"
+              ? (total === 3 ? ", третий пропущен" : ", последний пропущен")
+              : null}
+          </p>
+        );
+      })}
       <details className="mt-3">
         <summary className="cursor-pointer text-sm font-medium text-ink">
           Темп, отрезки и отдых
@@ -114,6 +160,7 @@ export function SwimSeriesComparison({ fact }: { fact: SwimSeriesFact }) {
                   ) : null}
                 </dl>
               ) : <p className="mt-1 text-xs text-ink-soft">Факт недоступен</p>}
+              {step.recorded_series ? <RecordedRounds series={step.recorded_series} /> : null}
             </li>
           ))}
         </ol>
