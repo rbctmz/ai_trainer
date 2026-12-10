@@ -27,33 +27,35 @@ export function SyncControl({ onDone, detailed = false, placement }: SyncControl
   const today = placement === "today";
   const { data, error } = useSWR<SyncProvidersResponse>("/api/sync/providers", fetcher);
   const { mutate } = useSWRConfig();
-  const [selectedSource, setSelectedSource] = useState<SyncSource | null>(null);
+  const [chosenSource, setChosenSource] = useState<SyncSource | null>(null);
   const [syncDays, setSyncDays] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [probeMessage, setProbeMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!today && data && selectedSource === null) {
-      setSelectedSource(data.recommended_source);
+    if (!today && data && chosenSource === null) {
+      setChosenSource(data.recommended_source);
     }
-  }, [data, selectedSource, today]);
+  }, [data, chosenSource, today]);
 
-  const source = today ? data?.recommended_source : selectedSource;
+  const selectedSource = today ? data?.recommended_source : chosenSource;
   const selectedProvider = useMemo(
-    () => data?.providers.find((provider) => provider.source === source) ?? null,
-    [data, source],
+    () => data?.providers.find((provider) => provider.source === selectedSource) ?? null,
+    [data, selectedSource],
   );
   const hasConfiguredProvider = Boolean(data?.providers.some((provider) => provider.configured));
   const canSync = Boolean(selectedProvider?.configured && !busy);
 
   async function sync() {
-    if (!source || !canSync) return;
+    if (!selectedSource || !canSync) return;
     setBusy(true);
     setMessage(today ? "Запускаем синхронизацию…" : null);
     try {
-      const payload = syncDays === null ? { source } : { source, days: syncDays };
-      const showJob = (job: SyncJobResponse) => setMessage(formatSyncJob(job, source, today));
+      const payload = syncDays === null
+        ? { source: selectedSource }
+        : { source: selectedSource, days: syncDays };
+      const showJob = (job: SyncJobResponse) => setMessage(formatSyncJob(job, selectedSource, today));
       const started = await postJSON<SyncJobResponse>("/api/sync", payload);
       showJob(started);
       const final = isTerminalSyncState(started.sync_state)
@@ -118,7 +120,7 @@ export function SyncControl({ onDone, detailed = false, placement }: SyncControl
               <button
                 key={provider.source}
                 type="button"
-                onClick={() => setSelectedSource(provider.source)}
+                onClick={() => setChosenSource(provider.source)}
                 className={[
                   "rounded-xl border p-4 text-left transition",
                   selected
@@ -222,7 +224,7 @@ export function SyncControl({ onDone, detailed = false, placement }: SyncControl
       <select
         aria-label="Источник синхронизации"
         value={selectedSource ?? ""}
-        onChange={(event) => setSelectedSource(event.target.value as SyncSource)}
+        onChange={(event) => setChosenSource(event.target.value as SyncSource)}
         disabled={!data || busy}
         className="rounded-lg border border-surface-border bg-surface px-2 py-1.5 text-xs font-medium text-ink-soft disabled:opacity-50"
       >
