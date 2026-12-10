@@ -4,7 +4,7 @@ import { useState } from "react";
 import { CycleState } from "@/components/planning/CyclePanel";
 import Link from "next/link";
 import useSWR from "swr";
-import { fetcher, putJSON } from "@/lib/api";
+import { fetcher, isDemo, putJSON } from "@/lib/api";
 import { metres } from "@/components/swim/ProgramStructure";
 import { workoutLabel, decisionText } from "@/components/today/displayText";
 import { showDevTools } from "@/lib/flags";
@@ -17,6 +17,7 @@ import { ProposalCard } from "@/components/ui/ProposalCard";
 import { PostWorkoutFeedbackCard } from "@/components/today/PostWorkoutFeedbackCard";
 import { AdherenceStrip } from "@/components/today/AdherenceStrip";
 import { TodayStateSummary } from "@/components/today/TodayStateSummary";
+import { SyncControl } from "@/components/sync/SyncControl";
 import { WorkoutStrip } from "@/components/WorkoutStrip";
 import { SessionProjectionSummary } from "@/components/session/SessionProjectionSummary";
 import { TodaySessionPlan, TodaySessionResult } from "@/components/today/TodaySessionResult";
@@ -266,6 +267,7 @@ export default function TodayPage() {
               {frequency === "conflicts_only" ? "Только конфликты" : "Каждое утро"}
             </button>
           </header>
+          {!isDemo() ? <SyncControl placement="today" /> : null}
           <TodayStateSummary readiness={readiness} wellness={data.subjective_wellness} />
           {data.authored_swim_review_dates?.length ? <section className="rounded-card border border-tone-warning/40 bg-surface p-4 text-sm text-ink">
             <h2 className="font-semibold">Проверьте плавание в плане</h2>
