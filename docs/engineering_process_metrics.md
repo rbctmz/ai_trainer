@@ -1435,3 +1435,38 @@ local contributor-safe run had 4,810 passed and 16 skipped. The final gate
 reported Ready to merge on the reviewed head. Earlier readiness startup
 failures were observed before acceptance was reflected by the workflow.
 No live-provider run was recorded. Escaped defects remain unmeasured.
+
+## Class B Post-Merge Record — PR #865 / issue #739 (2026-12-11)
+
+[PR #865](https://github.com/rbctmz/ai_trainer/pull/865) merged as `09de17b` at
+16:34:59 UTC. PR cycle time was 1h 33m 26s. Calendar lead time for
+[#739](https://github.com/rbctmz/ai_trainer/issues/739) was 45d 8h 48m 7s; the
+issue was opened on 2026-10-27 and waited for scheduling. GitHub closed the
+issue on merge.
+
+The change is test-harness only: E2E failure diagnostics now preserve the
+failing request method, URL, and status (responses >= 500) plus console
+locations, API/Next logs, and the scenario error before the temporary scope is
+cleaned; the fixture variable shadowing pytest's `request` fixture was renamed.
+The flake itself was not reproduced locally: the previously failing case passed
+three consecutive runs and the full recovery module passed 12 tests. The next
+occurrence, if any, will leave `http-errors.txt` and server logs in the
+`e2e-failure` CI artifact instead of only a console line.
+
+One native Codex review of `ae583ba` reported no findings and no open threads;
+the owner accepted that head.
+[Native review](https://github.com/rbctmz/ai_trainer/pull/865#issuecomment-7626785754)
+
+**Observed:** Codex review requests returned usage-limit messages during the
+working day; the owner directed waiting for the reset at 19:11 MSK instead of
+applying a waiver. The request at 19:11 MSK produced the clean round above.
+Owner wait between the clean review and merge was 22m (calendar time).
+
+**Inferred:** with the preserved URL/status and server logs, any recurrence is
+diagnosable to a specific endpoint without reproducing it on demand. **Verified
+by:** a forced-failure smoke regression (`test_e2e_failure_diagnostics.py`)
+proves artifacts survive both a scenario failure and a screenshot failure;
+full CI on the final head was green (Contributor-safe, Web E2E, Docker API,
+contract, secret scan, link).
+
+Escaped defects: none observed as of 2026-12-11; the observation remains open.
