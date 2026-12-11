@@ -320,6 +320,8 @@ def test_garmin_card_keeps_blocks_and_shows_skipped_round(web_stack):
     page.goto(f"{web_stack.web_base}/activities/987655")
 
     fact = page.get_by_role("region", name="Серии по заданию тренера")
+    expect(fact).to_contain_text("3 блока выполнены полностью, 1 — частично")
+    expect(fact).not_to_contain_text("Сопоставлено 3 из 4 отрезков")
     expect(fact.get_by_text("Основной блок · 2 из 3 кругов выполнено, третий пропущен")).to_be_visible()
     expect(fact).not_to_contain_text("Для части тренировки данных не хватило")
     fact.get_by_text("Темп, отрезки и отдых", exact=True).click()
@@ -336,4 +338,13 @@ def test_garmin_card_keeps_blocks_and_shows_skipped_round(web_stack):
     expect(rounds.get_by_text("Круг 3 · Пропущен", exact=True)).to_be_visible()
     if screenshot := os.environ.get("AI_TRAINER_GARMIN_PARTIAL_ROUNDS_SCREENSHOT"):
         fact.screenshot(path=screenshot)
+
+    series_url = f"{web_stack.api_base}/api/activities/987655/swim-series"
+    unknown = page.request.get(series_url).json()
+    unknown["swim_series_fact"]["steps"][2]["recorded_series"]["rounds"][2]["status"] = "unknown"
+    page.route("**/api/activities/987655/swim-series*", lambda route: route.fulfill(json=unknown))
+    page.reload()
+    expect(fact).to_contain_text("Сопоставлено 3 из 4 отрезков")
+    expect(fact).not_to_contain_text("1 — частично")
+    expect(fact).to_contain_text("Для части тренировки данных не хватило")
     page.close()
