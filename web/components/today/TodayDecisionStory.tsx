@@ -3,7 +3,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import type { TodayDecisionStory, TodayReadiness } from "@/lib/types";
-import { decisionText, workoutLabel } from "./displayText";
+import { decisionText, readinessLabels, workoutLabel } from "./displayText";
 
 type NextAction = TodayDecisionStory["next_action"];
 const actionNames: Record<string, string> = {
@@ -14,8 +14,8 @@ const actionNames: Record<string, string> = {
   open_planning: "Начните с плана тренировок",
 };
 const statusNames: Record<string, string> = {
-  ready: "Нормальная", optimal: "Оптимальная", reduced: "Сниженная", low: "Низкая",
-  critical: "Критически низкая", unknown: "Не определена", data_gap: "Недостаточно данных",
+  ...readinessLabels, optimal: "Оптимальная", reduced: "Сниженная",
+  critical: "Критически низкая", data_gap: "Недостаточно данных",
   matched: "Выполненная тренировка связана с планом", partial: "Выполнена часть тренировки",
   needs_confirmation: "Нужно уточнить связь с планом", unmatched: "Выполнение не найдено",
 };

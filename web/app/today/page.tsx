@@ -81,6 +81,13 @@ export default function TodayPage() {
       leaf.kind === "brick_leg" && leaf.group_id === projectionSessionIds[0]))
     ? projectionSessionIds[0] : null;
 
+  // The day projection carries the first session's name and minutes but the full day's TSS.
+  const leaves = session?.sessions ?? [];
+  const singleBrick = leaves.every(leaf => leaf.kind === "brick_leg" &&
+    leaf.group_id === leaves[0].group_id && (leaf.group_id || session?.kind === "composite"));
+  const multiWorkout = leaves.length > 1 && !singleBrick;
+  const dayTitle = multiWorkout ? `Тренировки автоплана · ${session?.tss} TSS` : session?.name;
+
   const frequency = data?.briefing?.frequency ?? "daily";
   // The server story owns today's action. A legacy quiet gate must not hide a
   // different next action in the compact briefing.
@@ -130,20 +137,20 @@ export default function TodayPage() {
       {trainerWorkouts}
       {session ? (
         <div className={trainerWorkouts ? "mt-4 border-t border-surface-border pt-3" : "mt-1"}>
-          {trainerWorkouts ? <p className="mb-1 text-xs text-ink-soft">Автоматический план</p> : null}
+          {trainerWorkouts && !multiWorkout ? <p className="mb-1 text-xs text-ink-soft">Автоматический план</p> : null}
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xl font-semibold text-ink">{workoutLabel(session.name)}</span>
-            {session.is_key ? (
+            <span className="text-xl font-semibold text-ink">{workoutLabel(dayTitle ?? session.name)}</span>
+            {!multiWorkout && session.is_key ? (
               <span className="rounded-full bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent">
                 ключевая
               </span>
             ) : null}
           </div>
-          <p className="mt-0.5 text-sm text-ink-soft">
+          {!multiWorkout ? <p className="mt-0.5 text-sm text-ink-soft">
             {[session.duration_minutes != null ? `${session.duration_minutes} мин` : null, session.role_label, session.sport_label, `${session.tss} TSS`]
               .filter(Boolean)
               .join(" · ")}
-          </p>
+          </p> : null}
           {sharedResultId ? renderResult(sharedResultId) : null}
           {session.sessions && session.sessions.length > 1 ? (
             <div className="mt-3 grid min-w-0 grid-cols-1 gap-2">
@@ -281,7 +288,7 @@ export default function TodayPage() {
                 <TodayDecisionStoryCompact
                   nextAction={decisionStory.next_action}
                   readiness={readiness}
-                  sessionName={session?.name}
+                  sessionName={dayTitle}
                   trainerWorkouts={trainerWorkouts}
                   onExpand={() => setExpanded(true)}
                 />
@@ -396,7 +403,7 @@ export default function TodayPage() {
                       {conflict.date ?? data.date}
                     </p>
                     {(conflict.evidence ?? []).map((evidence, evidenceIndex) => (
-                      <p key={evidenceIndex}>• {evidence}</p>
+                      <p key={evidenceIndex}>• {decisionText(evidence)}</p>
                     ))}
                   </div>
                 ))}

@@ -1,4 +1,10 @@
 // Presentation-only translations. Server action, eligibility and measurements stay unchanged.
+export const readinessLabels: Record<string, string> = {
+  low: "Низкая готовность", limited: "Ограниченная готовность",
+  ready: "Контролируемая готовность", strong: "Готов к работе",
+  stale: "Данные требуют обновления", unknown: "Недостаточно данных",
+};
+
 const names: Record<string, string> = {
   run: "Бег", bike: "Вело", swim: "Плавание",
   "Recovery Run": "Восстановительный бег",
@@ -53,11 +59,17 @@ export function workoutLabel(name: string): string {
 
 export function decisionText(text: string): string {
   // Translate enum words inside an existing explanation; never generate a reason.
-  return text.replace(/Garmin readiness/g, "Оценка Garmin").replace(
+  return text.replace(/Garmin readiness/g, "Оценка Garmin")
+    .replace(/Недостаточно свежих данных о восстановлении \(confidence [\d.]+ < [\d.]+\) — детектор молчит\./g,
+      "Для пересмотра плана не хватает свежих данных о восстановлении.")
+    .replace(/Некорректные значения интервенционного канала \([^)]+\) — детектор молчит\./g,
+      "Часть данных о восстановлении некорректна. Проверьте измерения перед изменением плана.")
+    .replace(/ — детектор молчит\./g, ". Данных для пересмотра плана недостаточно.")
+    .replace(
     /Готовность (\w+) \(([\d.]+)\/100\) не противоречит сессиям ближайших (\d+) дн\. — вмешательство не требуется\./g,
     "Оценка восстановления: $1 — $2 из 100. По этим данным план на ближайшие $3 дн. не требует изменений.",
-  ).replace(/\b(ready|optimal|reduced|critical|low|unknown|data_gap)\b/g,
-    (value) => ({ ready: "нормальная", optimal: "оптимальная", reduced: "сниженная",
+  ).replace(/\b(strong|limited|ready|optimal|reduced|critical|low|unknown|data_gap)\b/g,
+    (value) => ({ strong: "высокая", limited: "ограниченная", ready: "нормальная", optimal: "оптимальная", reduced: "сниженная",
       critical: "критически низкая", low: "низкая", unknown: "неизвестна",
       data_gap: "недостаточно данных" } as Record<string, string>)[value] ?? value);
 }
