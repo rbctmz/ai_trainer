@@ -62,10 +62,11 @@ function actionNotice(nextAction: NextAction): string {
   return decisionText(notice);
 }
 
-export function TodayDecisionStoryCompact({ nextAction, sessionName, trainerWorkouts, onExpand }: {
+export function TodayDecisionStoryCompact({ nextAction, sessionName, multiWorkout, trainerWorkouts, onExpand }: {
   nextAction: NextAction;
   readiness?: TodayReadiness | null;
   sessionName?: string;
+  multiWorkout?: boolean;
   trainerWorkouts?: ReactNode;
   onExpand: () => void;
 }) {
@@ -77,7 +78,7 @@ export function TodayDecisionStoryCompact({ nextAction, sessionName, trainerWork
           <p className="text-xs font-semibold uppercase tracking-wide text-ink-soft">Сегодня по плану</p>
           {trainerWorkouts}
           {trainerWorkouts ? (
-            sessionName ? <p className="mt-3 text-sm text-ink-soft">Автоматический план · {workoutLabel(sessionName)}</p> : null
+            sessionName ? <p className="mt-3 text-sm text-ink-soft">{multiWorkout ? null : "Автоматический план · "}{workoutLabel(sessionName)}</p> : null
           ) : <h2 className="mt-2 text-xl font-semibold text-ink">{sessionName ? workoutLabel(sessionName) : "План на сегодня"}</h2>}
           {notice ? <p className="mt-3 text-sm leading-relaxed text-ink-soft">{notice}</p> : null}
           <button type="button" onClick={onExpand} className="mt-4 rounded text-sm font-medium text-ink underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">Показать тренировку и показатели</button>
@@ -87,11 +88,12 @@ export function TodayDecisionStoryCompact({ nextAction, sessionName, trainerWork
   );
 }
 
-export function TodayDecisionStoryFull({ story, nextAction, workout, completionInWorkout = false }: {
+export function TodayDecisionStoryFull({ story, nextAction, workout, inlineMatch = false, completionInWorkout = false }: {
   story: TodayDecisionStory;
   nextAction: NextAction;
   readiness?: TodayReadiness | null;
   workout?: ReactNode;
+  inlineMatch?: boolean;
   completionInWorkout?: boolean;
 }) {
   const notice = actionNotice(nextAction);
@@ -112,7 +114,7 @@ export function TodayDecisionStoryFull({ story, nextAction, workout, completionI
         <div className="mb-5 rounded-xl border border-tone-warning/30 bg-tone-warning/10 p-4">
           <h2 className="text-lg font-semibold text-ink">{actionNames[nextAction.kind] ?? "Требуется внимание"}</h2>
           {notice ? <p className="mt-2 break-words text-sm leading-relaxed text-ink-soft">{notice}</p> : null}
-          {nextAction.kind === "confirm_match" && nextAction.enabled ? (
+          {!inlineMatch && nextAction.kind === "confirm_match" && nextAction.enabled ? (
             <Link href={story.fact.session_id ? `/planning?session_id=${encodeURIComponent(story.fact.session_id)}` : "/planning"} className="mt-3 inline-block rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground">Уточнить выполненную тренировку</Link>
           ) : null}
         </div>

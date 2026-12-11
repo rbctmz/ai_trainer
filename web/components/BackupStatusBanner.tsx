@@ -13,6 +13,10 @@ function timeLabel(value: string | null): string {
     : date.toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" });
 }
 
+function needsMaintenance(status: BackupStatus) {
+  return status.reason_code === "backup_retention_failed" || status.reason_code === "backup_reset_pins_unknown";
+}
+
 export function BackupStatusView({ status, loading = false, pending = false, retryError = false, onRetry }: {
   status: BackupStatus | null;
   loading?: boolean;
@@ -26,7 +30,7 @@ export function BackupStatusView({ status, loading = false, pending = false, ret
   }
   const ready = status?.state === "ready";
   const degraded = status?.state === "degraded";
-  const maintenance = ready && (status.reason_code === "backup_retention_failed" || status.reason_code === "backup_reset_pins_unknown");
+  const maintenance = ready && needsMaintenance(status);
   return (
     <aside
       className={`mb-4 rounded-xl border p-3 text-sm ${ready ? "border-surface-border bg-surface text-ink-soft" : "border-tone-warning/40 bg-tone-warning/5 text-ink"}`}
@@ -88,12 +92,23 @@ export function BackupStatusBanner() {
       setPending(false);
     }
   }
-  return <>
+  const views = <>
     <BackupStatusView status={error ? null : data ?? null} loading={isLoading && !error}
       pending={pending} retryError={retryError} onRetry={retry} />
     <CloudBackupStatusView status={cloudError ? null : cloudData ?? null}
       loading={cloudLoading && !cloudError} />
   </>;
+  if (pending || retryError || error || cloudError || !data || !cloudData ||
+      needsMaintenance(data) || cloudData.drill_warning ||
+      !["ready", "disabled"].includes(data.state) || !["ready", "disabled"].includes(cloudData.state)) {
+    return views;
+  }
+  return <details className="mb-3 text-sm text-ink-soft">
+    <summary className="cursor-pointer rounded py-1 focus-visible:outline focus-visible:outline-accent">
+      Резервные копии · локальная {data.state === "ready" ? "проверена" : "выключена"} · облачная {cloudData.state === "ready" ? "проверена" : "выключена"}
+    </summary>
+    <div className="mt-2">{views}</div>
+  </details>;
 }
 
 export function CloudBackupStatusView({ status, loading = false }: {

@@ -1,7 +1,7 @@
 {
   "meta": {
     "source": "web/lib/types.ts",
-    "source_sha256": "a5fd8ee3ad7aeb217861c2dedca3862b06a7799e90f00b64e864154d57cc5950",
+    "source_sha256": "4cb9cd27165c5025229c0168cf64884c8ec0acb2f3637d78dea6f4341ddbb454",
     "registry": "tests/contracts/registry.json",
     "registry_sha256": "42d66d112653f66e3121912ccc1ebc55d2e51758251cb3108ac227528539cb2e"
   },
@@ -28496,6 +28496,24 @@
             "array_length": null
           }
         },
+        "started_at_utc": {
+          "optional": true,
+          "spec": {
+            "kinds": [
+              "null",
+              "string"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
         "tss": {
           "optional": false,
           "spec": {
@@ -29505,6 +29523,23 @@
         },
         "sport": {
           "optional": false,
+          "spec": {
+            "kinds": [
+              "string"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "today_match_token": {
+          "optional": true,
           "spec": {
             "kinds": [
               "string"
@@ -48759,6 +48794,36 @@
             "literals": [],
             "widened": false,
             "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "current_day_rows": {
+          "optional": true,
+          "spec": {
+            "kinds": [
+              "array"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": {
+              "kinds": [
+                "object"
+              ],
+              "literals": [],
+              "widened": false,
+              "items": null,
+              "fields": null,
+              "ref": "ReconRow",
+              "wildcard": false,
+              "variants": null,
+              "record_values": null,
+              "array_length": null
+            },
             "fields": null,
             "ref": null,
             "wildcard": false,

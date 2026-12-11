@@ -12,9 +12,10 @@ const metric = (value: number | null, unit: string) =>
   value == null || !Number.isFinite(value) ? "нет данных" : `${Math.round(value)} ${unit}`;
 
 /** Render the server projection for this exact session; never infer completion from load. */
-export function TodaySessionResult({ sessionId, prompt, onSaved, showName = false }: {
+export function TodaySessionResult({ sessionId, prompt, onSaved, showName = false, inlineMatch = false }: {
   sessionId: string;
   showName?: boolean;
+  inlineMatch?: boolean;
   prompt?: SessionFeedbackPrompt;
   onSaved: (message: string) => void;
 }) {
@@ -49,7 +50,7 @@ export function TodaySessionResult({ sessionId, prompt, onSaved, showName = fals
           {data.plan.legs.map(leg => <li key={leg.leg_id}>Этап {leg.leg_index}: {data.fact.legs.some(fact => fact.planned_leg_id === leg.leg_id) ? "есть запись выполнения" : "запись выполнения не найдена"}</li>)}
         </ul> : null}
       </> : null}
-      {uncertain ? <Link className="mt-2 inline-block rounded text-sm underline focus-visible:outline" href={`/planning?session_id=${encodeURIComponent(sessionId)}`}>Уточнить в плане</Link> : null}
+      {uncertain && !inlineMatch ? <Link className="mt-2 inline-block rounded text-sm underline focus-visible:outline" href={`/planning?session_id=${encodeURIComponent(sessionId)}`}>Уточнить в плане</Link> : null}
       {feedbackControl}
     </section>
   );

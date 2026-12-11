@@ -28,6 +28,7 @@ from models.post_workout_feedback import (
 from models.session_quality_forecast import ACTUAL_SESSION_ROLES, classify_plan_adherence
 from models.comparable_sessions import build_comparison_data_gap
 from services.comparable_sessions import project_comparable_session
+from utils.athlete_time import athlete_local_date
 from utils.product_semantics import normalize_sport_key
 
 
@@ -96,6 +97,7 @@ def feedback_from_today_evidence(
     prompt_events = {
         row["session_id"]: row for row in db.get_latest_session_feedback_prompt_events()
     }
+    current = _now(now_utc)
     projection = build_feedback_prompts(
         [
             *list(yesterday.get("rows") or []),
@@ -105,7 +107,8 @@ def feedback_from_today_evidence(
         latest_feedback_by_session=latest_feedback,
         prompt_events_by_session=prompt_events,
         forecasts=forecasts,
-        now_utc=_now(now_utc),
+        now_utc=current,
+        athlete_day=athlete_local_date(current),
         as_of=as_of,
     )
     # Immediate feedback wins over the older fallback prompt even when the
@@ -658,7 +661,7 @@ def _feedback_evidence_for_session(
         if isinstance(as_of, date)
         else date.fromisoformat(str(as_of)[:10])
         if as_of
-        else datetime.now().date()
+        else athlete_local_date()
     )
     checkpoint = db.get_current_planning_checkpoint()
     goal_plan = restore_goal_plan_from_checkpoint(checkpoint) or {}
@@ -806,6 +809,7 @@ def _ensure_submission_due(
     *,
     now_utc: datetime,
 ) -> None:
+    day = athlete_local_date(now_utc)
     projection = build_feedback_prompts(
         [dict(evidence.get("row") or {})],
         templates=[dict(evidence.get("template") or {})],
@@ -813,7 +817,8 @@ def _ensure_submission_due(
         prompt_events_by_session={},
         forecasts=[],
         now_utc=now_utc,
-        as_of=now_utc.date().isoformat(),
+        athlete_day=day,
+        as_of=day.isoformat(),
     )
     prompt = next(iter(projection.get("prompts") or []), None)
     if not prompt:
@@ -888,7 +893,7 @@ def _append_feedback(
     from services.recovery_analytics import refresh_recovery_episodes_best_effort
 
     refresh_recovery_episodes_best_effort(
-        db, as_of=now_utc.date(), target_session_ids=[session_id]
+        db, as_of=athlete_local_date(now_utc), target_session_ids=[session_id]
     )
     comparison = _comparison_for_evidence(db, evidence, feedback=feedback)
     return {
@@ -920,7 +925,7 @@ def submit_session_feedback(
             raise StaleFeedbackError(
                 "client_submission_fingerprint is already used for another session"
             )
-        evidence = _evidence_from_saved_feedback(db, existing, as_of=now.date())
+        evidence = _evidence_from_saved_feedback(db, existing, as_of=athlete_local_date(now))
         comparison = (
             _comparison_for_evidence(db, evidence, feedback=existing)
             if evidence is not None
@@ -939,7 +944,7 @@ def submit_session_feedback(
         raise StaleFeedbackError(
             "feedback already exists for this session; use the correction endpoint"
         )
-    evidence = _feedback_evidence_for_session(db, session_id, as_of=now.date())
+    evidence = _feedback_evidence_for_session(db, session_id, as_of=athlete_local_date(now))
     _ensure_submission_due(evidence, now_utc=now)
     return _append_feedback(db, payload, evidence=evidence, now_utc=now, source=source)
 
@@ -959,7 +964,7 @@ def correct_session_feedback(
     if latest is None or int(latest["id"]) != int(feedback_id):
         raise StaleFeedbackError("feedback revision is no longer current")
     now = _now(now_utc)
-    evidence = _feedback_evidence_for_session(db, current["session_id"], as_of=now.date())
+    evidence = _feedback_evidence_for_session(db, current["session_id"], as_of=athlete_local_date(now))
     return _append_feedback(
         db,
         {"session_id": current["session_id"], **dict(payload)},
@@ -1325,7 +1330,7 @@ def list_feedback_prompts(
     now_utc: datetime | None = None,
 ) -> dict[str, Any]:
     current = _now(now_utc)
-    anchor = as_of or current.date()
+    anchor = as_of or athlete_local_date(current)
     payload = reconciliation_at(db, weeks=1, as_of=anchor, include_provider=False, include_calendar=True)
     checkpoint = db.get_current_planning_checkpoint()
     plan = restore_goal_plan_from_checkpoint(checkpoint) or {}

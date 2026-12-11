@@ -6,6 +6,7 @@ import useSWR, { useSWRConfig } from "swr";
 import { ApiError, fetcher, postJSON, withDemo } from "@/lib/api";
 import { focusActivitySource, parseActivityOrigin, planningDayAnchor } from "@/lib/activityNavigation";
 import { CyclePanel } from "@/components/planning/CyclePanel";
+import { ACTUAL_ROLE_OPTIONS, ConfirmMatchControl } from "@/components/planning/ConfirmMatchControl";
 import { AuthoredSwimRow } from "@/components/planning/AuthoredSwimRow";
 import { AdherenceRibbon } from "@/components/AdherenceRibbon";
 import { DEFAULT_DEMAND_OPTIONS, PlanBuilder, Stat } from "@/components/planning/PlanBuilder";
@@ -38,109 +39,6 @@ const READER_TAB_LABELS: Record<ReaderTab, string> = {
   weeks: "Недели",
   execution: "Выполнение",
 };
-
-const ACTUAL_ROLE_OPTIONS = [
-  "off",
-  "race",
-  "activation",
-  "recovery",
-  "easy",
-  "quality",
-  "long",
-] as const;
-
-function ConfirmMatchControl({
-  row,
-  busy,
-  onConfirm,
-}: {
-  row: ReconResponse["rows"][number];
-  busy: boolean;
-  onConfirm: (role: string | null, activityIds: string[]) => void;
-}) {
-  // #401 review P1: the executed role is user-supplied evidence, never silently
-  // copied from the plan. The selector is prefilled with the planned role (the
-  // sensible default the user sees), but the confirm click carries the explicit
-  // choice — change it if the session was executed at a different intensity.
-  //
-  // Candidate selection: confirming must never silently attach every activity
-  // of the day to one session. A matched row confirms its existing activities;
-  // rows without a match pre-check the candidate only when it is unique. When
-  // several same-sport activities exist, require the athlete to select the
-  // exact set explicitly. The click must always carry a non-empty set — the API
-  // rejects confirm without activities — so an empty selection disables the
-  // button instead of sending a doomed request.
-  const [role, setRole] = useState<string>(row.role ?? "");
-  const sameSportCandidateIds = row.candidate_activities
-    .filter((item) => item.sport === row.sport)
-    .map((item) => item.activity_id);
-  const initiallySelectedIds = row.actual_activity_ids.length
-    ? row.actual_activity_ids
-    : sameSportCandidateIds.length === 1
-      ? sameSportCandidateIds
-      : [];
-  const [selectedIds, setSelectedIds] = useState<string[]>(initiallySelectedIds);
-  const showCandidatePicker =
-    row.actual_activity_ids.length === 0 && row.candidate_activities.length > 0;
-
-  function toggleActivity(activityId: string) {
-    setSelectedIds((current) =>
-      current.includes(activityId)
-        ? current.filter((id) => id !== activityId)
-        : [...current, activityId],
-    );
-  }
-
-  return (
-    <div className="mt-2 space-y-1.5">
-      {showCandidatePicker ? (
-        <div className="space-y-1 rounded border border-surface-border bg-surface/60 px-2 py-1.5">
-          {row.candidate_activities.map((item) => (
-            <label
-              key={item.activity_id}
-              className="flex items-center gap-1.5 text-[11px] text-ink-soft"
-            >
-              <input
-                type="checkbox"
-                checked={selectedIds.includes(item.activity_id)}
-                onChange={() => toggleActivity(item.activity_id)}
-                disabled={busy}
-              />
-              <span>
-                {item.name} · {item.sport} · {item.tss} TSS
-              </span>
-            </label>
-          ))}
-        </div>
-      ) : null}
-      <div className="flex flex-wrap items-center gap-1.5">
-      <select
-        value={role}
-        onChange={(event) => setRole(event.target.value)}
-        disabled={busy}
-        aria-label="Роль факта"
-        className="rounded border border-surface-border bg-surface px-1.5 py-1 text-[11px] text-ink disabled:opacity-40"
-      >
-        <option value="">Роль факта…</option>
-        {ACTUAL_ROLE_OPTIONS.map((option) => (
-          <option key={option} value={option}>
-            {option}
-          </option>
-        ))}
-      </select>
-        <button
-          type="button"
-          data-target-action="primary"
-          onClick={() => onConfirm(role || null, selectedIds)}
-          disabled={busy || selectedIds.length === 0}
-          className="rounded border border-tone-success/30 px-2 py-1 text-[11px] text-tone-success disabled:opacity-40"
-        >
-          Подтвердить
-        </button>
-      </div>
-    </div>
-  );
-}
 
 function UnplannedMatchControl({
   activity,

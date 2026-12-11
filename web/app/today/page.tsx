@@ -1,14 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { CycleState } from "@/components/planning/CyclePanel";
 import Link from "next/link";
-import useSWR from "swr";
-import { fetcher, isDemo, putJSON } from "@/lib/api";
+import useSWR, { useSWRConfig } from "swr";
+import { ConfirmMatchControl } from "@/components/planning/ConfirmMatchControl";
+import { ApiError, fetcher, isDemo, postJSON, putJSON } from "@/lib/api";
 import { AuthoredSwimRow } from "@/components/planning/AuthoredSwimRow";
 import { workoutLabel, decisionText } from "@/components/today/displayText";
 import { showDevTools } from "@/lib/flags";
 import type {
+  ReconRow,
   TodayResponse,
   WorkoutStep,
 } from "@/lib/types";
@@ -44,6 +46,10 @@ export default function TodayPage() {
     "/api/today",
     fetcher,
   );
+  const { mutate: refresh } = useSWRConfig();
+  const matchLock = useRef(false);
+  const [matching, setMatching] = useState(false);
+  const [matchError, setMatchError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [frequencySaving, setFrequencySaving] = useState(false);
@@ -98,11 +104,58 @@ export default function TodayPage() {
     decisionStory?.next_action.kind === "follow_plan" &&
     !expanded;
 
+  const checkpoint = yesterday?.base_checkpoint_id;
+  const inlineRows = decisionStory?.next_action.kind === "confirm_match" &&
+    decisionStory.next_action.enabled && checkpoint != null && data?.cycle_context?.checkpoint_id === checkpoint
+    ? (yesterday?.current_day_rows ?? []).filter(row => row.today_match_token &&
+      row.date === data.date && projectionSessionIds.includes(row.session_id)) : [];
+
+  async function confirmMatch(row: ReconRow, role: string | null, ids: string[]) {
+    if (matchLock.current || !checkpoint || !row.today_match_token || !ids.length) return;
+    matchLock.current = true;
+    setMatching(true);
+    setMatchError(null);
+    setNotice(null);
+    try {
+      await postJSON("/api/planning/reconciliation/matches", {
+        base_checkpoint_id: checkpoint, session_id: row.session_id, activity_ids: ids,
+        actual_role: role, action: "confirm", client_request_id: crypto.randomUUID(),
+        today_match_token: row.today_match_token,
+      });
+      const updated = await mutate();
+      const saved = updated?.yesterday.current_day_rows?.find(item => item.session_id === row.session_id);
+      if (updated?.yesterday.base_checkpoint_id === checkpoint && saved?.match_method === "user_confirmed"
+          && saved.actual_activity_ids.length === ids.length && ids.every(id => saved.actual_activity_ids.includes(id))) {
+        setNotice("Связь с тренировкой подтверждена.");
+      } else {
+        setMatchError("Не удалось проверить результат. Обновите страницу перед повтором.");
+      }
+    } catch (reason) {
+      setMatchError(reason instanceof ApiError && reason.status === 409
+        ? "План или записи изменились. Проверьте выбор заново."
+        : "Не удалось подтвердить связь. Проверьте данные перед повтором.");
+      await mutate().catch(() => undefined);
+    } finally {
+      await refresh(key => typeof key === "string" && (
+        key.startsWith("/api/planning/session-projection/") || key.startsWith("/api/adherence?") ||
+        key.startsWith("/api/planning/reconciliation?") || key.startsWith("/api/planning/week")
+      )).catch(() => undefined);
+      matchLock.current = false;
+      setMatching(false);
+    }
+  }
+
   function renderResult(sessionId: string, showName = false) {
+    const row = inlineRows.find(item => item.session_id === sessionId);
     return <>
-      <TodaySessionResult sessionId={sessionId} showName={showName}
+      <TodaySessionResult sessionId={sessionId} showName={showName} inlineMatch={!!row}
         prompt={data?.feedback?.prompts.find(prompt => prompt.session_id === sessionId)}
         onSaved={message => { setNotice(message); void mutate(); }} />
+      {row ? <fieldset className="my-3 min-w-0" disabled={matching}>
+        <legend className="text-sm font-medium text-ink">Какие записи относятся к этой тренировке?</legend>
+        <ConfirmMatchControl key={row.today_match_token} today row={row} busy={matching}
+          onConfirm={(role, ids) => void confirmMatch(row, role, ids)} />
+      </fieldset> : null}
       {sessionId === projectionSessionIds[0] && !trainerSessions.some(row => row.fact && row.fact.tss == null) ?
         <SessionProjectionSummary sessionId={sessionId} presentation="today" /> : null}
     </>;
@@ -138,7 +191,7 @@ export default function TodayPage() {
             ) : null}
           </div>
           {!multiWorkout ? <p className="mt-0.5 text-sm text-ink-soft">
-            {[session.duration_minutes != null ? `${session.duration_minutes} мин` : null, session.role_label, session.sport_label, `${session.tss} TSS`]
+            {[session.duration_minutes != null ? `${session.duration_minutes} мин` : null, session.role_label, session.sport_label && workoutLabel(session.sport_label), `${session.tss} TSS`]
               .filter(Boolean)
               .join(" · ")}
           </p> : null}
@@ -166,7 +219,7 @@ export default function TodayPage() {
                       </span>
                     ) : null}
                     <span className="ml-1 font-normal text-ink-soft">
-                      {leaf.sport_label} · {leaf.total_tss} TSS
+                      {workoutLabel(leaf.sport_label || leaf.sport || '')} · {leaf.total_tss} TSS
                     </span>
                   </div>
                   {!sharedResultId && (leaf.group_id ?? leaf.session_id) &&
@@ -236,6 +289,7 @@ export default function TodayPage() {
           Не удалось загрузить «Сегодня». Попробуйте обновить страницу.
         </div>
       ) : null}
+      {matchError ? <p role="alert" className="text-sm text-tone-warning">{matchError}</p> : null}
       {notice ? (
         <div role="status" className="rounded-card border border-tone-success/30 bg-tone-success/10 p-4 text-sm text-tone-success">
           {notice}
@@ -280,6 +334,7 @@ export default function TodayPage() {
                   nextAction={decisionStory.next_action}
                   readiness={readiness}
                   sessionName={dayTitle}
+                  multiWorkout={multiWorkout}
                   trainerWorkouts={trainerWorkouts}
                   onExpand={() => setExpanded(true)}
                 />
@@ -294,6 +349,7 @@ export default function TodayPage() {
               nextAction={decisionStory.next_action}
               readiness={readiness}
               workout={workout}
+              inlineMatch={inlineRows.length > 0}
               completionInWorkout={projectionSessionIds.length > 0}
             />
           ) : (
@@ -523,7 +579,7 @@ export default function TodayPage() {
             />
           ) : null}
 
-          {pendingMatch && !feedbackPrompt ? (
+          {pendingMatch && !feedbackPrompt && !projectionSessionIds.includes(pendingMatch.session_id) ? (
             <section className="rounded-card border border-tone-warning/30 bg-tone-warning/10 p-4 shadow-card">
               <h2 className="text-sm font-semibold text-ink">Сначала уточните факт сессии</h2>
               <p className="mt-1 text-sm text-ink-soft">

@@ -1009,3 +1009,32 @@ def test_openapi_exposes_feedback_lifecycle_routes() -> None:
     assert "/api/session-feedback/prompts" in paths
     assert "/api/session-feedback/{feedback_id}/correct" in paths
     assert "/api/session-feedback/{session_id}/history" in paths
+
+
+def test_feedback_uses_athlete_midnight_and_checks_real_end_time(tmp_path, monkeypatch):
+    from api import session_feedback as service
+    from config.settings import Settings
+
+    monkeypatch.setattr(Settings, "ATHLETE_TIMEZONE", "Europe/Moscow")
+    db = Database(str(tmp_path / "midnight.db"))
+    plan = _one_session_plan()
+    checkpoint = seed_checkpoint(db, build_planning_checkpoint(plan))
+    session_id = checkpoint["goal_plan_snapshot"]["session_templates"][0]["session_id"]
+    db.save_activities([_activity("ride", started_at_utc="2026-07-11T21:05:00Z", duration_minutes=25)])
+    before = datetime(2026, 7, 11, 21, 20, tzinfo=timezone.utc)
+    after = datetime(2026, 7, 11, 21, 40, tzinfo=timezone.utc)
+    payload = {
+        "session_id": session_id, "client_submission_fingerprint": "local-night",
+        "completion_status": "completed", "completion_pct": 100,
+        "session_rpe_1_10": 6, "quality_rating_1_5": 4,
+    }
+    with pytest.raises(ValueError, match="session_in_progress"):
+        service.submit_session_feedback(db, payload, now_utc=before)
+    assert service.list_feedback_prompts(db, now_utc=after)["primary"]["session_id"] == session_id
+    saved = service.submit_session_feedback(db, payload, now_utc=after)["feedback"]
+    assert saved["actual_activity_ids"] == ["ride"]
+    assert saved["submitted_at"].startswith("2026-07-11T21:40")
+    corrected = service.correct_session_feedback(db, saved["id"], {
+        **payload, "client_submission_fingerprint": "night-correction", "session_rpe_1_10": 7,
+    }, now_utc=after)["feedback"]
+    assert corrected["revision"] == 2

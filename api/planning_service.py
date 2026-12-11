@@ -3052,6 +3052,7 @@ def record_plan_actual_match(
     actual_role: str | None,
     action: str,
     client_request_id: str | None = None,
+    today_match_token: str | None = None,
 ) -> Dict[str, Any]:
     # A factual correction is explicitly checkpoint-bound, even after closing.
     latest_id = int(base_checkpoint_id)
@@ -3246,8 +3247,29 @@ def record_plan_actual_match(
         default=str,
     )
     payload["fingerprint"] = hashlib.sha256(fingerprint_source.encode("utf-8")).hexdigest()
+
+    def validate_today(conn) -> None:
+        # BEGIN IMMEDIATE excludes competing writes while the bounded, local
+        # reader checks the last committed evidence. No provider is contacted.
+        from data.planning_cycle_writes import read_write_context
+
+        context = read_write_context(conn)
+        if (context["checkpoint_id"] != latest_id or session_date != context["athlete_day"]
+                or normalized_action != "confirm" or not normalized_request_id):
+            raise StalePlanningCheckpointError("Обновите план на сегодня.")
+        current = reconciliation_at(
+            db, weeks=1, as_of=session_date, checkpoint=latest, include_provider=False, include_calendar=True,
+        )
+        eligible = [row for row in current["rows"] if row["session_id"] == session_id
+                    and row.get("today_match_token") == today_match_token]
+        if len(eligible) != 1 or not set(activity_ids) <= {
+            item["activity_id"] for item in eligible[0]["candidate_activities"]
+        }:
+            raise StalePlanningCheckpointError("Список активностей изменился. Уточните выбор.")
+
     saved = db.save_plan_actual_match(
         payload,
+        **({"validate_before_append": validate_today} if today_match_token is not None else {}),
         require_unsuperseded_match_id=(
             reassignable_stale_match.get("id")
             if reassignable_stale_match is not None
