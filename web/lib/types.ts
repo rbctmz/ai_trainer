@@ -1979,10 +1979,19 @@ export interface SwimCalendarRow {
   fact?: AuthoredSwimFact;
 }
 
+export interface GeneratedSwimSession {
+  session_id: string;
+  date: string;
+  title: string;
+  duration_minutes: number;
+  position: number;
+}
+
 export interface SwimCalendarRead {
   cycle_id: string | null;
   checkpoint_id: number | null;
   assignments: SwimCalendarRow[];
+  generated_swims: GeneratedSwimSession[];
 }
 
 export type SwimCalendarOperation =
@@ -1990,7 +1999,8 @@ export type SwimCalendarOperation =
   | { kind: "move"; assignment_id: string; date: string }
   | { kind: "remove"; assignment_id: string }
   | { kind: "substitute"; assignment_id: string; program_id: string; program_revision: number; workout_id: string }
-  | { kind: "rollback"; checkpoint_id: number };
+  | { kind: "rollback"; checkpoint_id: number }
+  | { kind: "replace_generated"; session_id: string; date: string; program_id: string; program_revision: number; workout_id: string };
 
 export interface SwimCalendarPreview {
   preview_id: string;
@@ -1998,6 +2008,7 @@ export interface SwimCalendarPreview {
   base_checkpoint_id: number;
   expires_at: string;
   changes: { before: SwimCalendarRow | null; after: SwimCalendarRow | null }[];
+  replacement: { before: GeneratedSwimSession; after: SwimCalendarRow } | null;
   warnings: { date: string; code: "load_uncertain" | "other_sessions_on_day" }[];
 }
 

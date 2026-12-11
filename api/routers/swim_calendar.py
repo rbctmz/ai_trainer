@@ -33,7 +33,7 @@ def read(
     db: Database = Depends(get_database),
     checkpoint_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> dict[str, Any]:
-    return swim_calendar.read_calendar(db, checkpoint_id=checkpoint_id)
+    return swim_calendar.read_calendar(db, checkpoint_id=checkpoint_id, include_generated=checkpoint_id is None)
 
 
 @router.post("/preview", response_model=SwimCalendarPreview)

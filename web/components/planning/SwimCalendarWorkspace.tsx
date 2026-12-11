@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { ApiError, fetcher, postJSON } from "@/lib/api";
 import type {
-  CycleContext, PlanningHistory, SwimCalendarOperation, SwimCalendarPreview, SwimCalendarRead,
+  CycleContext, GeneratedSwimSession, PlanningHistory, SwimCalendarOperation, SwimCalendarPreview, SwimCalendarRead,
   SwimCalendarReceipt, SwimCalendarRow, SwimProgramAnyVersionResponse, SwimProgramListResponse,
 } from "@/lib/types";
 import { button, input, panel, primary } from "@/components/swim/styles";
@@ -113,7 +113,7 @@ function Calendar({ selectedCheckpoint, programId, revision }: {
       setNotice(`Календарь обновлён · версия плана ${receipt.checkpoint_id}`);
       await Promise.allSettled([
         mutate(), refreshCycle(), refreshOther("/api/planning/week-by-week"),
-        refreshOther("/api/planning/status"), refreshOther("/api/planning/history"),
+        refreshOther("/api/planning/status"), refreshOther("/api/planning/history"), refreshOther("/api/today"),
       ]);
     } catch (err) {
       const unknown = !(err instanceof ApiError) || err.status >= 500;
@@ -147,12 +147,24 @@ function Calendar({ selectedCheckpoint, programId, revision }: {
 
     {programId && revision && !selectedCheckpoint ? <div hidden={!!preview}>
       <PlaceForm programId={programId} revision={revision}
-        min={min} max={cycle?.end_date ?? undefined} disabled={!editable} onPropose={propose} />
+        min={min} max={cycle?.end_date ?? undefined} disabled={!editable}
+        generated={data?.generated_swims ?? []} onPropose={propose} />
     </div> : null}
     {preview ? <section className={panel} aria-label="Предпросмотр календаря">
       <h2 ref={previewHeading} tabIndex={-1} className="font-semibold text-ink focus:outline-none">Предпросмотр календаря</h2>
       <div className="mt-3 space-y-3">
-        {preview.changes.map(({ before, after }) => <div key={(after ?? before)?.assignment_id}
+        {preview.replacement ? <div className="grid min-w-0 gap-3 rounded-lg border border-surface-border p-3 sm:grid-cols-2">
+          <div>
+            <h3 className="mb-1 text-sm font-medium text-ink">Снять сессию автоплана</h3>
+            <p className="text-sm text-ink">{generatedSessionLabel(preview.replacement.before)}</p>
+            <p className="text-sm text-ink-soft">{preview.replacement.before.date}</p>
+          </div>
+          <div>
+            <h3 className="mb-1 text-sm font-medium text-ink">Тренировка тренера в плане</h3>
+            <ReviewedWorkout row={preview.replacement.after} />
+          </div>
+        </div> : null}
+        {!preview.replacement && preview.changes.map(({ before, after }) => <div key={(after ?? before)?.assignment_id}
           className="grid min-w-0 gap-3 rounded-lg border border-surface-border p-3 sm:grid-cols-2">
           <div><h3 className="mb-1 text-sm font-medium text-ink">Было</h3>
             {before ? <ReviewedWorkout row={before} /> : <p className="text-sm text-ink-soft">Без назначения</p>}</div>
@@ -172,7 +184,8 @@ function Calendar({ selectedCheckpoint, programId, revision }: {
         ? <p className="mt-3 text-sm text-ink-soft">Цикл изменился. Подготовьте свежий предпросмотр.</p> : null}
       <div className="mt-4 flex flex-wrap gap-2">
         <button type="button" className={primary} disabled={busy || (!ambiguous && (!current || data?.checkpoint_id !== preview.base_checkpoint_id))}
-          onClick={() => void apply()}>{ambiguous ? "Повторить подтверждение" : move ? "Перенести только в плане" : "Подтвердить изменения календаря"}</button>
+          onClick={() => void apply()}>{ambiguous ? "Повторить подтверждение" : move ? "Перенести только в плане" : preview.replacement
+            ? "Подтвердить замену сессии автоплана" : "Подтвердить изменения календаря"}</button>
         <button type="button" className={button} disabled={busy} onClick={() => {
           setReview(null); setProblem(""); setAmbiguous(false);
           requestAnimationFrame(() => origin.current?.focus());
@@ -274,12 +287,17 @@ function ReviewedWorkout({ row }: { row: SwimCalendarRow }) {
   </>;
 }
 
-function PlaceForm({ programId, revision, min, max, disabled, onPropose }: {
-  programId: string; revision: number; min?: string; max?: string;
+function generatedSessionLabel(session: GeneratedSwimSession) {
+  return `${session.title} · ${session.duration_minutes} мин · сессия ${session.position}`;
+}
+
+function PlaceForm({ programId, revision, min, max, disabled, generated, onPropose }: {
+  programId: string; revision: number; min?: string; max?: string; generated: GeneratedSwimSession[];
   disabled: boolean; onPropose: (operation: SwimCalendarOperation) => Promise<void>;
 }) {
   const { data, error } = useProgram(programId, revision);
   const [dates, setDates] = useState<Record<string, string>>({});
+  const [targets, setTargets] = useState<Record<string, string>>({});
   const selected = Object.fromEntries(Object.entries(dates).filter(([, value]) => !!value));
   return <section className={panel} aria-label="Назначить даты">
     <h2 className="font-semibold text-ink">{data?.document.title ?? "Назначить даты"}</h2>
@@ -291,11 +309,41 @@ function PlaceForm({ programId, revision, min, max, disabled, onPropose }: {
           void onPropose({ kind: "place", program_id: data.program_id, program_revision: data.revision, dates: selected });
         }}>
           <div className="grid gap-3 sm:grid-cols-2">
-            {data.document.workouts.map(workout => <label className="min-w-0 break-words text-sm text-ink" key={workout.id}>
-              {workout.title}
-              <input className={`${input} mt-1`} aria-label={`Дата: ${workout.title}`} type="date" min={min} max={max}
-                value={dates[workout.id] ?? ""} onChange={event => setDates({ ...dates, [workout.id]: event.target.value })} />
-            </label>)}
+            {data.document.workouts.map(workout => {
+              const day = dates[workout.id] ?? "";
+              const candidates = generated.filter(session => session.date === day);
+              const target = candidates.find(session => session.session_id === targets[workout.id]);
+              return <div key={workout.id} className="min-w-0 space-y-2 break-words text-sm text-ink">
+                <label className="block">
+                  {workout.title}
+                  <input className={`${input} mt-1`} aria-label={`Дата: ${workout.title}`} type="date" min={min} max={max}
+                    value={day} onChange={event => {
+                      setDates({ ...dates, [workout.id]: event.target.value });
+                      setTargets({ ...targets, [workout.id]: "" });
+                    }} />
+                </label>
+                {candidates.length ? <>
+                  <label className="block">
+                    Сессия автоплана для замены
+                    <select className={`${input} mt-1`} aria-label={`Сессия автоплана для замены: ${workout.title}`}
+                      disabled={disabled} value={target?.session_id ?? ""} onChange={event => {
+                        setTargets({ ...targets, [workout.id]: event.target.value });
+                      }}>
+                      <option value="">Выберите сессию плавания</option>
+                      {candidates.map(session => <option key={session.session_id} value={session.session_id}>
+                        {generatedSessionLabel(session)}
+                      </option>)}
+                    </select>
+                  </label>
+                  <button type="button" className={button} disabled={disabled || !target} onClick={() => {
+                    if (target) void onPropose({
+                      kind: "replace_generated", session_id: target.session_id, date: target.date,
+                      program_id: data.program_id, program_revision: data.revision, workout_id: workout.id,
+                    });
+                  }}>Проверить замену сессии автоплана</button>
+                </> : null}
+              </div>;
+            })}
           </div>
           <button type="submit" className={primary} disabled={disabled || !Object.keys(selected).length}>Проверить назначения</button>
         </form>

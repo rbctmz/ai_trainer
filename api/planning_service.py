@@ -42,6 +42,7 @@ from models.planning_build_confirmation import (
 )
 from models.planning_cycle import CycleStateCorrupt
 from models.swim_calendar import inherit_calendar, validate_calendar_dates
+from models.swim_plan_replacement import apply_session_replacements
 from models.banister import BanisterModel, tsb_zone
 from models.dashboard_summary import project_readiness_snapshot
 from services.readiness_snapshot import project_persisted_readiness_snapshot
@@ -1940,6 +1941,9 @@ def _calculate_plan_build(snapshot: BuildInputSnapshot) -> PreparedPlanBuild:
             list(goal_plan.get("weekly_summary") or []),
             list(goal_plan.get("session_templates") or []),
         )
+    if lifecycle and lifecycle["action"] == "edit_current":
+        inherit_calendar(goal_plan, existing_plan or {})
+        goal_plan = apply_session_replacements(goal_plan)
     goal_plan = normalize_build_loads(goal_plan, {**context, "parameters": params})
     goal_plan["science_audit"] = audit_training_plan(goal_plan, source="stored")
     goal_plan = with_checkpoint_provenance(
@@ -2000,7 +2004,6 @@ def _calculate_plan_build(snapshot: BuildInputSnapshot) -> PreparedPlanBuild:
         response["lifecycle"] = lifecycle
 
     if lifecycle and lifecycle["action"] == "edit_current":
-        inherit_calendar(goal_plan, existing_plan or {})
         if "allowed_sports_by_day" in (existing_plan or {}):
             goal_plan["allowed_sports_by_day"] = existing_plan["allowed_sports_by_day"]
     checkpoint = build_planning_checkpoint(goal_plan)
@@ -3613,6 +3616,7 @@ def rollback_recovery_replan(
     if not restored or not restored.get("daily_plan"):
         raise ValueError("recovery rollback checkpoint cannot be restored")
     inherit_calendar(restored, latest["goal_plan_snapshot"])
+    restored = apply_session_replacements(restored)
     restored = with_checkpoint_provenance(
         restored,
         source="restore_version",
@@ -3749,6 +3753,7 @@ def restore_history_version(
     if restored is None or not restored.get("daily_plan"):
         raise ValueError("checkpoint cannot be restored")
     inherit_calendar(restored, latest["goal_plan_snapshot"])
+    restored = apply_session_replacements(restored)
     restored = with_checkpoint_provenance(
         restored,
         source="restore_version",
