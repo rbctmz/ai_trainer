@@ -93,7 +93,7 @@ export function EntryLoadSummary({ assessment, adjustments = [], onEdit, compact
   const profile = assessment.profile;
   const retainedNotice = assessment.warnings.some(w => w.code === "entry_limits_retained") ? <p className="mt-2 text-sm text-ink-soft">Сохранены стартовые ограничения выбранного цикла; новая история показана отдельно.</p> : null;
   const content = <section aria-label="Проверка начальной нагрузки" className={`mt-4 rounded-card border p-4 ${supported ? "border-surface-border bg-surface" : "border-tone-warning/40 bg-tone-warning/5"}`}>
-    <h3 className="text-sm font-semibold text-ink">{heading}</h3>
+    <h3 role={supported ? undefined : "alert"} className="text-sm font-semibold text-ink">{heading}</h3>
     {assessment.scope ? <p className="mt-1 text-sm text-ink-soft">Начальный период: {assessment.scope.start_date} — {assessment.scope.end_date}.</p> : null}
     <p className="mt-1 text-sm text-ink-soft">Проверка ограничений не оценивает медицинскую безопасность и достижение тренировочной цели.</p>
     {assessment.blockers.length ? <ul className="mt-3 space-y-2 text-sm text-ink">{assessment.blockers.map((reason, index) => <li key={index}>
@@ -125,6 +125,9 @@ export function EntryLoadSummary({ assessment, adjustments = [], onEdit, compact
     {onEdit ? <button type="button" onClick={onEdit} className="mt-3 rounded-lg border border-surface-border px-3 py-2 text-sm text-ink">Уточнить историю и ограничения</button> : null}
   </section>;
   // Only successful checks collapse. Refusals and unknown outcomes remain visible.
+  // #712: a refusal heading carries the alert live role so an asynchronously
+  // received typed refusal is announced once; supported previews get no live
+  // role and are never repeatedly announced.
   return compact && supported ? <div>
     {retainedNotice}
     <details className="mt-1 text-sm text-ink-soft">

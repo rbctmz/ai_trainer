@@ -19,6 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 NAV = REPO_ROOT / "web/components/Nav.tsx"
 TOOLTIP = REPO_ROOT / "web/components/ui/Tooltip.tsx"
 BUILDER = REPO_ROOT / "web/components/planning/PlanBuilder.tsx"
+ENTRYLOAD = REPO_ROOT / "web/components/planning/EntryLoad.tsx"
 ADHERENCE_LIB = REPO_ROOT / "web/lib/adherence.ts"
 TYPES = REPO_ROOT / "web/lib/types.ts"
 README = REPO_ROOT / "README.md"
@@ -109,3 +110,30 @@ def test_microcopy_has_no_stray_english_labels():
     assert "Ориентир недельной нагрузки" in builder
     assert '"pending"' in types
     assert "pending" in adherence
+
+
+def test_entry_load_refusal_heading_is_announced_as_alert():
+    """#712: a newly received typed refusal is announced once via role=alert.
+
+    The heading carries the alert role only for non-supported assessments, so
+    an asynchronous missing/infeasible refusal is heard without navigating to
+    it, and the component never steals focus from the inputs.
+    """
+    source = ENTRYLOAD.read_text(encoding="utf-8")
+
+    assert '<h3 role={supported ? undefined : "alert"}' in source
+    # No focus stealing: announcement only, keyboard access to inputs preserved.
+    assert "autoFocus" not in source
+    assert ".focus()" not in source
+
+
+def test_entry_load_supported_preview_is_never_announced_as_alert():
+    """#712: successful previews must not become repeatedly announced alerts."""
+    source = ENTRYLOAD.read_text(encoding="utf-8")
+
+    # The only alert surface is the conditional heading role above; there is
+    # no unconditional alert that a supported preview could trigger.
+    assert source.count('"alert"') == 1
+    assert 'role="alert"' not in source
+    # The client-side validation hint keeps its polite status pattern.
+    assert 'role="status"' in source
