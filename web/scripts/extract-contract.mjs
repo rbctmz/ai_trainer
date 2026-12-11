@@ -456,7 +456,10 @@ if (args.roots) {
 } else {
   const registryPath = path.resolve(args.registry);
   const registry = JSON.parse(fs.readFileSync(registryPath, "utf-8"));
-  roots = [...new Set(Object.values(registry.endpoints).map((entry) => entry.interface))].sort();
+  roots = [...new Set(Object.values(registry.endpoints).flatMap((entry) => [
+    entry.interface,
+    ...entry.scenarios.map((scenario) => scenario.interface).filter(Boolean),
+  ]))].sort();
   meta = {
     source: repoRelative(sourcePath),
     source_sha256: sha256(sourceText),

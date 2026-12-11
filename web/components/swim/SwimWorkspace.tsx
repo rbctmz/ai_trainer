@@ -18,10 +18,25 @@ export function SwimWorkspace() {
   const selected = params.get("draft");
   const program = params.get("program");
   const catalog = params.get("catalog") === "1";
+  const requestedGroup = selected ? params.get("last_rest") : null;
+  const assignedProgram = params.get("assigned_program");
+  const assignedRevision = params.get("assigned_revision");
+  const savedHref = assignedProgram && assignedRevision
+    ? `/coach/swim?${new URLSearchParams({ program: assignedProgram, revision: assignedRevision })}`
+    : "/coach/swim";
   const { data: list, error: listError, mutate: refreshList } = useSWR<SwimImportListResponse>("/api/swim-imports", fetcher);
   const programDraft = program ? list?.items.find(item => item.program_id === program) : undefined;
   // api-contract: exclude selected private UUID; populated HTTP/TS and browser readback cover this path.
-  const { data: draft, error, mutate: refresh } = useSWR<SwimImportDraftResponse>(selected ? `/api/swim-imports/${encodeURIComponent(selected)}` : null, fetcher);
+  const { data: draft, error, isValidating: readingDraft, mutate: refresh } = useSWR<SwimImportDraftResponse>(
+    selected ? `/api/swim-imports/${encodeURIComponent(selected)}` : null,
+    fetcher,
+    requestedGroup ? { dedupingInterval: 0, revalidateOnMount: true } : undefined,
+  );
+  const canOpenGroup = !!requestedGroup && !error && draft?.program_id === assignedProgram
+    && String(draft?.revision) === params.get("draft_revision")
+    && draft?.document?.workouts.find(workout => workout.id === params.get("workout"))?.steps
+      .some(step => step.kind === "group" && step.id === requestedGroup);
+
   return <main className="space-y-4">
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div><h1 className="text-2xl font-semibold text-ink">Программы плавания</h1><p className="mt-1 text-sm text-ink-soft">Исходник тренера, проверяемый черновик и сохранённая программа.</p></div>
@@ -29,9 +44,17 @@ export function SwimWorkspace() {
     </header>
     {selected || program || catalog ? <>
       <div className="flex flex-wrap gap-2"><Link href="/coach/swim" className={button}>Все программы</Link></div>
-      {catalog ? <ExerciseCatalog key={`${params.get("exercise")}/${params.get("exercise_revision")}`} exerciseId={params.get("exercise")} revision={params.get("exercise_revision")} /> : program ? <SavedProgram key={`${program}/${params.get("revision")}`} programId={program} revision={params.get("revision")} draftId={programDraft?.import_id} /> : error && !draft ? <div role="alert" className={panel}>{swimError(error)} <button type="button" className={button} onClick={() => void refresh()}>Повторить чтение черновика</button></div> : !draft ? <p role="status" className="text-sm text-ink-soft">Загружаем исходник…</p> : <>
+      {catalog ? <ExerciseCatalog key={`${params.get("exercise")}/${params.get("exercise_revision")}`} exerciseId={params.get("exercise")} revision={params.get("exercise_revision")} /> : program ? <SavedProgram key={`${program}/${params.get("revision")}`} programId={program} revision={params.get("revision")} draftId={programDraft?.import_id} /> : requestedGroup && readingDraft
+        ? <p role="status" className="text-sm text-ink-soft">Проверяем актуальный черновик…</p>
+        : requestedGroup && (error || draft && !canOpenGroup) ? <div role="alert" className={`${panel} space-y-3`}>
+        <p>Черновик изменился или недоступен. Настройки этой серии нельзя открыть из прежнего назначения.</p>
+        <Link className={button} href={savedHref}>{assignedRevision ? `Открыть сохранённую версию ${assignedRevision}` : "Открыть библиотеку программ"}</Link>
+      </div> : error && !draft ? <div role="alert" className={panel}>{swimError(error)} <button type="button" className={button} onClick={() => void refresh()}>Повторить чтение черновика</button></div> : !draft ? <p role="status" className="text-sm text-ink-soft">Загружаем исходник…</p> : <>
         {error ? <p role="alert" className={`${panel} border-l-2 border-tone-warning`}>Не удалось обновить черновик. Показана последняя прочитанная версия. Повторите чтение перед продолжением.</p> : null}
-        <DraftWorkspace key={draft.import_id} draft={draft} readError={!!error} reload={async () => {
+        <DraftWorkspace key={draft.import_id} draft={draft} readError={!!error}
+          focusLastRest={canOpenGroup ? requestedGroup ?? undefined : undefined}
+          onLastRestOpened={() => router.replace(`/coach/swim?draft=${encodeURIComponent(draft.import_id)}`, { scroll: false })}
+          reload={async () => {
         // api-contract: exclude: selected private UUID; populated HTTP and browser draft readback cover this path.
         const current = await fetcher<SwimImportDraftResponse>(`/api/swim-imports/${encodeURIComponent(draft.import_id)}`);
         await refresh(current, { revalidate: false }); void refreshList();

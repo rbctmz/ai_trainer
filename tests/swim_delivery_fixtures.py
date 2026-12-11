@@ -107,21 +107,24 @@ class GarminSandbox:
         if action == "preview_swim_workout":
             draft_id = "swim-" + uuid4().hex[:24]
             spec = arguments["spec"]
-            groups = [step for step in spec["steps"] if step["type"] == "repeat"]
-            if groups:
-                (group,) = groups
-                assert group["repetitions"] == 2 and group["skip_last_rest"]
-                metres, fixed_count, fixed_seconds = 75, 1, 30
-            else:
-                metres = sum(step["distance_meters"] for step in spec["steps"])
-                fixed_count = fixed_seconds = 0
+            leaves = []
+            for step in spec["steps"]:
+                if step["type"] != "repeat":
+                    leaves.append(step)
+                    continue
+                leaves.extend(step["steps"] * step["repetitions"])
+                if step["skip_last_rest"]:
+                    assert leaves.pop()["type"] == "rest"
+            metres = sum(step.get("distance_meters", 0) for step in leaves)
+            fixed = [step["duration_seconds"] for step in leaves if "duration_seconds" in step]
+            fixed_count, fixed_seconds = len(fixed), sum(fixed)
             draft = {**spec, "draft_id": draft_id, "confirmation_phrase": f"ОТПРАВИТЬ {draft_id}",
                      "payload_sha256": "a" * 64, "explicit_distance_meters": metres,
                      "fixed_rest_count": fixed_count, "fixed_rest_seconds": fixed_seconds}
             if self.lap_rest_count is not None:
                 draft["lap_rest_count"] = self.lap_rest_count
             elif self.report_open_rests:
-                draft["lap_rest_count"] = sum(step.get("until_lap_press", False) for step in spec["steps"])
+                draft["lap_rest_count"] = sum(step.get("until_lap_press", False) for step in leaves)
             self.previews[draft_id] = draft
             return draft
         draft = self.previews[arguments["draft_id"]]

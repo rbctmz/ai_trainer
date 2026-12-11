@@ -226,6 +226,8 @@ def _prepare_swim_delivery_body(db, client, action, monkeypatch):
     checkpoint = db.get_current_planning_checkpoint()["id"]
     direct = action.startswith("garmin_")
     program = garmin_repeat_program() if direct else example_program()
+    if action == "garmin_last_rest_preview":
+        program["workouts"][0]["steps"][0]["last_rest"] = "unspecified"
     version = confirm_preview(db, create_preview(db, program, base_revision=0)["preview_id"])
     result = client.post(f"{root}/preview", json={
         "request_id": str(uuid4()),
@@ -259,8 +261,8 @@ def _prepare_swim_delivery_body(db, client, action, monkeypatch):
 def _cases():
     cases = []
     for path, entry in sorted(REGISTRY["endpoints"].items()):
-        interface = entry["interface"]
         for scenario in entry["scenarios"]:
+            interface = scenario.get("interface", entry["interface"])
             cases.append(pytest.param(path, interface, scenario, id=f"{scenario['state']}-{path}"))
     return cases
 

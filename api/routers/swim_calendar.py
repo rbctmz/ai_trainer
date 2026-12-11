@@ -4,11 +4,13 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response
+from fastapi.responses import JSONResponse
 
 from api.deps import get_database
 from api.garmin_swim_delivery_contract import (
-    GarminSwimConfirmed, GarminSwimDateVerification, GarminSwimPreview, GarminSwimRead,
+    GarminSwimConfirmed, GarminSwimDateVerification, GarminSwimLastRestError, GarminSwimPreview, GarminSwimRead,
 )
+from api.planning_build_contract import BuildProtocolError
 from api.routers.planning_cycles import CycleRoute
 from api.swim_calendar_contract import (
     SwimCalendarConfirm, SwimCalendarPreview, SwimCalendarRead, SwimCalendarReceipt,
@@ -90,14 +92,26 @@ def garmin_delivery_verify_date(
         raise
 
 
-@router.post("/garmin-delivery/preview", response_model=GarminSwimPreview)
+@router.post(
+    "/garmin-delivery/preview",
+    response_model=GarminSwimPreview,
+    responses={409: {"model": GarminSwimLastRestError | BuildProtocolError}},
+)
 def garmin_delivery_preview(request: SwimDeliveryRequest, demo: bool = Query(False),
-                            db: Database = Depends(get_database)) -> dict[str, Any]:
+                            db: Database = Depends(get_database)) -> dict[str, Any] | JSONResponse:
     if demo:
         raise PlanningBuildPreviewError("garmin_swim_demo", "Отправка в Garmin отключена в демо-режиме.")
-    return garmin_swim_delivery.preview_garmin_swim(
-        db, request.request_id, request.assignment_id, request.expected_checkpoint_id,
-    )
+    try:
+        return garmin_swim_delivery.preview_garmin_swim(
+            db, request.request_id, request.assignment_id, request.expected_checkpoint_id,
+        )
+    except PlanningBuildPreviewError as error:
+        if error.code != "garmin_last_rest_unspecified":
+            raise
+        response = GarminSwimLastRestError(
+            code=error.code, detail=str(error), retryable=False, last_rest=error.context["last_rest"],
+        )
+        return JSONResponse(status_code=error.status, content=response.model_dump(mode="json"))
 
 
 @router.post("/garmin-delivery/confirm", response_model=GarminSwimConfirmed)
