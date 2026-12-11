@@ -113,29 +113,29 @@ def test_microcopy_has_no_stray_english_labels():
 
 
 def test_entry_load_refusal_heading_is_announced_as_alert():
-    """#712: a newly received typed refusal is announced once via aria-live.
+    """#712: a newly received typed refusal is announced once via an alert.
 
-    The heading stays a heading (its implicit role is preserved for outline
-    navigation and role-based locators) and gains an assertive live region
-    only for non-supported assessments, so an asynchronous missing/infeasible
-    refusal is heard without navigating to it. Focus is never stolen.
+    The component mounts with the refusal already populated, so the visually
+    hidden alert paragraph relies on the alert role's insertion handling; the
+    visible heading itself stays a plain heading (implicit role preserved for
+    outline navigation and role-based locators). Focus is never stolen.
     """
     source = ENTRYLOAD.read_text(encoding="utf-8")
 
-    assert '<h3 aria-live={supported ? undefined : "assertive"}' in source
-    # No focus stealing: announcement only, keyboard access to inputs preserved.
+    assert '<h3 className="text-sm font-semibold text-ink">{heading}</h3>' in source
+    assert '{supported ? null : <p role="alert" className="sr-only">' in source
+    # No live region on the heading itself and no focus stealing.
+    assert "aria-live" not in source
     assert "autoFocus" not in source
     assert ".focus()" not in source
 
 
-def test_entry_load_supported_preview_has_no_live_region():
+def test_entry_load_supported_preview_has_no_alert():
     """#712: successful previews must not become repeatedly announced alerts."""
     source = ENTRYLOAD.read_text(encoding="utf-8")
 
-    # The only live-region surface is the conditional heading above; there is
-    # no unconditional announcement that a supported preview could trigger,
-    # and the heading's implicit role is not overridden.
-    assert source.count('"assertive"') == 1
-    assert 'role="alert"' not in source
+    # The only alert surface is the conditional paragraph above; a supported
+    # preview renders no alert element at all.
+    assert source.count('role="alert"') == 1
     # The client-side validation hint keeps its polite status pattern.
     assert 'role="status"' in source
