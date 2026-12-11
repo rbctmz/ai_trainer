@@ -64,6 +64,21 @@ function RecordedRounds({ series }: { series: SwimSeriesRecordedSeries }) {
   );
 }
 
+function blockSummary(fact: SwimSeriesFact): string {
+  const full = fact.matched_swims;
+  const partial = fact.steps.filter(
+    step => step.recorded_series?.rounds.at(-1)?.status === "skipped",
+  ).length;
+  if (!partial || full + partial !== fact.planned_swims) {
+    return `Сопоставлено ${full} из ${fact.planned_swims} отрезков`;
+  }
+
+  const plural = new Intl.PluralRules("ru-RU").select(full);
+  const completed = plural === "one" ? "блок выполнен"
+    : plural === "few" ? "блока выполнены" : "блоков выполнены";
+  return `${full} ${completed} полностью, ${partial} — частично`;
+}
+
 export function SwimSeriesComparison({ fact }: { fact: SwimSeriesFact }) {
   const explainedGroups = new Set<string>();
   return (
@@ -78,7 +93,7 @@ export function SwimSeriesComparison({ fact }: { fact: SwimSeriesFact }) {
       </p>
       <p className="mt-1 text-xs text-ink-soft">
         {fact.source ? sources[fact.source] : "Нет данных об отрезках"} ·
-        {" "}Сопоставлено {fact.matched_swims} из {fact.planned_swims} отрезков
+        {" "}{blockSummary(fact)}
       </p>
       {fact.unassigned_observations > 0
         || fact.steps.some(step => step.planned_distance_meters > 0 && (
