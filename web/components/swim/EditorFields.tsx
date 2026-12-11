@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useRef, useState } from "react";
-import type { KeyboardEvent, ReactNode } from "react";
+import type { KeyboardEvent, ReactNode, Ref } from "react";
 import type { SwimIntegerRange, SwimSourceSpan, SwimSubjectiveEffortV2, SwimV2NodeInput, SwimV2WorkoutInput } from "@/lib/types";
 import { button, input } from "./styles";
 
@@ -18,8 +18,20 @@ export function TextField({ label, value, onChange, required = false, multiline 
 export function NumberField({ label, value, onChange, min = 1, max = 86400, required = true }: { label: string; value: number | null | undefined; onChange: (value: number | null) => void; min?: number; max?: number; required?: boolean }) {
   return <Field label={label}>{id => <input id={id} className={input} type="number" step="1" min={min} max={max} required={required} value={value === 0 && min > 0 ? "" : value ?? ""} onChange={event => onChange(event.target.value === "" ? null : Number(event.target.value))} />}</Field>;
 }
-export function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly (readonly [T, string])[]; onChange: (value: T) => void }) {
-  return <Field label={label}>{id => <select id={id} className={input} value={value} onChange={event => onChange(event.target.value as T)}>{options.map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select>}</Field>;
+export function Choice<T extends string>({ label, value, options, onChange, inputRef }: {
+  label: string; value: T; options: readonly (readonly [T, string])[]; onChange: (value: T) => void;
+  inputRef?: Ref<HTMLSelectElement>;
+}) {
+  return <Field label={label}>{id => <select ref={inputRef} id={id} className={input} value={value} onChange={event => onChange(event.target.value as T)}>{options.map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select>}</Field>;
+}
+
+type LastRest = NonNullable<Extract<SwimV2NodeInput, { kind: "group" }>["last_rest"]>;
+
+export function LastRestField({ value, onChange, inputRef }: {
+  value: LastRest; onChange: (value: LastRest) => void; inputRef?: Ref<HTMLSelectElement>;
+}) {
+  return <Choice label="Отдых после последнего повтора" value={value} onChange={onChange} inputRef={inputRef}
+    options={[["unspecified", "Не уточнён"], ["include", "Также после последнего повтора"], ["omit", "Только между повторами"]]} />;
 }
 function RangeFields({ value, onChange, from, to, max = 86400 }: { value: SwimIntegerRange; onChange: (value: SwimIntegerRange) => void; from: string; to: string; max?: number }) {
   return <div className="grid min-w-0 grid-cols-2 gap-2"><NumberField label={from} value={value.minimum} max={max} onChange={minimum => onChange({ ...value, minimum: minimum ?? 0 })} /><NumberField label={to} value={value.maximum} max={max} onChange={maximum => onChange({ ...value, maximum: maximum ?? 0 })} /></div>;
@@ -74,7 +86,7 @@ export function NodeFields({ node, onChange, source, childrenEditable = false, k
     </> : node.kind === "group" ? <>
       <Choice label="Повторение серии" value={node.repeat.kind} options={[["count", "Число повторов"], ["time", "Временной блок"]]} onChange={kind => onChange({ ...node, repeat: kind === "count" ? { kind, count: { minimum: 1, maximum: 1 } } : { kind, seconds: 0, finish: "timer" } })} />
       {node.repeat.kind === "count" ? <RangeFields from="Повторов от" to="Повторов до" max={100} value={node.repeat.count} onChange={count => onChange({ ...node, repeat: { kind: "count", count } })} /> : <><NumberField label="Время серии, с" value={node.repeat.seconds} onChange={seconds => { if (node.repeat.kind === "time") onChange({ ...node, repeat: { ...node.repeat, seconds: seconds ?? 0 } }); }} /><Choice label="Когда закончить" value={node.repeat.finish} options={[["timer", "По таймеру"], ["current_cycle", "Закончить текущий цикл"]]} onChange={finish => { if (node.repeat.kind === "time") onChange({ ...node, repeat: { ...node.repeat, finish } }); }} /></>}
-      <Choice label="Отдых после последнего повтора" value={node.last_rest ?? "unspecified"} options={[["unspecified", "Не уточнён"], ["include", "Включён"], ["omit", "Пропущен"]]} onChange={last_rest => onChange({ ...node, last_rest })} />
+      <LastRestField value={node.last_rest ?? "unspecified"} onChange={last_rest => onChange({ ...node, last_rest })} />
       <EffortFields value={node.effort} onChange={effort => onChange({ ...node, effort })} />
       {childrenEditable ? <LocalSteps nodes={node.steps} source={source} renderTechnique={renderTechnique} onChange={steps => onChange({ ...node, steps })} /> : <p className="text-sm text-ink-soft">Вложенные шаги меняются отдельно в структуре программы.</p>}
     </> : <TextField label="Вопрос разбора" value={node.question} required onChange={question => onChange({ ...node, question })} />}

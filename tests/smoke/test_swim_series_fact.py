@@ -194,3 +194,64 @@ def test_truncated_garmin_index_does_not_guess_between_adjacent_repeats():
     assert result.steps[0].observation_indices == (0,)
     assert all(not step.observation_indices for step in result.steps[1:])
     assert result.unassigned_observations == 1
+
+
+@pytest.mark.parametrize(
+    ("last_round", "cooldown", "expected_status", "expected_final_metres"),
+    [("zero", True, "skipped", 100), ("zero", False, "unknown", None),
+     ("absent", False, "unknown", None), ("different", True, None, 100),
+     ("unindexed", True, None, 100)],
+)
+def test_garmin_flat_block_preserves_confirmed_swims_with_recorded_rounds(
+    last_round, cooldown, expected_status, expected_final_metres,
+):
+    from models.swim_series_fact import compare_garmin_series
+    from tests.swim_delivery_fixtures import GARMIN_SPLIT_ROUNDS_START, garmin_flat_rounds_program
+
+    document = validate_program_document(garmin_flat_rounds_program())
+    plan = project_swim_delivery(document, "one")
+    native = [{"type": "main", "distance_meters": step.distance_meters} for step in plan.steps]
+    data = list(GARMIN_SPLIT_ROUNDS_START)
+    if last_round == "zero":
+        data.extend([(4, 0), (5, 0), (6, 0)])
+    elif last_round == "different":
+        data.extend([(4, 125), (5, 75), (6, 25)])
+    elif last_round == "unindexed":
+        data.extend([(4, 0), (None, 0), (6, 0)])
+    if cooldown:
+        data.extend([(8, 100), (None, 0)])
+    observations = [SwimObservation(m, m if m else None, None, m or 1) for _, m in data]
+
+    result = compare_garmin_series(plan, observations, native, [index for index, _ in data])
+
+    assert [step.observed_distance_meters for step in (result.steps[0], result.steps[1], result.steps[3])] == [
+        400, 50, expected_final_metres,
+    ]
+    main = result.steps[2]
+    if expected_status is None:
+        assert main.recorded_rounds == ()
+        return
+    assert main.observed_distance_meters == 500
+    assert [round_.status for round_ in main.recorded_rounds] == ["completed", "completed", expected_status]
+    assert [step.observed_distance_meters for step in main.recorded_rounds[0].steps] == [150, 75, 25]
+    assert main.recorded_rounds[2].steps == ()
+    indices = [index for step in result.steps for index in step.observation_indices]
+    assert len(indices) == len(set(indices))
+    assert len(indices) == (9 if cooldown else 8)
+    if expected_status == "skipped":
+        assert result.unassigned_observations == 0
+
+
+def test_garmin_rejects_negative_repeat_start():
+    from models.swim_series_fact import compare_garmin_series
+    from tests.swim_delivery_fixtures import garmin_flat_rounds_program
+
+    document = validate_program_document(garmin_flat_rounds_program())
+    plan = project_swim_delivery(document, "one")
+    native = [{"type": "main", "distance_meters": step.distance_meters} for step in plan.steps]
+    observations = [SwimObservation(metres, None, None, None) for metres in (400, 50, 0)]
+
+    result = compare_garmin_series(plan, observations, native, [0, 1, -1])
+
+    assert result.matched_swims == 0
+    assert result.unassigned_observations == 3

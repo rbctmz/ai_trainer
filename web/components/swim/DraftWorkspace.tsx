@@ -15,10 +15,12 @@ import { button, panel, primary } from "./styles";
 
 const secondaryAction = "min-h-11 rounded-lg px-2 text-sm font-medium text-ink-soft underline-offset-4 hover:text-ink hover:underline focus:outline-none focus:ring-2 focus:ring-accent disabled:opacity-50";
 
-export function DraftWorkspace({ draft, reload, onSaved, readError = false }: {
+export function DraftWorkspace({ draft, reload, onSaved, readError = false, focusLastRest, onLastRestOpened }: {
   draft: SwimImportDraftResponse; reload: () => Promise<void>;
   onSaved: (version: SwimProgramAnyVersionResponse) => void;
   readError?: boolean;
+  focusLastRest?: string;
+  onLastRestOpened?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -27,6 +29,8 @@ export function DraftWorkspace({ draft, reload, onSaved, readError = false }: {
   const [preview, setPreview] = useState<SwimImportPreviewResponse | null>(null);
   const [ambiguous, setAmbiguous] = useState(false);
   const [editing, setEditing] = useState<EditTarget | null>(null);
+  const openedLastRest = useRef(false);
+  const persistEditTarget = useRef(true);
   const [manualOpen, setManualOpen] = useState(false);
   const [editorReady, setEditorReady] = useState(false);
   const [coachOpen, setCoachOpen] = useState(!draft.document);
@@ -36,6 +40,16 @@ export function DraftWorkspace({ draft, reload, onSaved, readError = false }: {
   const coachHeading = useRef<HTMLElement>(null);
   const editKey = `swim-editor-target-${isDemo() ? "demo" : "real"}-${draft.import_id}`;
   useEffect(() => {
+    if (focusLastRest && !openedLastRest.current) {
+      openedLastRest.current = true;
+      persistEditTarget.current = false;
+      setEditing({ kind: "last_rest", id: focusLastRest });
+      setEditorReady(true);
+      onLastRestOpened?.();
+    }
+  }, [focusLastRest, onLastRestOpened]);
+  useEffect(() => {
+    if (openedLastRest.current) return;
     try {
       const target = JSON.parse(sessionStorage.getItem(editKey) || "null");
       if (target && (["node", "add", "workout"].includes(target.kind) && typeof target.id === "string" || target.kind === "title")) setEditing(target);
@@ -43,7 +57,7 @@ export function DraftWorkspace({ draft, reload, onSaved, readError = false }: {
     setEditorReady(true);
   }, [editKey]);
   useEffect(() => {
-    if (!editorReady) return;
+    if (!editorReady || !persistEditTarget.current) return;
     try { if (editing) sessionStorage.setItem(editKey, JSON.stringify(editing)); else sessionStorage.removeItem(editKey); }
     catch { setError("Буфер правки недоступен. Не закрывайте страницу с незаписанными изменениями."); }
   }, [editing, editorReady, editKey]);
@@ -53,6 +67,7 @@ export function DraftWorkspace({ draft, reload, onSaved, readError = false }: {
   }, [preview]);
   function edit(target: EditTarget) {
     if (busy || needsRead || editing !== null) return;
+    persistEditTarget.current = true;
     editTrigger.current = document.activeElement as HTMLElement | null;
     setEditing(target); setPreview(null);
   }

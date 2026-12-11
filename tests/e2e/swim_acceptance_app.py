@@ -22,7 +22,9 @@ from data.database import Database  # noqa: E402
 from uuid import UUID  # noqa: E402
 from tests.smoke._swim_import_fixtures import exact_program_v2  # noqa: E402
 from services import garmin_swim_mcp, swim_delivery  # noqa: E402
-from tests.swim_delivery_fixtures import GarminSandbox, IntervalsSandbox  # noqa: E402
+from tests.swim_delivery_fixtures import (  # noqa: E402
+    GARMIN_SPLIT_ROUNDS_FINISH, GARMIN_SPLIT_ROUNDS_START, GarminSandbox, IntervalsSandbox,
+)
 from utils.athlete_time import athlete_local_date  # noqa: E402
 
 
@@ -121,11 +123,19 @@ garmin_swim_mcp.calendar_schedule_ids = synthetic_garmin_calendar_ids
 
 
 def synthetic_garmin_activity(action: str, activity_id: int) -> dict | None:
-    if activity_id != 987654:
+    if activity_id not in {987654, 987655}:
         return None
     if action == "get_activity":
         return {"activityId": activity_id, "metadataDTO": {"associatedWorkoutId": 123},
                 "summaryDTO": {"startTimeLocal": f"{athlete_local_date()}T12:30:00"}}
+    if activity_id == 987655:
+        return {"activityId": activity_id, "lapDTOs": [
+            {
+                "wktIndex": 0, "wktStepIndex": index, "distance": metres,
+                "movingDuration": metres or 1, "elapsedDuration": metres or 1,
+            }
+            for index, metres in (*GARMIN_SPLIT_ROUNDS_START, *GARMIN_SPLIT_ROUNDS_FINISH)
+        ]}
     return {"activityId": activity_id, "lapDTOs": [
         {"wktIndex": 0, "wktStepIndex": step, "distance": metres,
          "movingDuration": active, "elapsedDuration": elapsed}

@@ -6,6 +6,29 @@ from uuid import UUID
 
 from api.backup_contract import BackupStatus
 from models.swim_calendar import CalendarModel, LocalDay, Revision, SwimCalendarAssignment
+from models.swim_program import Identifier
+
+
+class GarminSwimRestDraft(CalendarModel):
+    import_id: UUID
+    revision: Revision
+
+
+class GarminSwimLastRestTarget(CalendarModel):
+    assignment_id: UUID
+    checkpoint_id: Revision
+    program_id: UUID
+    program_revision: Revision
+    workout_id: Identifier
+    group_id: Identifier
+    draft: GarminSwimRestDraft | None
+
+
+class GarminSwimLastRestError(CalendarModel):
+    detail: str
+    code: Literal["garmin_last_rest_unspecified"]
+    retryable: Literal[False]
+    last_rest: GarminSwimLastRestTarget
 
 
 class GarminSwimLeaf(CalendarModel):

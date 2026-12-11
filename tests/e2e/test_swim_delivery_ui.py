@@ -138,7 +138,7 @@ def test_garmin_direct_shows_groups_and_retains_calendar_receipt(web_stack, open
         panel.get_by_role("button", name="Предпросмотр прямой отправки").click()
         expect(panel.get_by_role("heading", name="Предпросмотр Garmin")).to_be_focused()
         expect(panel).to_contain_text(f"{today} · бассейн 25 м · 75 м · версия 1")
-        expect(panel.get_by_role("list", name="Группы и шаги Garmin")).to_contain_text("2 × · последний отдых пропущен")
+        expect(panel.get_by_role("list", name="Группы и шаги Garmin")).to_contain_text("2 × · после последнего повтора отдыха не будет")
         expect(panel).to_contain_text("25 м · упражнение · ласты")
         expect(panel).to_contain_text("Отдых 30 с")
         if open_rests:
@@ -277,3 +277,211 @@ def test_garmin_direct_shows_groups_and_retains_calendar_receipt(web_stack, open
             page.screenshot(path=screenshot)
     finally:
         context.close()
+
+
+@pytest.mark.parametrize("web_stack", ["swim_native"], indirect=True)
+def test_garmin_card_keeps_blocks_and_shows_skipped_round(web_stack):
+    from data.swim_program_store import create_preview
+    from services.activity_ingest import normalize_provider_activity
+    from tests.swim_delivery_fixtures import garmin_flat_rounds_program
+
+    page = web_stack.page.context.browser.new_page()
+    root = f"{web_stack.api_base}/api/planning/swim-calendar"
+    today = page.request.get(f"{web_stack.api_base}/api/planning/cycles/current").json()["athlete_day"]
+    db = Database(str(web_stack.tmp_dir / "e2e.db"))
+    db.clear_all_data()
+    seed_checkpoint(db, build_planning_checkpoint(plan(date.fromisoformat(today))))
+    program = confirm_preview(db, create_preview(db, garmin_flat_rounds_program(), base_revision=0)["preview_id"])
+
+    def post(path, payload):
+        response = page.request.post(f"{root}/{path}", data=payload)
+        assert response.ok, response.text()
+        return response.json()
+
+    placement = post("preview", {
+        "request_id": str(uuid4()), "expected_checkpoint_id": db.get_current_planning_checkpoint()["id"],
+        "operation": {"kind": "place", "program_id": program["program_id"],
+                      "program_revision": program["revision"], "dates": {"one": today}},
+    })
+    post("confirm", {"preview_id": placement["preview_id"], "confirm": True})
+    delivery = post("garmin-delivery/preview", {
+        "request_id": str(uuid4()), "expected_checkpoint_id": db.get_current_planning_checkpoint()["id"],
+        "assignment_id": placement["changes"][0]["after"]["assignment_id"],
+    })
+    assert post("garmin-delivery/confirm", {
+        "preview_id": delivery["preview_id"], "confirm": True,
+    })["workout_verified"] is True
+
+    activity = normalize_provider_activity({
+        "activity_id": "987655", "date": today, "sport": "lap_swimming",
+        "duration_minutes": 21, "distance_km": 1.05, "tss": 32,
+    }, "garmin")
+    db.write_provider_activity(activity.canonical, activity.link(), primary_source="garmin")
+    page.goto(f"{web_stack.web_base}/activities/987655")
+
+    fact = page.get_by_role("region", name="Серии по заданию тренера")
+    expect(fact).to_contain_text("3 блока выполнены полностью, 1 — частично")
+    expect(fact).not_to_contain_text("Сопоставлено 3 из 4 отрезков")
+    expect(fact.get_by_text("Основной блок · 2 из 3 кругов выполнено, третий пропущен")).to_be_visible()
+    expect(fact).not_to_contain_text("Для части тренировки данных не хватило")
+    fact.get_by_text("Темп, отрезки и отдых", exact=True).click()
+    expect(fact).to_contain_text("Записано 500 м · план 750 м")
+    for title in ("Разминка · 400 м", "Свободно · 50 м", "Заминка · 100 м"):
+        block = fact.get_by_text(title, exact=True).locator("..")
+        expect(block).to_contain_text("Плавание")
+        expect(block).not_to_contain_text("Факт недоступен")
+    rounds = fact.get_by_role("list", name="Записанные круги")
+    expect(rounds.get_by_role("list", name="Отрезки круга")).to_have_count(2)
+    for round_ in rounds.get_by_role("list", name="Отрезки круга").all():
+        for distance in (150, 75, 25):
+            expect(round_).to_contain_text(f"{distance} м")
+    expect(rounds.get_by_text("Круг 3 · Пропущен", exact=True)).to_be_visible()
+    if screenshot := os.environ.get("AI_TRAINER_GARMIN_PARTIAL_ROUNDS_SCREENSHOT"):
+        fact.screenshot(path=screenshot)
+
+    series_url = f"{web_stack.api_base}/api/activities/987655/swim-series"
+    unknown = page.request.get(series_url).json()
+    unknown["swim_series_fact"]["steps"][2]["recorded_series"]["rounds"][2]["status"] = "unknown"
+    page.route("**/api/activities/987655/swim-series*", lambda route: route.fulfill(json=unknown))
+    page.reload()
+    expect(fact).to_contain_text("Сопоставлено 3 из 4 отрезков")
+    expect(fact).not_to_contain_text("1 — частично")
+    expect(fact).to_contain_text("Для части тренировки данных не хватило")
+    page.close()
+
+
+@pytest.mark.parametrize("web_stack", ["swim_native"], indirect=True)
+@pytest.mark.parametrize("policy", ["omit", "include", "stale"])
+def test_garmin_last_rest_opens_exact_series_and_previews_choice(web_stack, policy, request):
+    from copy import deepcopy
+    from tests.smoke._swim_import_fixtures import meters
+
+    api, web = web_stack.api_base, web_stack.web_base
+    context = web_stack.page.context.browser.new_context()
+    request.addfinalizer(context.close)
+    page = context.new_page()
+
+    def post(path, payload):
+        response = page.request.post(f"{api}{path}", data=payload)
+        assert response.ok, response.text()
+        return response.json()
+
+    db = Database(str(web_stack.tmp_dir / "e2e.db"))
+    db.clear_all_data()
+    today = page.request.get(f"{api}/api/planning/cycles/current").json()["athlete_day"]
+    seed_checkpoint(db, build_planning_checkpoint(plan(date.fromisoformat(today))))
+    source = "Синтетика. Две серии 20×50 м, во второй после отрезков три выдоха."
+    captured = post("/api/swim-imports", {"source_text": source, "request_id": str(uuid4())})
+    draft_path = f"/api/swim-imports/{captured['import_id']}"
+    target = {
+        "kind": "group", "id": "second-repeat", "name": "20×50 м",
+        "repeat": {"kind": "count", "count": {"minimum": 20, "maximum": 20}},
+        "steps": [
+            meters("work-second", 50),
+            {"kind": "rest", "id": "rest-second", "mode": "open",
+             "breaths": {"minimum": 3, "maximum": 3}, "instructions": "Спокойно"},
+        ],
+    }
+    other = deepcopy(target)
+    other.update(id="first-repeat", last_rest="include")
+    other["steps"] = [meters("work-first", 50), {
+        "kind": "rest", "id": "rest-first", "mode": "fixed",
+        "seconds": {"minimum": 10, "maximum": 10},
+    }]
+    draft = post(f"{draft_path}/parse", {
+        "request_id": str(uuid4()), "expected_revision": captured["revision"],
+        "content": {
+            "title": "Синтетическая неделя", "source_spans": [{"start": 0, "end": len(source)}],
+            "workouts": [{"id": "one", "title": "Задание 1", "environment": "pool",
+                          "pool_length_meters": 25, "steps": [other, target]}],
+        },
+    })
+    library = post(f"{draft_path}/preview", {
+        "request_id": str(uuid4()), "draft_revision": draft["revision"], "base_library_revision": 0,
+    })
+    saved = post("/api/swim-programs/confirm", {"preview_id": library["preview_id"], "confirm": True})
+    root = "/api/planning/swim-calendar"
+    place = post(f"{root}/preview", {
+        "request_id": str(uuid4()), "expected_checkpoint_id": db.get_current_planning_checkpoint()["id"],
+        "operation": {"kind": "place", "program_id": saved["program_id"],
+                      "program_revision": 1, "dates": {"one": today}},
+    })
+    checkpoint = post(f"{root}/confirm", {"preview_id": place["preview_id"], "confirm": True})["checkpoint_id"]
+    assignment = place["changes"][0]["after"]["assignment_id"]
+    state_url = f"{api}/_e2e/garmin-swim-delivery-state"
+    sent = page.request.get(state_url).json()["creates"]
+
+    page.goto(f"{web}/planning/swim")
+    page.get_by_role("button", name="Доставка на Garmin: Задание 1").click()
+    panel = page.get_by_role("region", name="Прямая отправка в Garmin")
+    panel.get_by_role("button", name="Предпросмотр прямой отправки").click()
+    warning = panel.get_by_role("alert")
+    expect(warning).to_contain_text("20×50 м")
+    expect(warning).to_contain_text("серия 2")
+    expect(warning).not_to_contain_text("second-repeat")
+    settings = panel.get_by_role("link", name="Открыть настройки серии")
+    if policy == "stale":
+        post(f"{draft_path}/patch", {
+            "request_id": str(uuid4()), "expected_revision": draft["revision"],
+            "operation": {"op": "remove_node", "node_id": "second-repeat"},
+        })
+        settings.click()
+        expect(page.get_by_role("alert").filter(has_text="Черновик изменился")).to_be_visible()
+        expect(page.get_by_label("Отдых после последнего повтора", exact=True)).to_have_count(0)
+        page.get_by_role("link", name="Открыть сохранённую версию 1").click()
+        expect(page.get_by_role("region", name="Сохранённая версия")).to_contain_text("Сохранённая версия 1")
+        page.goto(f"{web}/planning/swim")
+        page.get_by_role("button", name="Доставка на Garmin: Задание 1").click()
+        panel.get_by_role("button", name="Предпросмотр прямой отправки").click()
+        expect(panel.get_by_role("link", name="Открыть сохранённую версию 1")).to_be_visible()
+        expect(settings).to_have_count(0)
+    else:
+        evidence = os.environ.get("AI_TRAINER_SWIM_DELIVERY_EVIDENCE")
+        if evidence and policy == "omit":
+            Path(evidence).mkdir(parents=True, exist_ok=True)
+            panel.screenshot(path=Path(evidence) / "garmin-last-rest-warning.png")
+        settings.click()
+        editor = page.get_by_role("region", name="Настройки серии", exact=True)
+        expect(editor).to_contain_text("20×50 м")
+        choice = editor.get_by_label("Отдых после последнего повтора", exact=True)
+        expect(choice).to_be_focused()
+        expect(choice).to_have_value("unspecified")
+        expect(choice.locator("option")).to_have_text([
+            "Не уточнён", "Также после последнего повтора", "Только между повторами",
+        ])
+        if evidence and policy == "omit":
+            editor.screenshot(path=Path(evidence) / "garmin-last-rest-settings.png")
+        assert page.request.get(f"{api}{draft_path}").json() == draft
+        assert db.get_current_planning_checkpoint()["id"] == checkpoint
+
+        choice.select_option(policy)
+        editor.get_by_role("button", name="Применить правку").click()
+        expect(editor).not_to_be_visible()
+        changed = page.request.get(f"{api}{draft_path}").json()
+        expected = deepcopy(draft["document"])
+        expected["workouts"][0]["steps"][1]["last_rest"] = policy
+        assert changed["document"] == expected
+        page.get_by_role("button", name="Подготовить предпросмотр").click()
+        page.get_by_role("button", name="Подтвердить сохранение программы").click()
+        expect(page.get_by_role("region", name="Сохранённая версия")).to_contain_text("Сохранённая версия 2")
+
+        substitute = post(f"{root}/preview", {
+            "request_id": str(uuid4()), "expected_checkpoint_id": checkpoint,
+            "operation": {"kind": "substitute", "assignment_id": assignment,
+                          "program_id": saved["program_id"], "program_revision": 2, "workout_id": "one"},
+        })
+        post(f"{root}/confirm", {"preview_id": substitute["preview_id"], "confirm": True})
+        page.goto(f"{web}/planning/swim")
+        page.get_by_role("button", name="Доставка на Garmin: Задание 1").click()
+        panel.get_by_role("button", name="Предпросмотр прямой отправки").click()
+        groups = panel.get_by_role("list", name="Группы и шаги Garmin")
+        expect(groups).to_contain_text("после последнего повтора будет отдых")
+        if policy == "omit":
+            expect(groups).to_contain_text("после последнего повтора отдыха не будет")
+        else:
+            expect(groups.get_by_text("после последнего повтора будет отдых", exact=True)).to_have_count(2)
+        expect(panel).to_contain_text(f"Паузы по LAP · {19 if policy == 'omit' else 20}")
+        expect(panel).to_contain_text("Спокойно")
+        if evidence:
+            panel.screenshot(path=Path(evidence) / f"garmin-last-rest-preview-{policy}.png")
+    assert page.request.get(state_url).json()["creates"] == sent

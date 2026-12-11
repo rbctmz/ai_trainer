@@ -315,6 +315,14 @@ export interface SwimSeriesFactRound {
   effort: SwimSeriesFactEffort | null;
 }
 
+export interface SwimSeriesRecordedSeries {
+  completed_rounds: number;
+  rounds: {
+    status: "completed" | "skipped" | "unknown";
+    steps: { distance_meters: number; active_seconds: number | null; pace_seconds_per_100m: number | null }[];
+  }[];
+}
+
 export interface SwimSeriesFactStep {
   node_id: string;
   name: string | null;
@@ -322,6 +330,7 @@ export interface SwimSeriesFactStep {
   equipment: string[];
   planned_distance_meters: number;
   observed_distance_meters?: number | null;
+  recorded_series?: SwimSeriesRecordedSeries;
   planned_rest_mode: "fixed" | "approximate" | "open" | null;
   planned_rest_seconds: number[] | null;
   planned_rest_breaths: number[] | null;
@@ -3360,6 +3369,28 @@ export interface GarminSwimGroup {
   repetitions: number;
   skip_last_rest: boolean;
   steps: GarminSwimLeaf[];
+}
+
+export interface GarminSwimRestDraft {
+  import_id: string;
+  revision: number;
+}
+
+export interface GarminSwimLastRestTarget {
+  assignment_id: string;
+  checkpoint_id: number;
+  program_id: string;
+  program_revision: number;
+  workout_id: string;
+  group_id: string;
+  draft: GarminSwimRestDraft | null;
+}
+
+export interface GarminSwimLastRestError {
+  detail: string;
+  code: "garmin_last_rest_unspecified";
+  retryable: false;
+  last_rest: GarminSwimLastRestTarget;
 }
 
 export interface GarminSwimPreview {

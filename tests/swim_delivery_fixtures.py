@@ -64,6 +64,29 @@ def garmin_repeat_program(*, open_rests=False):
     return program
 
 
+def garmin_flat_rounds_program():
+    from tests.smoke._swim_program_fixtures import example_program, swim
+
+    program = example_program()
+    steps = []
+    for key, name, metres in [
+        ("warmup", "Разминка", 400),
+        ("easy", "Свободно", 50),
+        ("main", "Основной блок", 750),
+        ("cooldown", "Заминка", 100),
+    ]:
+        steps.append({**swim(key, metres), "name": name})
+    program["workouts"][0]["steps"] = steps
+    return program
+
+
+GARMIN_SPLIT_ROUNDS_START = (
+    (0, 400), (1, 0), (2, 50), (3, 0),
+    (4, 150), (5, 75), (6, 25), (4, 150), (5, 75), (6, 25),
+)
+GARMIN_SPLIT_ROUNDS_FINISH = ((4, 0), (5, 0), (6, 0), (8, 100), (None, 0))
+
+
 class GarminSandbox:
     def __init__(self, *, report_open_rests=False):
         self.previews = {}
@@ -84,15 +107,24 @@ class GarminSandbox:
         if action == "preview_swim_workout":
             draft_id = "swim-" + uuid4().hex[:24]
             spec = arguments["spec"]
-            (group,) = (step for step in spec["steps"] if step["type"] == "repeat")
-            assert group["repetitions"] == 2 and group["skip_last_rest"]
+            leaves = []
+            for step in spec["steps"]:
+                if step["type"] != "repeat":
+                    leaves.append(step)
+                    continue
+                leaves.extend(step["steps"] * step["repetitions"])
+                if step["skip_last_rest"]:
+                    assert leaves.pop()["type"] == "rest"
+            metres = sum(step.get("distance_meters", 0) for step in leaves)
+            fixed = [step["duration_seconds"] for step in leaves if "duration_seconds" in step]
+            fixed_count, fixed_seconds = len(fixed), sum(fixed)
             draft = {**spec, "draft_id": draft_id, "confirmation_phrase": f"ОТПРАВИТЬ {draft_id}",
-                     "payload_sha256": "a" * 64, "explicit_distance_meters": 75,
-                     "fixed_rest_count": 1, "fixed_rest_seconds": 30}
+                     "payload_sha256": "a" * 64, "explicit_distance_meters": metres,
+                     "fixed_rest_count": fixed_count, "fixed_rest_seconds": fixed_seconds}
             if self.lap_rest_count is not None:
                 draft["lap_rest_count"] = self.lap_rest_count
             elif self.report_open_rests:
-                draft["lap_rest_count"] = sum(step.get("until_lap_press", False) for step in spec["steps"])
+                draft["lap_rest_count"] = sum(step.get("until_lap_press", False) for step in leaves)
             self.previews[draft_id] = draft
             return draft
         draft = self.previews[arguments["draft_id"]]

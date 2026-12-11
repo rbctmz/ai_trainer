@@ -8,6 +8,7 @@ import sqlite3
 from uuid import UUID
 
 from config.settings import Settings
+from data import swim_import_store, swim_program_store
 from data.database import Database
 from models.garmin_swim_delivery import project_garmin_swim
 from models.planning_build_confirmation import (
@@ -15,6 +16,9 @@ from models.planning_build_confirmation import (
 )
 from models.swim_calendar import SwimCalendarAssignment, calendar_assignments
 from models.swim_delivery import SwimDeliveryUnsupported
+from models.swim_program import SwimGroup
+from models.swim_program_documents import ProgramDocument
+from models.swim_program_v2 import SwimGroupV2, SwimProgramDocumentV2
 from services import garmin_swim_mcp
 from services.snapshot_runtime import mark_committed
 from services.swim_calendar import delivery_source
@@ -31,9 +35,55 @@ _MESSAGES = {
     "garmin_unsupported_equipment": "Garmin может принять только одну поддерживаемую позицию инвентаря на шаг.",
     "garmin_unsupported_group_cue": "Garmin не хранит общую подсказку группы. Уточните подсказки в её шагах.",
     "garmin_nested_group": "Прямая отправка пока поддерживает один уровень повторов.",
-    "garmin_last_rest_unspecified": "Уточните, нужен ли отдых после последнего повтора.",
     "garmin_empty_swim_group": "В каждом повторе должен быть отрезок плавания.",
 }
+
+
+def _editable_last_rest_draft(
+    conn: sqlite3.Connection, assignment: SwimCalendarAssignment,
+    document: ProgramDocument, group: SwimGroup | SwimGroupV2,
+) -> dict | None:
+    if not isinstance(document, SwimProgramDocumentV2):
+        return None
+    try:
+        if swim_program_store._head(conn, str(assignment.program_id)) != assignment.program_revision:
+            return None
+        draft = swim_import_store._state(conn, str(document.source_id))
+    except (swim_import_store.SwimImportError, swim_program_store.SwimProgramError):
+        return None
+    if draft["program_id"] != str(assignment.program_id) or draft["document"] is None:
+        return None
+    workout = next((item for item in draft["document"]["workouts"] if item["id"] == assignment.workout_id), None)
+    if workout is None or group.model_dump(mode="json") not in workout["steps"]:
+        return None
+    return {"import_id": draft["import_id"], "revision": draft["revision"]}
+
+
+def _last_rest_problem(
+    conn: sqlite3.Connection, assignment: SwimCalendarAssignment, checkpoint_id: int,
+    document: ProgramDocument, node_id: str,
+) -> PlanningBuildPreviewError:
+    workout = next(item for item in document.workouts if item.id == assignment.workout_id)
+    groups = [node for node in workout.steps if isinstance(node, (SwimGroup, SwimGroupV2))]
+    number, group = next((number, node) for number, node in enumerate(groups, 1) if node.id == node_id)
+    group_name = group.name.strip()
+    name = f"«{group_name}»"
+    if sum(node.name.strip() == group_name for node in groups) > 1:
+        name += f" (серия {number})"
+    error = PlanningBuildPreviewError(
+        "garmin_last_rest_unspecified",
+        f"В серии {name} укажите, нужен ли отдых после последнего повтора.",
+    )
+    error.context["last_rest"] = {
+        "assignment_id": str(assignment.assignment_id),
+        "checkpoint_id": checkpoint_id,
+        "program_id": str(assignment.program_id),
+        "program_revision": assignment.program_revision,
+        "workout_id": assignment.workout_id,
+        "group_id": node_id,
+        "draft": _editable_last_rest_draft(conn, assignment, document, group),
+    }
+    return error
 
 
 def _prepare(conn: sqlite3.Connection, assignment_id: UUID, checkpoint_id: int) -> tuple[dict, dict, dict]:
@@ -41,6 +91,8 @@ def _prepare(conn: sqlite3.Connection, assignment_id: UUID, checkpoint_id: int) 
     try:
         spec = project_garmin_swim(document, assignment.workout_id, assignment.date)
     except SwimDeliveryUnsupported as error:
+        if error.code == "garmin_last_rest_unspecified":
+            raise _last_rest_problem(conn, assignment, checkpoint_id, document, error.node_id) from None
         raise PlanningBuildPreviewError(error.code, f"{_MESSAGES[error.code]} Шаг: {error.node_id}.") from None
     return token, assignment.model_dump(mode="json"), spec
 
