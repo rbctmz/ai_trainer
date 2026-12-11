@@ -1,11 +1,13 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { button, primary } from "@/components/swim/styles";
 import { ApiError, fetcher, postJSON } from "@/lib/api";
 import type {
-  GarminSwimConfirmed, GarminSwimDateVerification, GarminSwimLeaf, GarminSwimPreview, GarminSwimRead, SwimCalendarRow,
+  GarminSwimConfirmed, GarminSwimDateVerification, GarminSwimLastRestError, GarminSwimLastRestTarget,
+  GarminSwimLeaf, GarminSwimPreview, GarminSwimRead, SwimCalendarRow,
 } from "@/lib/types";
 
 const labels: Record<string, string> = {
@@ -72,6 +74,25 @@ function GarminDateVerification({ assignmentId, checkpointId, currentDate, origi
   </div>;
 }
 
+function LastRestSettingsLink({ target }: { target: GarminSwimLastRestTarget }) {
+  const saved = new URLSearchParams({ program: target.program_id, revision: String(target.program_revision) });
+  if (!target.draft) {
+    return <div className="space-y-2">
+      <p>Настройки этой серии недоступны в текущем черновике.</p>
+      <Link className={button} href={`/coach/swim?${saved}`}>Открыть сохранённую версию {target.program_revision}</Link>
+    </div>;
+  }
+  const query = new URLSearchParams({
+    draft: target.draft.import_id,
+    last_rest: target.group_id,
+    draft_revision: String(target.draft.revision),
+    workout: target.workout_id,
+    assigned_program: target.program_id,
+    assigned_revision: String(target.program_revision),
+  });
+  return <Link className={primary} prefetch={false} href={`/coach/swim?${query}`}>Открыть настройки серии</Link>;
+}
+
 export function GarminSwimDeliveryPanel({ row, checkpointId, editable }: {
   row: SwimCalendarRow;
   checkpointId: number;
@@ -81,6 +102,7 @@ export function GarminSwimDeliveryPanel({ row, checkpointId, editable }: {
   const [preview, setPreview] = useState<GarminSwimPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
+  const [lastRest, setLastRest] = useState<GarminSwimLastRestTarget | null>(null);
   const [possiblySent, setPossiblySent] = useState(false);
   const [backupWarning, setBackupWarning] = useState(false);
   const draftHeading = useRef<HTMLHeadingElement>(null);
@@ -89,12 +111,17 @@ export function GarminSwimDeliveryPanel({ row, checkpointId, editable }: {
   const receipt = data?.receipt;
   const previous = data?.previous_delivery;
   const stale = !!preview && preview.checkpoint_id !== checkpointId;
+  const restTarget = lastRest && editable && !receipt && lastRest.checkpoint_id === checkpointId
+    && lastRest.assignment_id === row.assignment_id && lastRest.program_id === row.program_id
+    && lastRest.program_revision === row.program_revision && lastRest.workout_id === row.workout_id
+    ? lastRest : null;
   useEffect(() => { if (preview) draftHeading.current?.focus(); }, [preview]);
 
   async function prepare() {
     if (busy || !editable || !data?.enabled || receipt) return;
     setBusy(true);
     setProblem("");
+    setLastRest(null);
     pendingId.current ??= crypto.randomUUID();
     try {
       const result = await postJSON<GarminSwimPreview>("/api/planning/swim-calendar/garmin-delivery/preview", {
@@ -104,6 +131,10 @@ export function GarminSwimDeliveryPanel({ row, checkpointId, editable }: {
       pendingId.current = null;
     } catch (error) {
       setProblem(error instanceof ApiError ? error.message : "Не удалось подготовить шаги Garmin.");
+      if (error instanceof ApiError && error.code === "garmin_last_rest_unspecified") {
+        const response = error.data as GarminSwimLastRestError | undefined;
+        setLastRest(response?.last_rest ?? null);
+      }
       if (error instanceof ApiError && error.status < 500) pendingId.current = null;
       void mutate();
     } finally {
@@ -137,7 +168,7 @@ export function GarminSwimDeliveryPanel({ row, checkpointId, editable }: {
   if (!data?.enabled && !receipt) return null;
   return <section aria-label="Прямая отправка в Garmin" className="space-y-2 border-t border-surface-border pt-3 text-sm">
     <h4 ref={heading} tabIndex={-1} className="font-medium text-ink">Garmin Connect напрямую</h4>
-    {problem ? <p role="alert" className="text-ink">{problem}</p> : null}
+    {problem ? <p role="alert" className="break-words text-ink">{problem}</p> : null}
     {backupWarning ? <p role="status">Квитанция сохранена, резервная копия не обновилась.</p> : null}
     {receipt && previous ? <div role="status" className="space-y-1 text-ink">
       <p>Текущее назначение: {row.title} · версия {row.program_revision} · {row.date}.</p>
@@ -173,7 +204,11 @@ export function GarminSwimDeliveryPanel({ row, checkpointId, editable }: {
         {preview.steps.map((step, index) => step.type === "repeat"
           ? <li key={index}>
             <span className="font-medium">{step.repetitions} ×</span>
-            {step.skip_last_rest ? <span className="text-ink-soft"> · последний отдых пропущен</span> : null}
+            {step.steps.at(-1)?.type === "rest" ? <>
+              {" · "}<span className="text-ink-soft">{step.skip_last_rest
+                ? "после последнего повтора отдыха не будет"
+                : "после последнего повтора будет отдых"}</span>
+            </> : null}
             <ol className="list-decimal space-y-1 pl-6">{step.steps.map((child, i) => <Leaf key={i} step={child} />)}</ol>
           </li> : <Leaf key={index} step={step} />)}
       </ol>
@@ -188,8 +223,11 @@ export function GarminSwimDeliveryPanel({ row, checkpointId, editable }: {
           requestAnimationFrame(() => heading.current?.focus());
         }}>Закрыть предпросмотр Garmin</button>
       </div>
-    </> : <button type="button" className={primary} disabled={busy || !editable} onClick={() => void prepare()}>
-      {busy ? "Готовим шаги…" : "Предпросмотр прямой отправки"}
-    </button>}
+    </> : <div className="flex flex-wrap gap-2">
+      {restTarget ? <LastRestSettingsLink target={restTarget} /> : null}
+      <button type="button" className={restTarget?.draft ? button : primary} disabled={busy || !editable} onClick={() => void prepare()}>
+        {busy ? "Готовим шаги…" : "Предпросмотр прямой отправки"}
+      </button>
+    </div>}
   </section>;
 }

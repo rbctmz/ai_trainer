@@ -4,11 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, isDemo } from "@/lib/api";
 import { swimError, swimPost } from "@/lib/swim-api";
 import type { SwimExerciseReference, SwimImportDraftResponse, SwimImportPatchOperation, SwimV2NodeInput, SwimV2WorkoutInput } from "@/lib/types";
-import { Choice, ContextFields, NodeFields, NumberField, TextField, newNode } from "./EditorFields";
+import { Choice, ContextFields, LastRestField, NodeFields, NumberField, TextField, newNode } from "./EditorFields";
 import { button, panel, primary } from "./styles";
 import { ExercisePicker } from "./ExercisePicker";
 
-export type EditTarget = { kind: "node" | "add" | "workout"; id: string } | { kind: "title" };
+export type EditTarget = { kind: "node" | "add" | "workout" | "last_rest"; id: string } | { kind: "title" };
 
 function allNodes(nodes: SwimV2NodeInput[]): SwimV2NodeInput[] {
   return nodes.flatMap(node => [node, ...(node.kind === "group" ? allNodes(node.steps) : [])]);
@@ -21,7 +21,8 @@ export function DraftEditor({ draft, target, busy, onStart, onWritten, onEnd, on
   const document = draft.document!;
   const nodes = document.workouts.flatMap(workout => allNodes(workout.steps));
   const groups = nodes.filter((item): item is Extract<SwimV2NodeInput, { kind: "group" }> => item.kind === "group");
-  const selected = target.kind === "node" ? nodes.find(node => node.id === target.id) : undefined;
+  const lastRestOnly = target.kind === "last_rest";
+  const selected = target.kind === "node" || lastRestOnly ? nodes.find(node => node.id === target.id) : undefined;
   const selectedWorkout = target.kind === "workout" ? document.workouts.find(workout => workout.id === target.id) : undefined;
   const [node, setNode] = useState<SwimV2NodeInput>(() => structuredClone(selected ?? newNode()));
   const [workout, setWorkout] = useState<SwimV2WorkoutInput>(() => structuredClone(selectedWorkout ?? document.workouts[0]));
@@ -40,11 +41,16 @@ export function DraftEditor({ draft, target, busy, onStart, onWritten, onEnd, on
   const revision = useRef(draft.revision);
   const command = useRef<{ key: string; request: { expected_revision: number; request_id: string; operation: SwimImportPatchOperation } } | null>(null);
   const region = useRef<HTMLElement>(null);
+  const restField = useRef<HTMLSelectElement>(null);
   const bufferKey = `swim-edit-form-${isDemo() ? "demo" : "real"}-${draft.import_id}-${target.kind}-${"id" in target ? target.id : "title"}`;
+  useEffect(() => {
+    if (ready && !busy && lastRestOnly) restField.current?.focus();
+  }, [ready, busy, lastRestOnly]);
   useEffect(() => {
     try {
       const buffer = JSON.parse(sessionStorage.getItem(bufferKey) || "null");
-      if (buffer?.node?.id && buffer.workout?.id && typeof buffer.revision === "number") {
+      if (buffer?.node?.id && buffer.workout?.id && typeof buffer.revision === "number"
+        && (!lastRestOnly || buffer.revision === revision.current)) {
         setNode(buffer.node); setWorkout(buffer.workout); setTitle(buffer.title); setField(buffer.field);
         setAction(buffer.action); setDestination(buffer.destination); setPosition(buffer.position);
         if ("reference" in buffer) setReference(buffer.reference);
@@ -52,7 +58,7 @@ export function DraftEditor({ draft, target, busy, onStart, onWritten, onEnd, on
       }
     } catch { setError("Не удалось восстановить буфер правки. Сверьте поля с исходником."); }
     setReady(true); region.current?.focus();
-  }, [bufferKey]);
+  }, [bufferKey, lastRestOnly]);
   useEffect(() => {
     if (!ready) return;
     try { sessionStorage.setItem(bufferKey, JSON.stringify({ node, workout, title, field, action, destination, position, reference, revision: revision.current, command: command.current })); }
@@ -81,12 +87,16 @@ export function DraftEditor({ draft, target, busy, onStart, onWritten, onEnd, on
       if (cause instanceof ApiError && cause.status === 409) setError(`${swimError(cause)} Введённые значения остаются в этой форме.`);
     } finally { onEnd(); }
   }
-  const heading = target.kind === "node" ? "Правка элемента" : target.kind === "add" ? "Новый элемент" : target.kind === "workout" ? "Правка тренировки" : "Название программы";
+  const heading = lastRestOnly ? "Настройки серии" : target.kind === "node" ? "Правка элемента" : target.kind === "add" ? "Новый элемент" : target.kind === "workout" ? "Правка тренировки" : "Название программы";
   return <section ref={region} tabIndex={-1} className={`${panel} focus:outline-none focus:ring-2 focus:ring-accent`} aria-label={heading}>
     <form className="space-y-4" onSubmit={event => { event.preventDefault(); void submit(); }}>
       <h2 className="text-lg font-semibold text-ink">{heading}</h2>
       <fieldset className="min-w-0 space-y-3" disabled={busy || !ready}>
-        {target.kind === "title" ? <TextField label="Название программы" value={title} required onChange={setTitle} /> : target.kind === "workout" ? <><Choice label="Что изменить" value={field} options={[["context", "Среду и бассейн"], ["title", "Название"]]} onChange={setField} />{field === "title" ? <TextField label="Название тренировки" required value={workout.title} onChange={title => setWorkout({ ...workout, title })} /> : <ContextFields workout={workout} onChange={setWorkout} />}</> : <>
+        {lastRestOnly && node.kind === "group" ? <>
+          <p className="break-words font-medium text-ink">{node.name}</p>
+          <LastRestField value={node.last_rest ?? "unspecified"} inputRef={restField}
+            onChange={last_rest => setNode({ ...node, last_rest })} />
+        </> : target.kind === "title" ? <TextField label="Название программы" value={title} required onChange={setTitle} /> : target.kind === "workout" ? <><Choice label="Что изменить" value={field} options={[["context", "Среду и бассейн"], ["title", "Название"]]} onChange={setField} />{field === "title" ? <TextField label="Название тренировки" required value={workout.title} onChange={title => setWorkout({ ...workout, title })} /> : <ContextFields workout={workout} onChange={setWorkout} />}</> : <>
           {target.kind === "node" ? <Choice label="Действие с элементом" value={action} options={[["edit", "Изменить"], ["move", "Переместить"], ["remove", "Удалить из черновика"], ...(selected?.kind === "swim" ? [["binding", "Техника из справочника"] as const] : [])]} onChange={setAction} /> : null}
           {action === "binding" && target.kind === "node" ? <ExercisePicker nodeId={target.id} reference={reference} onChange={setReference} /> : null}
           {target.kind === "add" || action === "move" ? <><Choice label="Куда добавить" value={destination} options={[...document.workouts.map(item => [item.id, item.title] as const), ...groups.map(item => [item.id, item.name] as const)]} onChange={value => { setDestination(value); setPosition(1); }} /><NumberField label="Позиция в списке" value={position} max={101} onChange={value => setPosition(value ?? 0)} /></> : null}

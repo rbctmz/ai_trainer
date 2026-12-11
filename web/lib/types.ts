@@ -3371,6 +3371,28 @@ export interface GarminSwimGroup {
   steps: GarminSwimLeaf[];
 }
 
+export interface GarminSwimRestDraft {
+  import_id: string;
+  revision: number;
+}
+
+export interface GarminSwimLastRestTarget {
+  assignment_id: string;
+  checkpoint_id: number;
+  program_id: string;
+  program_revision: number;
+  workout_id: string;
+  group_id: string;
+  draft: GarminSwimRestDraft | null;
+}
+
+export interface GarminSwimLastRestError {
+  detail: string;
+  code: "garmin_last_rest_unspecified";
+  retryable: false;
+  last_rest: GarminSwimLastRestTarget;
+}
+
 export interface GarminSwimPreview {
   preview_id: string;
   checkpoint_id: number;
