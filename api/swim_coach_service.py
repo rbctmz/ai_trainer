@@ -26,10 +26,16 @@ LABELS = {
 }
 
 INITIAL_PARSE_TOOLS = frozenset({"parse_swim_import", "ask_swim_import_question"})
-WORKOUT_CONTEXT_QUESTION = (
-    "Где проходит тренировка: бассейн или открытая вода? Для бассейна укажите "
-    "длину дорожки в метрах. Ответьте в поле «Запрос Коучу»."
-)
+PARSE_CLARIFICATIONS = {
+    SWIM_COACH_CONTEXT_REQUIRED: (
+        "Где проходит тренировка: бассейн или открытая вода? Для бассейна укажите "
+        "длину дорожки в метрах. Ответьте в поле «Запрос Коучу»."
+    ),
+    "swim_import_cue_scope_unclear": (
+        "К какой серии или отрезку относится указание тренера по темпу или усилию? "
+        "Уточните в поле «Запрос Коучу» или внесите указание в структуру вручную."
+    ),
+}
 
 PROVIDER_ERRORS = {
     "swim_coach_provider_payment_required": "На балансе провайдера ИИ недостаточно средств.",
@@ -120,7 +126,7 @@ def _stream_turn(
     yield _event(type="meta", chat_id=chat_id, import_id=request.import_id)
     code = None
     results = []
-    needs_workout_context = False
+    clarification = None
     required_tools = (
         INITIAL_PARSE_TOOLS
         if request.intent == "parse" and getattr(provider, "supports_required_tool_choice", False) is True
@@ -140,13 +146,10 @@ def _stream_turn(
             raise_provider_errors=True,
         )
         failed_count = sum(not result["success"] for result in results)
-        context_rejections = sum(
-            call["code"] == SWIM_COACH_CONTEXT_REQUIRED for call in tools.calls
-        )
-        needs_workout_context = (
-            not tools.mutated and failed_count > 0 and failed_count == context_rejections
-        )
-        if failed_count and not needs_workout_context:
+        rejected = [call["code"] for call in tools.calls if not call["success"]]
+        if not tools.mutated and failed_count == len(rejected) and len(set(rejected)) == 1:
+            clarification = PARSE_CLARIFICATIONS.get(rejected[0])
+        if failed_count and clarification is None:
             code = (
                 "swim_coach_unverified_claim"
                 if any(
@@ -189,8 +192,8 @@ def _stream_turn(
             code = code or "swim_coach_unverified_claim"
             questions = [q for q in questions if not contains_completion_claim(q)]
         status = "draft" if current["document"] is not None else "unparsed"
-        if needs_workout_context and status == "unparsed" and code is None:
-            questions = list(dict.fromkeys([WORKOUT_CONTEXT_QUESTION, *questions]))[:10]
+        if clarification and status == "unparsed" and code is None:
+            questions = list(dict.fromkeys([clarification, *questions]))[:10]
     except drafts.SwimImportError as exc:
         revision = tools.last_confirmed_revision
         readback_status = "unavailable"

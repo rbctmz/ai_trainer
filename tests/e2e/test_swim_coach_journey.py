@@ -153,3 +153,46 @@ def test_unavailable_turn_readback_blocks_preview_until_actual_draft_read(web_st
     finally:
         page.unroute("**/api/coach/swim-import*", unavailable_reply)
         page.unroute(f"**/api/swim-imports/{raw['import_id']}?*", fail_current_once)
+
+
+def test_coach_cues_visible_in_draft_preview_and_saved_version(web_stack):
+    from pathlib import Path
+    import os
+    from uuid import uuid4
+
+    from tests.smoke._swim_import_fixtures import CUE_SOURCE, EFFORT_CUE, PACE_CUE
+
+    page = web_stack.page
+    raw = api_post(web_stack, "/api/swim-imports", {
+        "source_text": CUE_SOURCE, "request_id": str(uuid4()),
+    })
+    page.goto(f"{web_stack.web_base}/coach/swim?draft={raw['import_id']}")
+    page.get_by_role("button", name="Разобрать с Коучем", exact=True).click()
+
+    def check_cues(region):
+        article = region.get_by_role("article", name="Бассейн с серией")
+        article.get_by_text("6×75 м", exact=True).click()
+        expect(article.get_by_text(EFFORT_CUE)).to_be_visible()
+        expect(article.get_by_text(PACE_CUE)).to_be_visible()
+        expect(article).to_contain_text("20 с отдыха")
+        return article
+
+    check_cues(page.get_by_role("region", name="Структура программы"))
+    assert not any(
+        item["program_id"] == raw["program_id"]
+        for item in api_get(web_stack, "/api/swim-programs")["items"]
+    )
+    page.get_by_role("button", name="Подготовить предпросмотр").click()
+    preview = check_cues(page.get_by_role("region", name="Предпросмотр сохранения"))
+    if evidence := os.environ.get("AI_TRAINER_SWIM_CUE_EVIDENCE"):
+        preview.screenshot(path=Path(evidence))
+    page.get_by_role("button", name="Подтвердить сохранение программы").click()
+    expect(page.get_by_role("status").filter(has_text="Сохранённая версия 1")).to_be_visible()
+    page.reload()
+    check_cues(page.get_by_role("region", name="Структура программы"))
+    saved = api_get(web_stack, f"/api/swim-programs/{raw['program_id']}/versions/1")
+    assert saved["document"]["source_text"] == CUE_SOURCE
+    series = saved["document"]["workouts"][0]["steps"][0]
+    assert series["instructions"].rstrip(".") == EFFORT_CUE
+    assert series["steps"][1]["instructions"] == PACE_CUE
+    assert series["steps"][0]["instructions"] == ""
