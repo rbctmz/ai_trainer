@@ -313,3 +313,143 @@ def test_clarification_questions_remain_available(tmp_path, question):
     tools = adapter(db, capture(db))
     assert tools.execute_tool("ask_swim_import_question", question=question)["success"]
     assert tools.questions == [question]
+
+
+@pytest.mark.parametrize("already_copied", [False, True])
+def test_linked_source_cues_survive_coach_parse_preview_and_reopen(tmp_path, already_copied):
+    from datetime import date
+
+    from models.garmin_swim_delivery import project_garmin_swim
+    from models.swim_delivery import SwimDeliveryUnsupported
+    from models.swim_import import CaptureSource, PrepareDraft
+    from models.swim_program_documents import validate_program_document
+    from tests.smoke._swim_import_fixtures import CUE_SOURCE, EFFORT_CUE, PACE_CUE, coach_cue_content
+
+    db = Database(str(tmp_path / "cues.sqlite"))
+    empty = drafts.capture(db, CaptureSource(request_id=uuid4(), source_text=CUE_SOURCE))
+    raw = coach_cue_content()
+    series = raw["workouts"][0]["steps"][0]
+    if already_copied:
+        series["instructions"] = EFFORT_CUE
+        series["steps"][1]["instructions"] = PACE_CUE
+    tools = adapter(db, empty)
+    result = tools.execute_tool("parse_swim_import", content=raw)
+    assert result["success"]
+    assert tools.execute_tool("parse_swim_import", content=raw) == result
+    current = drafts.get_draft(db, empty["import_id"])
+    observed = current["document"]["workouts"][0]["steps"][0]
+    assert observed["instructions"].rstrip(".") == EFFORT_CUE
+    assert observed["steps"][1]["instructions"].rstrip(".") == PACE_CUE
+    assert observed["steps"][0]["instructions"] == ""
+    assert observed["effort"] is None and observed["steps"][1]["effort"] is None
+    assert observed["steps"][-1]["seconds"] == {"minimum": 20, "maximum": 20}
+    assert observed["last_rest"] == "omit"
+    assert current["summary"]["distance_meters"] == 450
+    assert current["summary"]["source_gaps"] == []
+    assert current["document"]["source_text"] == CUE_SOURCE
+
+    preview = drafts.prepare(db, empty["import_id"], PrepareDraft(
+        draft_revision=current["revision"], base_library_revision=0, request_id=uuid4(),
+    ))
+    assert preview["document"] == current["document"]
+    saved = library.confirm_preview(db, preview["preview_id"])
+    assert library.get_version(db, saved["program_id"], revision=1)["document"] == current["document"]
+    with pytest.raises(SwimDeliveryUnsupported) as error:
+        project_garmin_swim(validate_program_document(saved["document"]), "workout", date(2026, 12, 12))
+    assert error.value.code == "garmin_unsupported_group_cue"
+
+
+def test_overlapping_sibling_cue_spans_require_scope_without_saving(tmp_path):
+    from models.swim_import import CaptureSource
+    from tests.smoke._swim_import_fixtures import CUE_SOURCE, coach_cue_content
+
+    db = Database(str(tmp_path / "ambiguous-cues.sqlite"))
+    empty = drafts.capture(db, CaptureSource(request_id=uuid4(), source_text=CUE_SOURCE))
+    raw = coach_cue_content()
+    first, second, _rest = raw["workouts"][0]["steps"][0]["steps"]
+    first["source_spans"] = [{**second["source_spans"][0], "start": 0}]
+    tools = adapter(db, empty)
+    result = tools.execute_tool("parse_swim_import", content=raw)
+    assert result == {"success": False, "error": "swim_import_cue_scope_unclear"}
+    assert drafts.get_draft(db, empty["import_id"]) == empty
+    assert library.list_programs(db) == []
+
+
+def test_inline_pace_cue_keeps_its_condition_on_the_second_part(tmp_path):
+    from models.swim_import import CaptureSource
+
+    source = "6×(50 м кроль + 25 м при усталости не быстрее 1:55 / 100 м; отдых 20 с)"
+    inline = "25 м при усталости не быстрее 1:55 / 100 м"
+    from tests.smoke._swim_import_fixtures import coach_cue_content
+
+    db = Database(str(tmp_path / "inline-cue.sqlite"))
+    empty = drafts.capture(db, CaptureSource(request_id=uuid4(), source_text=source))
+    raw = coach_cue_content()
+    raw["source_spans"] = [{"start": 0, "end": len(source)}]
+    series = raw["workouts"][0]["steps"][0]
+    series["source_spans"] = raw["source_spans"]
+    for node, fragment in zip(series["steps"], ("50 м кроль", inline, "отдых 20 с"), strict=True):
+        start = source.index(fragment)
+        node["source_spans"] = [{"start": start, "end": start + len(fragment)}]
+    result = adapter(db, empty).execute_tool("parse_swim_import", content=raw)
+    assert result["success"]
+    observed = drafts.get_draft(db, empty["import_id"])["document"]["workouts"][0]["steps"][0]
+    assert observed["instructions"] == ""
+    assert observed["steps"][0]["instructions"] == ""
+    assert observed["steps"][1]["instructions"] == inline
+
+
+@pytest.mark.parametrize("already_copied", [False, True])
+def test_parenthesis_does_not_promote_a_leg_pace_to_the_whole_series(tmp_path, already_copied):
+    from models.swim_import import CaptureSource
+    from tests.smoke._swim_import_fixtures import coach_cue_content
+
+    coach_text = "темп 1:55 / 100 м"
+    leg = f"25 м {coach_text}"
+    source = f"6×(50 м кроль + {leg})."
+    db = Database(str(tmp_path / "closing-parenthesis.sqlite"))
+    empty = drafts.capture(db, CaptureSource(request_id=uuid4(), source_text=source))
+    raw = coach_cue_content()
+    raw["source_spans"] = [{"start": 0, "end": len(source)}]
+    series = raw["workouts"][0]["steps"][0]
+    series["source_spans"] = raw["source_spans"]
+    series["last_rest"] = "unspecified"
+    series["steps"].pop()
+    for node, fragment in zip(series["steps"], ("50 м кроль", leg), strict=True):
+        start = source.index(fragment)
+        node["source_spans"] = [{"start": start, "end": start + len(fragment)}]
+    if already_copied:
+        series["steps"][1]["instructions"] = coach_text
+    result = adapter(db, empty).execute_tool("parse_swim_import", content=raw)
+    assert result["success"]
+    observed = drafts.get_draft(db, empty["import_id"])["document"]["workouts"][0]["steps"][0]
+    assert observed["instructions"] == ""
+    assert observed["steps"][0]["instructions"] == ""
+    assert observed["steps"][1]["instructions"] == (coach_text if already_copied else leg)
+
+
+@pytest.mark.parametrize("already_copied", [False, True])
+def test_attempts_step_can_own_a_cue_about_its_repeats(tmp_path, already_copied):
+    from models.swim_import import CaptureSource
+    from tests.smoke._swim_import_fixtures import coach_cue_content
+
+    cue = "Каждый третий повтор сильнее"
+    source = f"10–15 попыток скольжения, ориентир 10 м. {cue}."
+    db = Database(str(tmp_path / "attempt-cue.sqlite"))
+    empty = drafts.capture(db, CaptureSource(request_id=uuid4(), source_text=source))
+    raw = coach_cue_content()
+    raw["source_spans"] = [{"start": 0, "end": len(source)}]
+    quantity = {
+        "kind": "attempts", "count": {"minimum": 10, "maximum": 15}, "distance_hint_meters": 10,
+    }
+    raw["workouts"][0]["steps"] = [{
+        "id": "gliding", "kind": "swim", "name": "Скольжение", "quantity": quantity,
+        "source_spans": raw["source_spans"], "instructions": cue if already_copied else "",
+    }]
+    result = adapter(db, empty).execute_tool("parse_swim_import", content=raw)
+    assert result["success"]
+    draft = drafts.get_draft(db, empty["import_id"])
+    observed = draft["document"]["workouts"][0]["steps"][0]
+    assert observed["instructions"].rstrip(".") == cue
+    assert observed["quantity"] == quantity and observed["effort"] is None
+    assert draft["summary"]["distance_meters"] is None

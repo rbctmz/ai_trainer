@@ -20,7 +20,7 @@ from api.routers import coach  # noqa: E402
 from fastapi import Depends  # noqa: E402
 from data.database import Database  # noqa: E402
 from uuid import UUID  # noqa: E402
-from tests.smoke._swim_import_fixtures import exact_program_v2  # noqa: E402
+from tests.smoke._swim_import_fixtures import CUE_SOURCE, coach_cue_content, exact_program_v2  # noqa: E402
 from services import garmin_swim_mcp, swim_delivery  # noqa: E402
 from tests.swim_delivery_fixtures import (  # noqa: E402
     GARMIN_SPLIT_ROUNDS_FINISH, GARMIN_SPLIT_ROUNDS_START, GarminSandbox, IntervalsSandbox,
@@ -38,6 +38,12 @@ class SyntheticNativeProvider:
         draft = json.loads(system_prompt.split("\nSOURCE_DATA_JSON\n", 1)[1])
         if draft["source_text"] == "E2E: 100 м свободно" and draft["document"] is None:
             return {"text": "UNTRUSTED_PROVIDER_CANARY", "tool_calls": [], "provider_error": "payment_required"}
+        if draft["source_text"] == CUE_SOURCE:
+            calls = [] if messages[-1]["role"] == "tool" else [{
+                "id": "parse-cues", "name": "parse_swim_import",
+                "arguments": {"content": coach_cue_content()},
+            }]
+            return {"text": "", "tool_calls": calls}
         document = exact_program_v2()
         if draft["source_text"] != document["source_text"]:
             raise RuntimeError("unsupported synthetic source")
