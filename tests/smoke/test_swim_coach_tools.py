@@ -397,3 +397,59 @@ def test_inline_pace_cue_keeps_its_condition_on_the_second_part(tmp_path):
     assert observed["instructions"] == ""
     assert observed["steps"][0]["instructions"] == ""
     assert observed["steps"][1]["instructions"] == inline
+
+
+@pytest.mark.parametrize("already_copied", [False, True])
+def test_parenthesis_does_not_promote_a_leg_pace_to_the_whole_series(tmp_path, already_copied):
+    from models.swim_import import CaptureSource
+    from tests.smoke._swim_import_fixtures import coach_cue_content
+
+    coach_text = "темп 1:55 / 100 м"
+    leg = f"25 м {coach_text}"
+    source = f"6×(50 м кроль + {leg})."
+    db = Database(str(tmp_path / "closing-parenthesis.sqlite"))
+    empty = drafts.capture(db, CaptureSource(request_id=uuid4(), source_text=source))
+    raw = coach_cue_content()
+    raw["source_spans"] = [{"start": 0, "end": len(source)}]
+    series = raw["workouts"][0]["steps"][0]
+    series["source_spans"] = raw["source_spans"]
+    series["last_rest"] = "unspecified"
+    series["steps"].pop()
+    for node, fragment in zip(series["steps"], ("50 м кроль", leg), strict=True):
+        start = source.index(fragment)
+        node["source_spans"] = [{"start": start, "end": start + len(fragment)}]
+    if already_copied:
+        series["steps"][1]["instructions"] = coach_text
+    result = adapter(db, empty).execute_tool("parse_swim_import", content=raw)
+    assert result["success"]
+    observed = drafts.get_draft(db, empty["import_id"])["document"]["workouts"][0]["steps"][0]
+    assert observed["instructions"] == ""
+    assert observed["steps"][0]["instructions"] == ""
+    assert observed["steps"][1]["instructions"] == (coach_text if already_copied else leg)
+
+
+@pytest.mark.parametrize("already_copied", [False, True])
+def test_attempts_step_can_own_a_cue_about_its_repeats(tmp_path, already_copied):
+    from models.swim_import import CaptureSource
+    from tests.smoke._swim_import_fixtures import coach_cue_content
+
+    cue = "Каждый третий повтор сильнее"
+    source = f"10–15 попыток скольжения, ориентир 10 м. {cue}."
+    db = Database(str(tmp_path / "attempt-cue.sqlite"))
+    empty = drafts.capture(db, CaptureSource(request_id=uuid4(), source_text=source))
+    raw = coach_cue_content()
+    raw["source_spans"] = [{"start": 0, "end": len(source)}]
+    quantity = {
+        "kind": "attempts", "count": {"minimum": 10, "maximum": 15}, "distance_hint_meters": 10,
+    }
+    raw["workouts"][0]["steps"] = [{
+        "id": "gliding", "kind": "swim", "name": "Скольжение", "quantity": quantity,
+        "source_spans": raw["source_spans"], "instructions": cue if already_copied else "",
+    }]
+    result = adapter(db, empty).execute_tool("parse_swim_import", content=raw)
+    assert result["success"]
+    draft = drafts.get_draft(db, empty["import_id"])
+    observed = draft["document"]["workouts"][0]["steps"][0]
+    assert observed["instructions"].rstrip(".") == cue
+    assert observed["quantity"] == quantity and observed["effort"] is None
+    assert draft["summary"]["distance_meters"] is None
