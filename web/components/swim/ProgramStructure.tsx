@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   SwimExerciseBinding, SwimIntegerRange, SwimProgramDocument, SwimProgramDocumentV2,
   SwimProgramNode, SwimProgramSummary, SwimProgramSummaryV2, SwimSourceSpan, SwimV2Node,
@@ -122,20 +122,31 @@ export function ProgramWorkoutSteps({ document, workoutId }: { document: Documen
   </div>;
 }
 
-export function ProgramStructure({ document, summary, onEditNode, onAddNode, onEditWorkout, editingDisabled = false, showSummary = true }: {
+export function ProgramStructure({ document, summary, onEditNode, onAddNode, onEditWorkout, editingDisabled = false, showSummary = true, focusWorkout }: {
+  focusWorkout?: string | null;
   document: Document; summary: Summary; onEditNode?: (id: string) => void;
   onAddNode?: (id: string) => void; onEditWorkout?: (id: string) => void;
   editingDisabled?: boolean; showSummary?: boolean;
 }) {
+  const target = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!focusWorkout || !target.current) return;
+    target.current.focus({ preventScroll: true });
+    target.current.scrollIntoView({ block: "start" });
+  }, [focusWorkout]);
   const source = Array.from(document.source_text);
   const bindings = new Map<string, SwimExerciseBinding>(document.schema_version === 2 ? document.exercise_bindings.map(binding => [binding.node_id, binding]) : []);
   return <div className="space-y-4">
+    {focusWorkout && !document.workouts.some(item => item.id === focusWorkout)
+      ? <p role="alert">Тренировка недоступна в этой версии.</p> : null}
     {showSummary ? <ProgramSummary document={document} summary={summary} /> : null}
     <section className="space-y-4" aria-label="Структура программы">
       <h2 className="text-lg font-semibold text-ink">Структура программы</h2>
       {document.workouts.map(workout => {
         const total = summary.workouts.find(item => item.workout_id === workout.id);
-        return <article key={workout.id} className={panel} aria-label={workout.title}>
+        return <article key={workout.id} className={panel} aria-label={workout.title}
+          ref={workout.id === focusWorkout ? target : undefined}
+          tabIndex={workout.id === focusWorkout ? -1 : undefined}>
           <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="break-words text-lg font-semibold text-ink">{workout.title}</h3><p className="mt-1 text-sm text-ink-soft">{workout.environment === "pool" ? `Бассейн · ${metres(workout.pool_length_meters!)}` : "Открытая вода"} · {total?.distance_meters === null || !total ? "Дистанция неизвестна" : metres(total.distance_meters)}</p></div>{onEditWorkout ? <button type="button" className={button} disabled={editingDisabled} onClick={() => onEditWorkout(workout.id)}>Изменить тренировку</button> : null}</div>
           <div className="mt-4 space-y-2">{workout.steps.map(node => <Step key={node.id} node={node} source={source} bindings={bindings} onEdit={onEditNode} onAdd={onAddNode} disabled={editingDisabled} />)}</div>
           {onAddNode ? <button type="button" className={`${button} mt-3`} disabled={editingDisabled} onClick={() => onAddNode(workout.id)}>Добавить шаг</button> : null}

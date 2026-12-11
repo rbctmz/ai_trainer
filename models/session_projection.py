@@ -255,6 +255,9 @@ def _day_load(
             if identity not in target_ids:
                 other_activities.setdefault(identity, activity)
 
+    for identity, activity in _activity_map(reconciliation.get("_authored_activities")).items():
+        if identity not in target_ids and activity.get("date") == session_date:
+            other_activities.setdefault(identity, activity)
     assigned_ids = target_ids | set(other_activities)
     unplanned: dict[str, dict[str, Any]] = {}
     for identity, activity in _activity_map(

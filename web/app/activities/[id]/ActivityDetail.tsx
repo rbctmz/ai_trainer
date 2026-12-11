@@ -383,7 +383,7 @@ export function ActivityDetail({ activityId, origin }: { activityId: string; ori
     <main className="space-y-5">
       <Link href={activityReturnPath(activityId, origin)} className="inline-flex items-center gap-2 text-sm font-medium text-ink-soft hover:text-ink">
         <span aria-hidden="true">←</span>
-        {origin && origin !== "list" ? "К неделям плана" : "К списку активностей"}
+        {origin === "today" ? "К сегодняшним тренировкам" : origin && origin !== "list" ? "К неделям плана" : "К списку активностей"}
       </Link>
       {activity ? (
         <article className="space-y-5" aria-labelledby="activity-title">

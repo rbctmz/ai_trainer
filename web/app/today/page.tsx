@@ -5,7 +5,7 @@ import { CycleState } from "@/components/planning/CyclePanel";
 import Link from "next/link";
 import useSWR from "swr";
 import { fetcher, isDemo, putJSON } from "@/lib/api";
-import { metres } from "@/components/swim/ProgramStructure";
+import { AuthoredSwimRow } from "@/components/planning/AuthoredSwimRow";
 import { workoutLabel, decisionText } from "@/components/today/displayText";
 import { showDevTools } from "@/lib/flags";
 import type {
@@ -103,7 +103,8 @@ export default function TodayPage() {
       <TodaySessionResult sessionId={sessionId} showName={showName}
         prompt={data?.feedback?.prompts.find(prompt => prompt.session_id === sessionId)}
         onSaved={message => { setNotice(message); void mutate(); }} />
-      <SessionProjectionSummary sessionId={sessionId} presentation="today" />
+      {sessionId === projectionSessionIds[0] && !trainerSessions.some(row => row.fact && row.fact.tss == null) ?
+        <SessionProjectionSummary sessionId={sessionId} presentation="today" /> : null}
     </>;
   }
 
@@ -111,17 +112,7 @@ export default function TodayPage() {
     <ul aria-label="Тренировки тренера на сегодня" className="mt-2 space-y-3">
       {trainerSessions.map(row => (
         <li key={row.assignment_id}>
-          <Link href="/planning/swim" className="break-words text-xl font-semibold text-ink underline underline-offset-2">
-            {row.title}
-          </Link>
-          <p className="mt-0.5 text-sm text-ink-soft">
-            {[
-              row.environment === "open_water" ? "Открытая вода" : "Плавание",
-              row.distance_meters != null ? metres(row.distance_meters) : null,
-              row.pool_length_meters != null ? `бассейн ${metres(row.pool_length_meters)}` : null,
-            ].filter(Boolean).join(" · ")}
-          </p>
-          {row.date_review_reason ? <p className="mt-1 text-sm text-tone-warning">{row.date_review_reason}</p> : null}
+          <AuthoredSwimRow row={row} today />
         </li>
       ))}
     </ul>

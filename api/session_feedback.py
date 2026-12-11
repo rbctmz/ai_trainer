@@ -728,7 +728,7 @@ def _feedback_evidence_for_session(
         db,
         weeks=1,
         as_of=session_date,
-        include_provider=False, checkpoint=checkpoint,
+        include_provider=False, checkpoint=checkpoint, include_calendar=True,
     )
     row = next(
         (
@@ -1326,7 +1326,7 @@ def list_feedback_prompts(
 ) -> dict[str, Any]:
     current = _now(now_utc)
     anchor = as_of or current.date()
-    payload = reconciliation_at(db, weeks=1, as_of=anchor, include_provider=False)
+    payload = reconciliation_at(db, weeks=1, as_of=anchor, include_provider=False, include_calendar=True)
     checkpoint = db.get_current_planning_checkpoint()
     plan = restore_goal_plan_from_checkpoint(checkpoint) or {}
     forecasts = db.get_session_quality_predictions(days=36500, limit=1000)

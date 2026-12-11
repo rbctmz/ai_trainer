@@ -248,7 +248,7 @@ export default function PlanningPage() {
     } else if (searchParams.get("tab") === "weeks") {
       initialTab.current = "weeks";
       const origin = parseActivityOrigin(null, searchParams.get("day"));
-      if (origin && origin !== "list") setReturnDay(origin.day);
+      if (typeof origin === "object") setReturnDay(origin.day);
     }
   }, []);
 

@@ -123,13 +123,15 @@ def build_today_decision_snapshot(
     snapshot, readiness_error = _readiness_snapshot(db, as_of=date.fromisoformat(as_of))
     readiness = _project_readiness(snapshot)
     session = _day_session(report, goal_plan, as_of)
-    authored_swim = _authored_swim_for_day(db, checkpoint, goal_plan, as_of)
     proposal = _resolve_proposal(db, loop_result, checkpoint)
     forecast = _resolve_forecast(db, loop_result, checkpoint, goal_plan, as_of)
     shared_reconciliation: dict[str, Any] = {}
     yesterday = _yesterday_reconciliation(
         db, as_of, checkpoint is not None, reconciliation_out=shared_reconciliation,
         story_session_ids=day_parent_session_ids(goal_plan, as_of)
+    )
+    authored_swim = _authored_swim_for_day(
+        db, checkpoint, goal_plan, as_of, reconciliation=shared_reconciliation,
     )
     feedback = _feedback_block(
         db,
@@ -842,6 +844,7 @@ def _yesterday_reconciliation(
             weeks=1,
             as_of=anchor,
             include_provider=False,
+            include_calendar=True,
         )
     except Exception as exc:
         return {**empty, "status": "unavailable", "reason": str(exc)}
@@ -871,12 +874,16 @@ def _yesterday_reconciliation(
         for activity in row.get("actual_activities") or []
         if isinstance(activity, Mapping)
     ]
-    actual = actual_rows + unplanned
+    swims = [item for item in payload.get("_authored_activities") or [] if item["date"] == target_text]
+    actual = actual_rows + swims + unplanned
     adherence = {
         key: sum(1 for row in rows if row.get("adherence") == key)
         for key in ("exact", "substituted", "major_deviation", "unknown")
     }
-    matched_actual_tss = round(sum(_float(row.get("actual_total_tss")) for row in rows), 1)
+    matched_actual_tss = round(
+        sum(_float(row.get("actual_total_tss")) for row in rows)
+        + sum(_float(item.get("tss")) for item in swims), 1,
+    )
     unplanned_tss = round(sum(_float(row.get("tss")) for row in unplanned), 1)
     sports = sorted({_legacy_sport(row.get("sport")) for row in actual if row.get("sport")})
     return {
@@ -984,6 +991,7 @@ def _legacy_sport(value: Any) -> str:
 def _authored_swim_for_day(
     db: Database, checkpoint: Mapping[str, Any] | None,
     goal_plan: Mapping[str, Any] | None, as_of: str,
+    *, reconciliation: Mapping[str, Any],
 ) -> dict[str, Any] | None:
     if not checkpoint or not goal_plan or not goal_plan.get("swim_calendar"):
         return None
@@ -994,6 +1002,15 @@ def _authored_swim_for_day(
         )["assignments"]
     except (PlanningBuildPreviewError, ValueError, KeyError):
         return {"state": "unavailable", "assignments": []}
+    # Same ownership decision as Weeks. A coach assignment is not an
+    # executable auto-plan session and must never acquire its feedback prompt.
+    if (reconciliation.get("base_checkpoint_id") == checkpoint["id"]
+            and reconciliation.get("as_of") == as_of):
+        facts = reconciliation.get("authored_swim_facts") or {}
+        for row in assignments:
+            fact = facts.get(row["assignment_id"])
+            if fact is not None:
+                row["fact"] = fact
     return {"state": "available", "assignments": assignments} if assignments else None
 
 

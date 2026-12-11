@@ -3,14 +3,19 @@ import { ActivityDetailLink } from "@/components/activities/ActivityDetailLink";
 import { metres } from "@/components/swim/ProgramStructure";
 import type { SwimCalendarRow } from "@/lib/types";
 
-export function AuthoredSwimRow({ row, showDate = false }: { row: SwimCalendarRow; showDate?: boolean }) {
+export function AuthoredSwimRow({ row, showDate = false, today = false }: {
+  row: SwimCalendarRow; showDate?: boolean; today?: boolean;
+}) {
+  const program = new URLSearchParams({ program: row.program_id, revision: String(row.program_revision) });
+  if (today) program.set("workout", row.workout_id);
   const distance = row.distance_meters === null
     ? `Дистанция неизвестна · известно ${metres(row.known_distance_meters)}`
     : metres(row.distance_meters);
   return <div className="space-y-1 break-words text-sm">
     <p className="font-medium text-ink">
       {showDate ? <time dateTime={row.date} className="mr-2">{row.date}</time> : null}
-      <Link href={`/coach/swim?program=${row.program_id}&revision=${row.program_revision}`} className="text-ink underline">
+      <Link href={`/coach/swim?${program}`}
+        className={today ? "text-xl font-semibold text-ink underline underline-offset-2" : "text-ink underline"}>
         {row.title}
       </Link>
     </p>
@@ -28,7 +33,7 @@ export function AuthoredSwimRow({ row, showDate = false }: { row: SwimCalendarRo
         </p>
         <ActivityDetailLink
           activityId={row.fact.activity_id}
-          origin={{ day: row.date }}
+          origin={today ? "today" : { day: row.date }}
           className="text-ink underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
         >
           Открыть активность

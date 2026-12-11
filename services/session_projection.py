@@ -73,6 +73,7 @@ def session_projection_at(
         weeks=weeks,
         as_of=resolved_as_of,
         include_provider=False,
+        include_calendar=True,
         checkpoint=checkpoint,
     )
     return session_projection_from_reconciliation(

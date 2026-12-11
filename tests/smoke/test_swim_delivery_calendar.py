@@ -16,6 +16,10 @@ from tests.swim_delivery_fixtures import IntervalsSandbox
 @pytest.fixture
 def assignment(tmp_path, monkeypatch):
     db = legacy_db(tmp_path, monkeypatch, start=TODAY)
+    return place_assignment(db)
+
+
+def place_assignment(db):
     saved = confirm_preview(db, create_preview(db, example_program(), base_revision=0)["preview_id"])
     check = preview_calendar(db, SwimCalendarRequest.model_validate({
         "request_id": str(uuid4()),

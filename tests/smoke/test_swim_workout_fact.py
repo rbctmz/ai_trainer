@@ -1,11 +1,13 @@
 """A confirmed trainer workout gets one activity and one share of load."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from uuid import UUID, uuid4
 
 from api.planning_service import week_by_week_plan
+from api.today_snapshot import build_today_decision_snapshot
 from models.plan_actual_reconciliation import build_reconciliation
 from models.session_identity import ensure_session_identities
+from services.session_projection import session_projection_at
 from models.swim_calendar import SwimCalendarRequest
 from services import garmin_swim_delivery, garmin_swim_mcp
 from services.activity_ingest import ingest_provider_activity, normalize_provider_activity
@@ -16,7 +18,7 @@ from services.swim_workout_fact import sync_garmin_swim_references
 from tests.smoke._planning_cycle_regressions import pin_clock, plan
 from tests.smoke.test_garmin_swim_delivery import delivery as delivery
 from tests.smoke.test_m1_coexistence import _StubbedClient
-from tests.smoke.test_swim_delivery_calendar import _preview_delivery
+from tests.smoke.test_swim_delivery_calendar import _preview_delivery, place_assignment
 from tests.smoke.test_swim_delivery_calendar import assignment as assignment
 from tests.swim_delivery_fixtures import IntervalsSandbox
 
@@ -66,6 +68,67 @@ def test_weeks_credit_verified_intervals_workout_without_looking_up_splits(assig
     assert week["completion_percent"] == 0
     assert week["remaining_tss"] == week["target_tss"]
     assert day["date"] == swim["date"]
+    today = build_today_decision_snapshot(db, today=date.fromisoformat(DAY))
+    session_id = today["session"]["sessions"][0]["session_id"]
+    neighbor = session_projection_at(db, session_id=session_id)
+    assert neighbor["fact"]["actual_activity_ids"] == []
+    assert neighbor["load"]["day_total_tss"] == 58.1
+    tomorrow = build_today_decision_snapshot(db, today=date.fromisoformat(DAY) + timedelta(days=1))
+    assert tomorrow["yesterday"]["total_actual_tss"] == 58.1
+    assert tomorrow["yesterday"]["activities"] == 1
+    assert tomorrow["yesterday"]["unplanned_tss"] == 0
+
+
+def test_today_keeps_authored_completion_separate_from_neighbor_feedback(assignment, monkeypatch):
+    db, assigned, _ = assignment
+    event_id = _saved_pair(assignment)
+    recorded = _ingest_intervals(db, "i-swim", event_id, tss=None)
+    pin_clock(monkeypatch, observed=datetime.fromisoformat(f"{DAY}T10:00:00+00:00"))
+
+    def read():
+        snapshot = build_today_decision_snapshot(db, today=date.fromisoformat(DAY))
+        (row,) = snapshot["authored_swim"]["assignments"]
+        assert row["assignment_id"] == assigned["assignment_id"]
+        assert row["tss"] is None
+        assert all(recorded not in prompt["actual_activity_ids"] for prompt in snapshot["feedback"]["prompts"])
+        return row
+
+    assert read()["fact"] == _snapshot(db)[2]["fact"] == {
+        "activity_id": recorded, "duration_minutes": 70.8, "tss": None,
+    }
+    _ingest_intervals(db, "i-other", event_id)
+    assert "fact" not in read()
+
+
+def test_same_sport_authoritative_swim_never_becomes_auto_feedback(tmp_path, monkeypatch):
+    from models.planning_checkpoints import build_planning_checkpoint
+    from tests.smoke._planning_cycle_regressions import legacy_db
+
+    day = date.fromisoformat(DAY)
+    goal = plan(day)
+    goal["session_templates"][0]["sport"] = "swim"
+    goal["daily_plan"][0] = (goal["daily_plan"][0][0], 20, {"swim": 20})
+    db = legacy_db(tmp_path, monkeypatch, payloads=[build_planning_checkpoint(goal)])
+    assignment = place_assignment(db)
+    activity = _ingest_intervals(db, "i-swim", _saved_pair(assignment))
+    pin_clock(monkeypatch, observed=datetime.fromisoformat(f"{DAY}T10:00:00+00:00"))
+    today = build_today_decision_snapshot(db, today=day)
+    assert today["authored_swim"]["assignments"][0]["fact"]["activity_id"] == activity
+    assert today["yesterday"]["current_day_rows"][0]["actual_activity_ids"] == []
+    assert all(activity not in item["actual_activity_ids"] for item in today["feedback"]["prompts"])
+    sid = today["session"]["sessions"][0]["session_id"]
+    assert session_projection_at(db, session_id=sid)["fact"]["actual_activity_ids"] == []
+
+
+def test_today_skips_swim_fact_from_other_checkpoint(assignment, monkeypatch):
+    db, assigned, checkpoint = assignment
+    pin_clock(monkeypatch, observed=datetime.fromisoformat(f"{DAY}T10:00:00+00:00"))
+    monkeypatch.setattr("api.today_snapshot.reconciliation_at", lambda *args, **kwargs: {
+        "has_plan": True, "base_checkpoint_id": checkpoint + 1, "as_of": DAY,
+        "authored_swim_facts": {assigned["assignment_id"]: {"activity_id": "wrong"}},
+    })
+    today = build_today_decision_snapshot(db, today=date.fromisoformat(DAY))
+    assert "fact" not in today["authored_swim"]["assignments"][0]
 
 
 def test_direct_garmin_retries_existing_activity_and_weeks_stay_offline(delivery, monkeypatch):
