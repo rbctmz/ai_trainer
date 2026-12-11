@@ -1403,3 +1403,35 @@ Docker Compose preserved SQLite across API recreation, CLI backup/restore
 passed an integrity check, and a test `git revert -m 1` returned the tree to
 the parent SHA. Escaped defects: none observed as of 2026-12-09; the
 observation remains open.
+
+## Class A Post-Merge Record — PR #853 / issue #792 (2026-12-10)
+
+[PR #853](https://github.com/rbctmz/ai_trainer/pull/853) merged as `023c571`
+at 20:16:36 UTC after 3h 38m 28s of calendar PR cycle time. The slice added
+incremental sync on Today so the athlete can see a newly matched workout and
+save its assessment in the same card. The browser test used synthetic sync
+responses and the real Today, projection and feedback APIs with an isolated
+SQLite database. [Issue #792](https://github.com/rbctmz/ai_trainer/issues/792)
+remained open after merge.
+
+The first [native review](https://github.com/rbctmz/ai_trainer/pull/853#issuecomment-7593684005)
+covered the full diff on `17e17ac`. The [second review](https://github.com/rbctmz/ai_trainer/pull/853#issuecomment-7594001689)
+covered only the sync-control delta on `7d208dd`. Both finished without
+findings. The merge gate recorded two of two rounds, one on the final head,
+zero open threads and accepted review. The merge was pinned to `7d208dd`.
+
+Two pre-merge CI runs failed. [The first](https://github.com/rbctmz/ai_trainer/actions/runs/48595206164)
+reported Ruff 0.17.7 F402 in code inherited from `main`. Running the exact
+Ruff version against the base reproduced it. In `17e17ac`, the local variable
+was renamed and 25 isolated sync tests passed. [The second run](https://github.com/rbctmz/ai_trainer/actions/runs/48598522438)
+failed the existing static check for the incremental and full-reload request
+expressions. `7d208dd` restored those expressions while preserving the
+recommended source on Today. The unchanged check passed locally and in
+[final CI](https://github.com/rbctmz/ai_trainer/actions/runs/48600850786).
+
+Final CI passed contributor-safe pytest, Playwright, the web contract and the
+Docker API image. Secret scanning and PR linkage were also green. The full
+local contributor-safe run had 4,810 passed and 16 skipped. The final gate
+reported Ready to merge on the reviewed head. Earlier readiness startup
+failures were observed before acceptance was reflected by the workflow.
+No live-provider run was recorded. Escaped defects remain unmeasured.
