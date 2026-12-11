@@ -135,7 +135,7 @@ def _project(assignment, plan, result: SwimSeriesFact, source: str | None) -> di
     for match in result.steps:
         planned = match.planned
         effort = getattr(planned.node, "effort", None)
-        steps.append({
+        step = {
             "node_id": planned.node.id,
             "name": getattr(planned.node, "name", None),
             "instructions": planned.node.instructions,
@@ -152,7 +152,26 @@ def _project(assignment, plan, result: SwimSeriesFact, source: str | None) -> di
             "rest_seconds": match.rest_seconds,
             "elapsed_seconds": match.elapsed_seconds,
             "pace_seconds_per_100m": match.pace_seconds_per_100m,
-        })
+        }
+        if match.recorded_rounds:
+            step["recorded_series"] = {
+                "completed_rounds": sum(round_.status == "completed" for round_ in match.recorded_rounds),
+                "rounds": [
+                    {
+                        "status": round_.status,
+                        "steps": [
+                            {
+                                "distance_meters": part.observed_distance_meters,
+                                "active_seconds": part.active_seconds,
+                                "pace_seconds_per_100m": part.pace_seconds_per_100m,
+                            }
+                            for part in round_.steps
+                        ],
+                    }
+                    for round_ in match.recorded_rounds
+                ],
+            }
+        steps.append(step)
 
     return {
         "assignment_id": str(assignment.assignment_id),

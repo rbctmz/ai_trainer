@@ -277,3 +277,63 @@ def test_garmin_direct_shows_groups_and_retains_calendar_receipt(web_stack, open
             page.screenshot(path=screenshot)
     finally:
         context.close()
+
+
+@pytest.mark.parametrize("web_stack", ["swim_native"], indirect=True)
+def test_garmin_card_keeps_blocks_and_shows_skipped_round(web_stack):
+    from data.swim_program_store import create_preview
+    from services.activity_ingest import normalize_provider_activity
+    from tests.swim_delivery_fixtures import garmin_flat_rounds_program
+
+    page = web_stack.page.context.browser.new_page()
+    root = f"{web_stack.api_base}/api/planning/swim-calendar"
+    today = page.request.get(f"{web_stack.api_base}/api/planning/cycles/current").json()["athlete_day"]
+    db = Database(str(web_stack.tmp_dir / "e2e.db"))
+    db.clear_all_data()
+    seed_checkpoint(db, build_planning_checkpoint(plan(date.fromisoformat(today))))
+    program = confirm_preview(db, create_preview(db, garmin_flat_rounds_program(), base_revision=0)["preview_id"])
+
+    def post(path, payload):
+        response = page.request.post(f"{root}/{path}", data=payload)
+        assert response.ok, response.text()
+        return response.json()
+
+    placement = post("preview", {
+        "request_id": str(uuid4()), "expected_checkpoint_id": db.get_current_planning_checkpoint()["id"],
+        "operation": {"kind": "place", "program_id": program["program_id"],
+                      "program_revision": program["revision"], "dates": {"one": today}},
+    })
+    post("confirm", {"preview_id": placement["preview_id"], "confirm": True})
+    delivery = post("garmin-delivery/preview", {
+        "request_id": str(uuid4()), "expected_checkpoint_id": db.get_current_planning_checkpoint()["id"],
+        "assignment_id": placement["changes"][0]["after"]["assignment_id"],
+    })
+    assert post("garmin-delivery/confirm", {
+        "preview_id": delivery["preview_id"], "confirm": True,
+    })["workout_verified"] is True
+
+    activity = normalize_provider_activity({
+        "activity_id": "987655", "date": today, "sport": "lap_swimming",
+        "duration_minutes": 21, "distance_km": 1.05, "tss": 32,
+    }, "garmin")
+    db.write_provider_activity(activity.canonical, activity.link(), primary_source="garmin")
+    page.goto(f"{web_stack.web_base}/activities/987655")
+
+    fact = page.get_by_role("region", name="Серии по заданию тренера")
+    expect(fact.get_by_text("Основной блок · 2 из 3 кругов выполнено, третий пропущен")).to_be_visible()
+    expect(fact).not_to_contain_text("Для части тренировки данных не хватило")
+    fact.get_by_text("Темп, отрезки и отдых", exact=True).click()
+    expect(fact).to_contain_text("Записано 500 м · план 750 м")
+    for title in ("Разминка · 400 м", "Свободно · 50 м", "Заминка · 100 м"):
+        block = fact.get_by_text(title, exact=True).locator("..")
+        expect(block).to_contain_text("Плавание")
+        expect(block).not_to_contain_text("Факт недоступен")
+    rounds = fact.get_by_role("list", name="Записанные круги")
+    expect(rounds.get_by_role("list", name="Отрезки круга")).to_have_count(2)
+    for round_ in rounds.get_by_role("list", name="Отрезки круга").all():
+        for distance in (150, 75, 25):
+            expect(round_).to_contain_text(f"{distance} м")
+    expect(rounds.get_by_text("Круг 3 · Пропущен", exact=True)).to_be_visible()
+    if screenshot := os.environ.get("AI_TRAINER_GARMIN_PARTIAL_ROUNDS_SCREENSHOT"):
+        fact.screenshot(path=screenshot)
+    page.close()
