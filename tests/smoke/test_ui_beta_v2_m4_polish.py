@@ -113,27 +113,29 @@ def test_microcopy_has_no_stray_english_labels():
 
 
 def test_entry_load_refusal_heading_is_announced_as_alert():
-    """#712: a newly received typed refusal is announced once via role=alert.
+    """#712: a newly received typed refusal is announced once via aria-live.
 
-    The heading carries the alert role only for non-supported assessments, so
-    an asynchronous missing/infeasible refusal is heard without navigating to
-    it, and the component never steals focus from the inputs.
+    The heading stays a heading (its implicit role is preserved for outline
+    navigation and role-based locators) and gains an assertive live region
+    only for non-supported assessments, so an asynchronous missing/infeasible
+    refusal is heard without navigating to it. Focus is never stolen.
     """
     source = ENTRYLOAD.read_text(encoding="utf-8")
 
-    assert '<h3 role={supported ? undefined : "alert"}' in source
+    assert '<h3 aria-live={supported ? undefined : "assertive"}' in source
     # No focus stealing: announcement only, keyboard access to inputs preserved.
     assert "autoFocus" not in source
     assert ".focus()" not in source
 
 
-def test_entry_load_supported_preview_is_never_announced_as_alert():
+def test_entry_load_supported_preview_has_no_live_region():
     """#712: successful previews must not become repeatedly announced alerts."""
     source = ENTRYLOAD.read_text(encoding="utf-8")
 
-    # The only alert surface is the conditional heading role above; there is
-    # no unconditional alert that a supported preview could trigger.
-    assert source.count('"alert"') == 1
+    # The only live-region surface is the conditional heading above; there is
+    # no unconditional announcement that a supported preview could trigger,
+    # and the heading's implicit role is not overridden.
+    assert source.count('"assertive"') == 1
     assert 'role="alert"' not in source
     # The client-side validation hint keeps its polite status pattern.
     assert 'role="status"' in source

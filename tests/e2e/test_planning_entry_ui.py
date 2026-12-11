@@ -28,7 +28,10 @@ def test_missing_starting_data_has_structured_actionable_refusal(web_stack):
     with page.expect_response("**/api/planning/build?*") as response:
         page.get_by_role("button", name="🧭 Предпросмотр плана", exact=True).click()
     assert response.value.status == 422 and response.value.json()["code"] == "entry_dose_required"
-    expect(page.get_by_role("heading", name="Нужны данные для начальной нагрузки", exact=True)).to_be_visible()
+    refusal_heading = page.get_by_role("heading", name="Нужны данные для начальной нагрузки", exact=True)
+    expect(refusal_heading).to_be_visible()
+    # #712: the refusal heading is an assertive live region (announced once).
+    expect(refusal_heading).to_have_attribute("aria-live", "assertive")
     expect(page.get_by_role("button", name="Уточнить историю и ограничения", exact=True)).to_be_visible()
     expect(page.get_by_role("button", name="Далее", exact=True)).to_be_disabled()
     with db._connect() as conn:
@@ -69,6 +72,10 @@ def test_explicit_starting_limits_preview_sources_invalidate_and_confirm(web_sta
     page.keyboard.press("Enter")
     expect(check.locator("..")).to_have_attribute("open", "")
     expect(page.get_by_role("heading", name="Начальная нагрузка согласована с ограничениями", exact=True)).to_be_visible()
+    # #712: a supported preview heading carries no live region, so it is not
+    # repeatedly announced as an alert.
+    success_heading = page.get_by_role("heading", name="Начальная нагрузка согласована с ограничениями", exact=True)
+    assert success_heading.get_attribute("aria-live") is None
     page.get_by_text("Записанная история и источники ограничений", exact=True).click()
     expect(page.get_by_text(re.compile("Задано вами: до"))).to_have_count(3)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -113,7 +120,10 @@ def test_infeasible_explicit_dose_and_input_validation_are_not_success(web_stack
     with page.expect_response("**/api/planning/build?*") as response:
         page.get_by_role("button", name="🧭 Предпросмотр плана", exact=True).click()
     assert response.value.status == 422 and response.value.json()["code"] == "entry_dose_infeasible"
-    expect(page.get_by_role("heading", name="План не укладывается в ограничения", exact=True)).to_be_visible()
+    refusal_heading = page.get_by_role("heading", name="План не укладывается в ограничения", exact=True)
+    expect(refusal_heading).to_be_visible()
+    # #712: the refusal heading is an assertive live region (announced once).
+    expect(refusal_heading).to_have_attribute("aria-live", "assertive")
     expect(page.get_by_role("button", name="Подтвердить и сохранить", exact=True)).to_have_count(0)
     assert db.get_current_planning_checkpoint() is None
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
