@@ -5,7 +5,8 @@
 Next.js, Chromium) и при падении самого сценария диагностические материалы
 сохраняются в ``logs/e2e/<запуск>/``
 ДО очистки временного каталога: текст ошибки, текущий этап запуска, api.log,
-next.log, js-errors и снимок экрана, если браузер уже создан.
+next.log, js-errors, http-errors (метод, статус и URL ответов >= 500, #739)
+и снимок экрана, если браузер уже создан.
 
 Тестовый хук ``E2E_FAIL_SETUP_AT=<этап>`` принудительно роняет setup на названном
 этапе — используется регрессионной проверкой сохранения диагностики
@@ -132,12 +133,16 @@ def _save_artifacts(
     logs: tuple[Path, ...],
     page,
     js_errors: list[str],
+    http_errors: list[str] | None = None,
 ) -> None:
     """Сохранить диагностические материалы; не должно маскировать исходное падение."""
     if error_text is not None:
         (run_dir / "error.txt").write_text(error_text, encoding="utf-8")
     (run_dir / "stage.txt").write_text(stage, encoding="utf-8")
     (run_dir / "js-errors.txt").write_text("\n".join(js_errors) or "<ошибок не собрано>", encoding="utf-8")
+    (run_dir / "http-errors.txt").write_text(
+        "\n".join(http_errors or []) or "<ошибок не собрано>", encoding="utf-8"
+    )
     for log in logs:
         if log.exists():
             shutil.copy2(log, run_dir / log.name)
@@ -158,7 +163,7 @@ def _maybe_fail_stage(stage: str) -> None:
 class WebStack:
     """Изолированный web-стек: FastAPI (temp SQLite) + Next.js + страница Playwright."""
 
-    def __init__(self, api_base: str, web_base: str, tmp_dir: Path, api_log: Path, next_log: Path, page, js_errors: list[str]) -> None:
+    def __init__(self, api_base: str, web_base: str, tmp_dir: Path, api_log: Path, next_log: Path, page, js_errors: list[str], http_errors: list[str] | None = None) -> None:
         self.api_base = api_base
         self.web_base = web_base
         self.tmp_dir = tmp_dir
@@ -166,6 +171,7 @@ class WebStack:
         self.next_log = next_log
         self.page = page
         self.js_errors = js_errors
+        self.http_errors = http_errors if http_errors is not None else []
 
     def capture_failure(self, *, error_text: str | None = None) -> None:
         """Артефакты падения сценария: снимок экрана, консоль, URL, логи серверов."""
@@ -182,6 +188,7 @@ class WebStack:
             logs=(self.api_log, self.next_log),
             page=None,  # снимок уже сделан выше
             js_errors=self.js_errors,
+            http_errors=self.http_errors,
         )
 
 
@@ -224,6 +231,7 @@ def web_stack(request):
     browser = None
     page = None
     js_errors: list[str] = []
+    http_errors: list[str] = []
     stage = "init"
 
     try:
@@ -268,10 +276,10 @@ def web_stack(request):
         # --- Демо-данные в изолированную демо-базу ---
         stage = "api:demo-seed"
         _maybe_fail_stage(stage)
-        request = urllib.request.Request(
+        seed_request = urllib.request.Request(
             f"{api_base}/api/demo/seed", data=b"{}", headers={"Content-Type": "application/json"}, method="POST"
         )
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with urllib.request.urlopen(seed_request, timeout=60) as response:
             assert response.status == 200, f"POST /api/demo/seed -> {response.status}"
 
         # --- Прогрев демо-пути одним последовательным запросом ---
@@ -334,14 +342,28 @@ def web_stack(request):
         # fetch-слой добавляет ?demo=1 — чтение идёт из изолированной демо-базы.
         context.add_init_script("window.localStorage.setItem('demo', '1');")
         page = context.new_page()
-        page.on(
-            "console",
-            lambda message: js_errors.append(f"console[{message.type}]: {message.text}")
-            if message.type == "error" and "favicon" not in message.text
-            else None,
-        )
+
+        def _record_console(message) -> None:
+            if message.type != "error" or "favicon" in message.text:
+                return
+            location = message.location or {}
+            where = location.get("url") or ""
+            js_errors.append(
+                f"console[{message.type}]: {message.text}" + (f" @ {where}" if where else "")
+            )
+
+        def _record_response(response) -> None:
+            # #739: failing request URL/status must survive in artifacts; the
+            # console text alone does not identify which endpoint returned 500.
+            if response.status >= 500:
+                http_errors.append(
+                    f"{response.request.method} {response.status} {response.url}"
+                )
+
+        page.on("console", _record_console)
         page.on("pageerror", lambda error: js_errors.append(f"pageerror: {error}"))
-        yield WebStack(api_base, web_base, tmp_dir, api_log, next_log, page, js_errors)
+        page.on("response", _record_response)
+        yield WebStack(api_base, web_base, tmp_dir, api_log, next_log, page, js_errors, http_errors)
     except Exception as exc:
         # Диагностика сбоя setup — до очистки временного каталога в finally.
         _save_artifacts(
@@ -351,6 +373,7 @@ def web_stack(request):
             logs=(api_log, next_log),
             page=page,
             js_errors=js_errors,
+            http_errors=http_errors,
         )
         raise
     finally:
