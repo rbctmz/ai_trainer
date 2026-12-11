@@ -7,7 +7,7 @@ from uuid import UUID
 from pydantic import StrictBool, field_validator
 
 from api.backup_contract import BackupStatus
-from models.swim_calendar import CalendarModel, LocalDay, Revision, SwimCalendarAssignment
+from models.swim_calendar import CalendarModel, GeneratedSwimSession, LocalDay, Revision, SwimCalendarAssignment
 
 
 class SwimCalendarRow(SwimCalendarAssignment):
@@ -28,6 +28,7 @@ class SwimCalendarRead(CalendarModel):
     cycle_id: UUID | None
     checkpoint_id: Revision | None
     assignments: list[SwimCalendarRow]
+    generated_swims: list[GeneratedSwimSession] = []
 
 
 class SwimCalendarChange(CalendarModel):
@@ -40,6 +41,11 @@ class SwimCalendarWarning(CalendarModel):
     code: Literal["load_uncertain", "other_sessions_on_day"]
 
 
+class SwimCalendarReplacement(CalendarModel):
+    before: GeneratedSwimSession
+    after: SwimCalendarRow
+
+
 class SwimCalendarPreview(CalendarModel):
     preview_id: UUID
     cycle_id: UUID
@@ -47,6 +53,7 @@ class SwimCalendarPreview(CalendarModel):
     expires_at: datetime
     changes: list[SwimCalendarChange]
     warnings: list[SwimCalendarWarning]
+    replacement: SwimCalendarReplacement | None = None
 
 
 class SwimCalendarConfirm(CalendarModel):

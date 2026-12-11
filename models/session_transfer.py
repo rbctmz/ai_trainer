@@ -51,7 +51,7 @@ def session_duration_minutes(session: Mapping[str, Any]) -> int:
     return int(round(float(session.get("duration_minutes") or 0)))
 
 
-def _rebuild_day_projection(template: Dict[str, Any]) -> Tuple[float, Dict[str, float]]:
+def rebuild_day_projection(template: Dict[str, Any]) -> Tuple[float, Dict[str, float]]:
     """Пересобирает скаляры дня из sessions[] и возвращает (total, parts).
 
     Верхний уровень — ПОЛНАЯ проекция sessions[0] через общий
@@ -184,7 +184,7 @@ def apply_session_transfer(
     daily_plan = list(plan.get("daily_plan") or [])
     for index in (source_index, target_index):
         template = templates[index]
-        total, parts = _rebuild_day_projection(template)
+        total, parts = rebuild_day_projection(template)
         if index < len(daily_plan) and isinstance(daily_plan[index], (list, tuple)):
             day_dt = daily_plan[index][0]
             daily_plan[index] = (day_dt, total, parts)

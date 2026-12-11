@@ -15,14 +15,17 @@ from data.swim_program_store import SwimProgramError, _version
 from models.coach_constraints import PROTECTIVE_CONSTRAINT_KINDS, normalize_constraint_sport
 from models.plan_events import normalized_events
 from models.planning_build_confirmation import PlanningBuildPreviewError, canonical_json, fingerprint, utc_text
+from models.planning_build_readiness import effective_build_totals
+from models.planning_checkpoints import build_planning_checkpoint, restore_goal_plan_from_checkpoint
 from models.planning_cycle import stored_day
 from models.planning_sport_days import sports_allowed_on_day
 from models.swim_program_documents import ProgramDocument, validate_program_document
 from models.swim_calendar import (
-    MoveAssignment, PlaceWorkouts, RemoveAssignment, RollbackCalendar, SubstituteAssignment,
+    MoveAssignment, PlaceWorkouts, RemoveAssignment, ReplaceGeneratedSession, RollbackCalendar, SubstituteAssignment,
     SwimCalendarAssignment, SwimCalendarRequest, calendar_assignments, calendar_payload,
-    validate_calendar_dates,
+    replacement_payload, validate_calendar_dates,
 )
+from models.swim_plan_replacement import apply_session_replacements, generated_swim_sessions
 from models.training_planner import apply_race_event_overlays
 from services.planning_cycle_build import scoped_constraints
 from services.snapshot_runtime import backup_boundary, mark_committed
@@ -88,7 +91,7 @@ def _project(conn, row: SwimCalendarAssignment) -> dict:
 
 def read_calendar(
     db: Database, *, checkpoint_id: int | None = None, include_current_protection: bool = False,
-    on_date: date | None = None,
+    on_date: date | None = None, include_generated: bool = False,
 ) -> dict:
     """Read current or explicitly requested cycle-owned checkpoint."""
     with _transaction(db) as conn:
@@ -119,7 +122,14 @@ def read_calendar(
                 for row, projection in zip(assigned, projected):
                     if row.date in conflicts:
                         projection["date_review_reason"] = str(conflicts[row.date])
+        candidates = []
+        if include_generated and checkpoint_id is not None and on_date is None:
+            current = read_write_context(conn, allow_inactive=True)
+            if checkpoint_id == current["checkpoint_id"] and current["state"] in {"scheduled", "in_progress"}:
+                plan = restore_goal_plan_from_checkpoint(checkpoint)
+                candidates = generated_swim_sessions(plan, from_day=current["athlete_day"])
         return {
+            "generated_swims": candidates,
             "cycle_id": owner,
             "checkpoint_id": checkpoint_id,
             "assignments": projected,
@@ -187,6 +197,53 @@ def _prepare_assignments(conn, current, before, operation):
     else:
         raise TypeError("unexpected calendar operation")
     return [replacement if row == entry else row for row in before]
+
+
+def _replacement_preview(conn, current, checkpoint, before, operation):
+    plan = restore_goal_plan_from_checkpoint(checkpoint)
+    day = operation.date.isoformat()
+    target = next((
+        row for row in generated_swim_sessions(plan, from_day=current["athlete_day"])
+        if row["session_id"] == operation.session_id and row["date"] == day
+    ), None)
+    if target is None:
+        raise _error("swim_calendar_target_changed", "Обновите календарь и выберите сессию автоплана ещё раз.")
+    exact = [
+        row for row in before if (
+            row.program_id, row.program_revision, row.workout_id, row.date,
+        ) == (operation.program_id, operation.program_revision, operation.workout_id, operation.date)
+    ]
+    if len(exact) > 1:
+        raise _error("swim_calendar_duplicate", "На дату уже есть несколько одинаковых назначений.")
+    if exact:
+        return before, target, exact[0]
+    after = _prepare_assignments(conn, current, before, PlaceWorkouts(
+        kind="place", program_id=operation.program_id, program_revision=operation.program_revision,
+        dates={operation.workout_id: operation.date},
+    ))
+    return after, target, after[-1]
+
+
+def _replacement_marker(replacement: dict) -> dict:
+    before, after = replacement["before"], replacement["after"]
+    return {"session_id": before["session_id"], "date": before["date"], "assignment_id": after["assignment_id"]}
+
+
+def _apply_replacement(checkpoint: dict, replacement: dict) -> list[dict]:
+    plan = restore_goal_plan_from_checkpoint(checkpoint)
+    markers = [*replacement_payload(plan), _replacement_marker(replacement)]
+    changed = apply_session_replacements({**plan, "swim_session_replacements": markers})
+    snapshot = checkpoint["goal_plan_snapshot"]
+    projection = build_planning_checkpoint(changed)["goal_plan_snapshot"]
+    for key in (
+        "daily_plan", "session_templates", "weekly_summary", "weekly_tss_plan",
+        "microcycle_changes", "science_audit", "swim_session_replacements",
+    ):
+        snapshot[key] = projection[key]
+    # Build forecast evidence describes the base version's prescribed loads.
+    snapshot.pop("forecast_input", None)
+    checkpoint.update(effective_build_totals(changed))
+    return markers
 
 
 def _placement_conflicts(
@@ -270,9 +327,12 @@ def _retained(conn, preview_id):
 
 
 def _public_preview(saved):
-    return {key: saved[key] for key in (
-        "preview_id", "cycle_id", "base_checkpoint_id", "expires_at", "changes", "warnings",
-    )}
+    return {
+        **{key: saved[key] for key in (
+            "preview_id", "cycle_id", "base_checkpoint_id", "expires_at", "changes", "warnings",
+        )},
+        "replacement": saved.get("replacement"),
+    }
 
 
 def preview_calendar(db: Database, request: SwimCalendarRequest) -> dict:
@@ -290,7 +350,12 @@ def preview_calendar(db: Database, request: SwimCalendarRequest) -> dict:
         checkpoint = PlanningCycleStore(conn).checkpoint(current["checkpoint_id"])
         snapshot = checkpoint["goal_plan_snapshot"]
         before = calendar_assignments(snapshot)
-        after = _prepare_assignments(conn, current, before, request.operation)
+        replacement = None
+        if isinstance(request.operation, ReplaceGeneratedSession):
+            after, target, assignment = _replacement_preview(conn, current, checkpoint, before, request.operation)
+            replacement = {"before": target, "after": _project(conn, assignment)}
+        else:
+            after = _prepare_assignments(conn, current, before, request.operation)
         placements = {(row.program_id, row.program_revision, row.workout_id, row.date) for row in after}
         if len(placements) != len(after):
             raise _error("swim_calendar_duplicate", "Эта тренировка уже назначена на выбранную дату.")
@@ -300,14 +365,21 @@ def preview_calendar(db: Database, request: SwimCalendarRequest) -> dict:
         updated = {row.assignment_id: row for row in after}
         keys = dict.fromkeys([*previous, *updated])
         changes = [(previous.get(key), updated.get(key)) for key in keys if previous.get(key) != updated.get(key)]
-        if not changes:
+        if not changes and replacement is None:
             raise _error("swim_calendar_no_changes", "Назначения уже совпадают.")
-        warnings = _date_warnings(conn, current, snapshot, changes, after)
+        warning_snapshot = snapshot
+        warning_changes = changes
+        if replacement is not None:
+            projected = {**checkpoint, "goal_plan_snapshot": dict(snapshot)}
+            _apply_replacement(projected, replacement)
+            warning_snapshot = projected["goal_plan_snapshot"]
+            warning_changes = [(None, assignment)]
+        warnings = _date_warnings(conn, current, warning_snapshot, warning_changes, after)
         saved = {
             "preview_id": preview_id, "cycle_id": current["cycle_id"],
             "base_checkpoint_id": current["checkpoint_id"], "write_token": write_token(current),
             "expires_at": utc_text(datetime.now(timezone.utc) + timedelta(hours=24)),
-            "assignments": encoded, "warnings": warnings,
+            "assignments": encoded, "warnings": warnings, "replacement": replacement,
             "changes": [
                 {"before": _project(conn, old) if old else None, "after": _project(conn, new) if new else None}
                 for old, new in changes
@@ -326,6 +398,7 @@ def confirm_calendar(db: Database, preview_id: str) -> dict:
         retained, saved = _retained(conn, preview_id)
         if retained is None:
             raise _error("swim_calendar_preview_not_found", "Предпросмотр не найден.", 404)
+        replacement = saved.get("replacement")
         if retained["applied_checkpoint_id"] is not None:
             # The immutable receipt must still refer to an owned version.
             checkpoint_id = retained["applied_checkpoint_id"]
@@ -335,6 +408,8 @@ def confirm_calendar(db: Database, preview_id: str) -> dict:
                 not checkpoint or store.version_cycle(checkpoint_id) != saved["cycle_id"]
                 or checkpoint["goal_plan_snapshot"].get("swim_calendar_preview_id") != preview_id
                 or calendar_payload(checkpoint["goal_plan_snapshot"]) != saved["assignments"]
+                or (replacement is not None
+                    and _replacement_marker(replacement) not in replacement_payload(checkpoint["goal_plan_snapshot"]))
             ):
                 raise _error("swim_calendar_corrupt", "Квитанция календаря повреждена.", 503)
             return {"cycle_id": saved["cycle_id"], "checkpoint_id": checkpoint_id, "preview_id": preview_id}
@@ -344,19 +419,29 @@ def confirm_calendar(db: Database, preview_id: str) -> dict:
         checkpoint = PlanningCycleStore(conn).checkpoint(current["checkpoint_id"])
         checkpoint.pop("id", None)
         snapshot = checkpoint["goal_plan_snapshot"]
-        for row in calendar_assignments({"swim_calendar": saved["assignments"]}):
+        assignments = calendar_assignments({"swim_calendar": saved["assignments"]})
+        for row in assignments:
             _project(conn, row)
         provenance = {
             "checkpoint_parent_id": current["checkpoint_id"],
             "checkpoint_source": "swim_calendar",
             "checkpoint_restored_from_checkpoint_id": None,
         }
+        markers = None
+        if replacement is not None:
+            markers = _apply_replacement(checkpoint, replacement)
+            assignment = next((row for row in assignments
+                               if str(row.assignment_id) == replacement["after"]["assignment_id"]), None)
+            if assignment is None:
+                raise _error("swim_calendar_corrupt", "Предпросмотр календаря повреждён.", 503)
+            _date_warnings(conn, current, snapshot, [(None, assignment)], assignments)
         checkpoint.update(provenance)
         snapshot.update(provenance, swim_calendar=saved["assignments"], swim_calendar_preview_id=preview_id)
         committed = db._insert_planning_checkpoint(conn, checkpoint)
         checkpoint_id = committed["id"]
         append_cycle_child(
             conn, current, checkpoint, checkpoint_id, reviewed_swim_calendar=saved["assignments"],
+            reviewed_swim_replacements=markers,
         )
         conn.execute(
             "UPDATE swim_calendar_previews SET applied_checkpoint_id=? WHERE preview_id=?",

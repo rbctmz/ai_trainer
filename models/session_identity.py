@@ -160,8 +160,13 @@ def _session_from_legacy_template(template: Mapping[str, Any], total_tss: float)
 def ensure_session_identities(
     goal_plan: Mapping[str, Any],
     previous_goal_plan: Mapping[str, Any] | None = None,
+    *, surviving_session_ids: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
-    """Return a copy whose non-rest templates have deterministic stable IDs."""
+    """Stamp stable IDs, honoring exact survivors of a verified in-place removal.
+
+    Survivors may move between duplicate-content ordinals or become the only
+    session on their day. Their previous IDs remain owned by those sessions.
+    """
     result = deepcopy(dict(goal_plan))
     namespace = result.get("identity_namespace")
     if namespace is not None:
@@ -274,8 +279,11 @@ def ensure_session_identities(
         reused_content_id: str | None = None
         if not (previous_id and previous_material_fingerprint == material_fingerprint):
             if len(sessions_now) == 1 and content_order:
+                survivor = str(sessions_now[0].get("session_id") or "")
                 survivor_candidates = prev_ids_by_fp.get(content_order[0][2]) or []
-                if survivor_candidates:
+                if survivor in surviving_session_ids:
+                    reused_content_id = survivor
+                elif survivor_candidates:
                     reused_content_id = survivor_candidates[0]
 
         if previous_id and previous_material_fingerprint == material_fingerprint:
@@ -370,7 +378,7 @@ def ensure_session_identities(
                 session = sessions[position] or {}
                 embedded_sid = str(session.get("session_id") or "").strip()
                 embedded_fp = str(session.get("session_material_fingerprint") or "").strip()
-                if embedded_sid and embedded_fp == session_fingerprint:
+                if embedded_sid and (embedded_fp == session_fingerprint or embedded_sid in surviving_session_ids):
                     resolutions[position] = embedded_sid
                     used_ids.add(embedded_sid)
                 else:

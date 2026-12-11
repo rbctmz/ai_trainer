@@ -45,6 +45,32 @@ class PlaceWorkouts(CalendarModel):
     dates: dict[Identifier, LocalDay] = Field(min_length=1, max_length=24)
 
 
+SessionId = Annotated[str, Field(pattern=r"^ats_[a-f0-9]{24}$")]
+
+
+class GeneratedSwimSession(CalendarModel):
+    session_id: SessionId
+    date: LocalDay
+    title: str
+    duration_minutes: int
+    position: int
+
+
+class SwimSessionReplacement(CalendarModel):
+    session_id: SessionId
+    date: LocalDay
+    assignment_id: UUID
+
+
+class ReplaceGeneratedSession(CalendarModel):
+    kind: Literal["replace_generated"]
+    session_id: SessionId
+    date: LocalDay
+    program_id: UUID
+    program_revision: Revision
+    workout_id: Identifier
+
+
 class MoveAssignment(CalendarModel):
     kind: Literal["move"]
     assignment_id: UUID
@@ -70,7 +96,7 @@ class RollbackCalendar(CalendarModel):
 
 
 CalendarOperation = Annotated[
-    PlaceWorkouts | MoveAssignment | SubstituteAssignment | RemoveAssignment | RollbackCalendar,
+    PlaceWorkouts | MoveAssignment | SubstituteAssignment | RemoveAssignment | RollbackCalendar | ReplaceGeneratedSession,
     Field(discriminator="kind"),
 ]
 
@@ -107,12 +133,29 @@ def calendar_payload(snapshot: Mapping[str, Any]) -> list[dict[str, Any]]:
     return [row.model_dump(mode="json") for row in calendar_assignments(snapshot)]
 
 
+_REPLACEMENTS = TypeAdapter(list[SwimSessionReplacement])
+
+
+def replacement_payload(snapshot: Mapping[str, Any]) -> list[dict[str, Any]]:
+    try:
+        rows = _REPLACEMENTS.validate_python(snapshot.get("swim_session_replacements", []))
+    except ValidationError:
+        raise _invalid_calendar() from None
+    if len({row.session_id for row in rows}) != len(rows):
+        raise _invalid_calendar()
+    return [row.model_dump(mode="json") for row in rows]
+
+
 def inherit_calendar(target: dict[str, Any], current: Mapping[str, Any]) -> None:
     """Keep current authored assignments during generated-plan rebuild/restore."""
     if "swim_calendar" in current:
         target["swim_calendar"] = calendar_payload(current)
     else:
         target.pop("swim_calendar", None)
+    if "swim_session_replacements" in current:
+        target["swim_session_replacements"] = replacement_payload(current)
+    else:
+        target.pop("swim_session_replacements", None)
 
 
 def validate_calendar_dates(snapshot: Mapping[str, Any]) -> None:
@@ -136,4 +179,27 @@ def guard_generic_calendar_write(
             "swim_calendar_protected",
             "Изменение тренировок тренера требует отдельного подтверждения в календаре.",
         )
+    guard_replacement_write(previous, candidate)
     validate_calendar_dates(candidate)
+
+
+def guard_replacement_write(
+    previous: Mapping[str, Any], candidate: Mapping[str, Any],
+    *, reviewed_replacements: list[dict] | None = None,
+) -> None:
+    expected = replacement_payload(previous) if reviewed_replacements is None else reviewed_replacements
+    if replacement_payload(candidate) != expected:
+        raise PlanningBuildPreviewError(
+            "swim_calendar_protected",
+            "Замена сессии автоплана требует отдельного подтверждения в календаре.",
+        )
+    retired_ids = {row["session_id"] for row in expected}
+    if retired_ids and any(
+        session.get("session_id") in retired_ids
+        for template in candidate.get("session_templates") or []
+        for session in (template.get("sessions") if "sessions" in template else [template]) or []
+    ):
+        raise PlanningBuildPreviewError(
+            "swim_calendar_protected",
+            "Новая версия возвращает заменённую сессию автоплана.",
+        )
