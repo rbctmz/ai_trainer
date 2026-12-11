@@ -22,6 +22,7 @@ from models.swim_import import (
     PrepareDraft,
     SourceAcknowledgement,
 )
+from models.swim_import_cues import CueScopeUnclear, preserve_trainer_cues
 from models.swim_program import canonical_json
 from models.swim_program_documents import fingerprint_program, summarize_document
 from models.swim_program_v2 import SwimProgramDocumentV2
@@ -249,6 +250,11 @@ def _append(
     model = (
         SwimProgramDocumentV2.model_validate(document) if document is not None else None
     )
+    if model is not None and actor == "coach" and isinstance(request, ParseDraft):
+        try:
+            preserve_trainer_cues(model)
+        except CueScopeUnclear:
+            raise SwimImportError("cue_scope_unclear", 422) from None
     canonical = model.model_dump(mode="json") if model is not None else None
     summary = summarize_document(model) if model is not None else None
     if len(acknowledgements) > 1000:

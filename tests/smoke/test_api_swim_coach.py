@@ -727,3 +727,33 @@ def test_parse_button_clarifies_inconsistent_workout_context(
         assert clarified.calls[0][0][-2]["content"] == answer
         current = drafts.get_draft(db, empty["import_id"])
         assert current["document"]["workouts"][0]["pool_length_meters"] == 25
+
+
+def test_swim_import_requests_cue_scope_and_retries_the_same_draft(setup, monkeypatch):
+    from tests.smoke._swim_import_fixtures import CUE_SOURCE, EFFORT_CUE, PACE_CUE, coach_cue_content
+
+    client, db, _ = setup
+    empty = capture(db, CUE_SOURCE)
+    ambiguous = coach_cue_content()
+    first, second, _rest = ambiguous["workouts"][0]["steps"][0]["steps"]
+    first["source_spans"] = second["source_spans"]
+    provider = Provider([call("parse_swim_import", {"content": ambiguous})])
+    monkeypatch.setattr(coach, "resolve_provider", lambda _: provider)
+    rejected = events(client.post("/api/coach/swim-import", json=request(empty, intent="parse")))
+    status = next(event for event in rejected if event["type"] == "swim_import")
+    assert status["status"] == "unparsed" and status["code"] is None and status["revision"] == 0
+    assert "К какой серии или отрезку относится указание" in str(rejected)
+    assert PACE_CUE not in str(rejected)
+    assert drafts.get_draft(db, empty["import_id"]) == empty
+    assert library.list_programs(db) == []
+
+    provider.rounds.append(call("parse_swim_import", {"content": coach_cue_content()}))
+    clarified = events(client.post("/api/coach/swim-import", json=request(
+        empty, chat_id=rejected[0]["chat_id"], message="Темп относится ко второму отрезку",
+    )))
+    assert clarified[-1]["revision"] == 1
+    draft = drafts.get_draft(db, empty["import_id"])
+    series = draft["document"]["workouts"][0]["steps"][0]
+    assert series["instructions"].rstrip(".") == EFFORT_CUE
+    assert series["steps"][1]["instructions"] == PACE_CUE
+    assert series["steps"][0]["instructions"] == ""

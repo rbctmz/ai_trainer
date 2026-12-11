@@ -87,3 +87,46 @@ def exact_program_v2():
     for workout in raw["workouts"]:
         workout["steps"] = [convert(x) for x in workout["steps"]]
     return raw
+
+
+PACE_CUE = "Темп 1:55 на 100 м"
+EFFORT_CUE = "На каждом третьем повторе первый отрезок сильнее"
+CUE_SOURCE = (
+    "🏊 Бассейн 25 м. Обсудили темп и усилие перед занятием. "
+    f"6×(50 м кроль + 25 м кроль. {PACE_CUE}; отдых 20 с). {EFFORT_CUE}."
+)
+
+
+def coach_cue_content():
+    """Valid tool output with source coverage, fixed metres and rest, but no cues."""
+    def span(fragment):
+        start = CUE_SOURCE.index(fragment)
+        return [{"start": start, "end": start + len(fragment)}]
+
+    return {
+        "title": "Синтетическое задание",
+        "source_spans": [{"start": 0, "end": len(CUE_SOURCE)}],
+        "workouts": [{
+            "id": "workout",
+            "title": "Бассейн с серией",
+            "environment": "pool",
+            "pool_length_meters": 25,
+            "steps": [{
+                "id": "series",
+                "kind": "group",
+                "name": "6×75 м",
+                "source_spans": span(CUE_SOURCE[CUE_SOURCE.index("6×"):]),
+                "repeat": {"kind": "count", "count": {"minimum": 6, "maximum": 6}},
+                "last_rest": "omit",
+                "steps": [
+                    meters("first", 50, name="Первый отрезок", source_spans=span("50 м кроль")),
+                    meters("second", 25, name="Второй отрезок", source_spans=span(f"25 м кроль. {PACE_CUE}")),
+                    {
+                        "id": "rest", "kind": "rest", "mode": "fixed",
+                        "seconds": {"minimum": 20, "maximum": 20},
+                        "source_spans": span("отдых 20 с"),
+                    },
+                ],
+            }],
+        }],
+    }
