@@ -24,7 +24,8 @@ export function ProgramLibrary() {
   </section>;
 }
 
-export function SavedProgram({ programId, revision, draftId }: {
+export function SavedProgram({ programId, revision, draftId, workoutId }: {
+  workoutId?: string | null;
   programId: string;
   revision: string | null;
   draftId?: string;
@@ -93,6 +94,6 @@ export function SavedProgram({ programId, revision, draftId }: {
       {draftId ? <p className="mt-2 text-sm text-ink-soft">Для названия в календаре измените название тренировки в черновике и сохраните новую версию.</p> : null}
     </section>
     <ProgramSummary document={data.document} summary={data.summary} />
-    <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]"><ResponsiveDisclosure title="Исходник сохранённой программы"><SourceView text={data.document.source_text} /></ResponsiveDisclosure><ProgramStructure document={data.document} summary={data.summary} showSummary={false} /></div>
+    <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]"><ResponsiveDisclosure title="Исходник сохранённой программы"><SourceView text={data.document.source_text} /></ResponsiveDisclosure><ProgramStructure document={data.document} summary={data.summary} showSummary={false} focusWorkout={workoutId} /></div>
   </>;
 }

@@ -44,7 +44,7 @@ export function SwimWorkspace() {
     </header>
     {selected || program || catalog ? <>
       <div className="flex flex-wrap gap-2"><Link href="/coach/swim" className={button}>Все программы</Link></div>
-      {catalog ? <ExerciseCatalog key={`${params.get("exercise")}/${params.get("exercise_revision")}`} exerciseId={params.get("exercise")} revision={params.get("exercise_revision")} /> : program ? <SavedProgram key={`${program}/${params.get("revision")}`} programId={program} revision={params.get("revision")} draftId={programDraft?.import_id} /> : requestedGroup && readingDraft
+      {catalog ? <ExerciseCatalog key={`${params.get("exercise")}/${params.get("exercise_revision")}`} exerciseId={params.get("exercise")} revision={params.get("exercise_revision")} /> : program ? <SavedProgram key={`${program}/${params.get("revision")}`} programId={program} revision={params.get("revision")} workoutId={params.get("workout")} draftId={programDraft?.import_id} /> : requestedGroup && readingDraft
         ? <p role="status" className="text-sm text-ink-soft">Проверяем актуальный черновик…</p>
         : requestedGroup && (error || draft && !canOpenGroup) ? <div role="alert" className={`${panel} space-y-3`}>
         <p>Черновик изменился или недоступен. Настройки этой серии нельзя открыть из прежнего назначения.</p>

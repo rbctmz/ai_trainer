@@ -101,3 +101,22 @@ def test_completed_assignment_links_to_its_activity(web_stack, width, theme):
     page.go_back()
     expect(day).to_be_focused()
     expect(day).to_be_in_viewport()
+
+    page.goto(f"{web_stack.web_base}/today")
+    trainer = page.get_by_role("list", name="Тренировки тренера на сегодня")
+    expect(trainer.get_by_text("Выполнено", exact=True)).to_be_visible()
+    expect(trainer).to_contain_text("70,8 мин")
+    expect(trainer).to_contain_text("58,1 TSS")
+    expect(trainer.get_by_role("link", name="Неделя 10 — ДЗ 3")).to_have_attribute(
+        "href", f"/coach/swim?program={saved['program_id']}&revision=1&workout=one"
+    )
+    expect(trainer.get_by_text("Оценить тренировку")).to_have_count(0)
+    if folder := os.getenv("TODAY_UI_SCREENSHOTS"):
+        trainer.screenshot(path=Path(folder) / f"swim-{width}.png")
+    trainer.get_by_role("link", name="Открыть активность").click()
+    expect(series).to_be_visible()
+    page.get_by_role("link", name="К сегодняшним тренировкам").click()
+    trainer.get_by_role("link", name="Неделя 10 — ДЗ 3").click()
+    workout = page.get_by_role("article", name="Неделя 10 — ДЗ 3")
+    expect(workout).to_be_focused()
+    expect(workout).to_be_in_viewport()

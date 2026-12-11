@@ -1644,7 +1644,8 @@ def test_explicit_target_without_feedback_accepts_datetime_as_of(monkeypatch) ->
             assert end_date == "2026-08-01"
             return []
 
-    def reconcile(_db, *, weeks, as_of, include_provider, checkpoint):
+    def reconcile(_db, *, weeks, as_of, include_provider, checkpoint, include_calendar):
+        assert include_calendar is True
         assert weeks == 1
         assert as_of.isoformat() == "2026-08-01"
         assert include_provider is False

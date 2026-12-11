@@ -3,7 +3,7 @@ import json
 import logging
 import re
 import sqlite3
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 import pandas as pd
 from datetime import date, datetime, timedelta, timezone
@@ -2790,6 +2790,7 @@ class Database:
         payload,
         *,
         require_unsuperseded_match_id=None,
+        validate_before_append: Callable[[sqlite3.Connection], None] | None = None,
     ):
         """Append one immutable user match revision, idempotent by fingerprint."""
         required = {
@@ -2821,6 +2822,8 @@ class Database:
             if existing:
                 conn.commit()
                 return self._deserialize_plan_actual_match(existing)
+            if validate_before_append is not None:
+                validate_before_append(conn)
             if require_unsuperseded_match_id is not None:
                 predecessor_id = int(require_unsuperseded_match_id)
                 if int(payload.get("supersedes_match_id") or 0) != predecessor_id:

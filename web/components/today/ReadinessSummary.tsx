@@ -1,11 +1,6 @@
 import type { ReadinessFreshness, TodayReadiness, TodayReadinessDriver } from "@/lib/types";
-import { decisionText } from "./displayText";
+import { decisionText, readinessLabels } from "./displayText";
 
-const labels: Record<string, string> = {
-  low: "Низкая готовность", limited: "Ограниченная готовность",
-  ready: "Контролируемая готовность", strong: "Готов к работе",
-  stale: "Данные требуют обновления", unknown: "Недостаточно данных",
-};
 function inputLabel(key: string): string {
   return ({ sleep: "Сон", sleep_score: "Сон", hrv: "Вариабельность пульса", rhr: "Пульс покоя", resting_hr: "Пульс покоя",
     tsb: "Баланс нагрузки", training_readiness: "Оценка Garmin" } as Record<string, string>)[key] ?? "Другой показатель";
@@ -63,7 +58,7 @@ export function ReadinessIndicator({ readiness }: { readiness?: TodayReadiness |
     (readiness.freshness.unverified.length || readiness.freshness.invalid.length || readiness.freshness.outdated.length));
   const freshness = provisional ? "Предварительно" : dateGaps ? "Часть дат не подтверждена" :
     readiness?.freshness?.state === "fresh" ? "Данные за сегодня" : "Актуальность данных не подтверждена";
-  const label = valid ? labels[readiness?.status ?? "unknown"] ?? "Не определено" : "Нет оценки";
+  const label = valid ? readinessLabels[readiness?.status ?? "unknown"] ?? "Не определено" : "Нет оценки";
   const radius = 34;
   const circumference = 2 * Math.PI * radius;
   return (

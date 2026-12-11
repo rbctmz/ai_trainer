@@ -89,7 +89,7 @@ def test_readable_today_preserves_action_and_uncertainty(web_stack):
                 region.screenshot(path=str(artifacts / f"summary-{width}.png"))
             region.get_by_text("Объяснение решения").click()
             assert region.get_by_text("Intervals.icu", exact=False).is_visible()
-            assert region.get_by_text("Нормальная", exact=True).is_visible()
+            assert region.get_by_text("Контролируемая готовность", exact=True).is_visible()
             assert "snapshot_123" not in region.inner_text()
             if artifacts:
                 region.screenshot(path=str(artifacts / f"details-{width}.png"))

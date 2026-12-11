@@ -146,10 +146,13 @@ def build_feedback_prompts(
     forecasts: Sequence[Mapping[str, Any]],
     now_utc: datetime,
     as_of: str,
+    athlete_day: date | None = None,
 ) -> dict[str, Any]:
     """Build prompt states from an existing reconciliation snapshot only."""
     now = now_utc if now_utc.tzinfo else now_utc.replace(tzinfo=timezone.utc)
     now = now.astimezone(timezone.utc)
+    # Calendar eligibility follows the athlete's day. End instants remain UTC.
+    current_day = athlete_day or now.date()
     session_by_id: dict[str, Mapping[str, Any]] = {
         str(entry["session"].get("session_id")): entry["session"]
         for entry in iter_parent_sessions(templates)
@@ -202,7 +205,7 @@ def build_feedback_prompts(
             # exist and must be re-attributed before feedback makes sense.
             state, reason = "pending_match", "unmatched_session_has_candidates"
         elif match_status == "unmatched" and not activities:
-            if session_day is not None and now.date() > session_day:
+            if session_day is not None and current_day > session_day:
                 state, reason = "ready", "past_session_without_activity"
                 allowed = ["did_not_start", "unknown"]
             else:
@@ -210,7 +213,7 @@ def build_feedback_prompts(
         elif stable_match:
             if ended is not None and now < ended:
                 state, reason = "not_eligible", "session_in_progress"
-            elif ended is None and (session_day is None or now.date() <= session_day):
+            elif ended is None and (session_day is None or current_day <= session_day):
                 state, reason = "not_eligible", "session_end_unknown"
             else:
                 state, reason = "ready", "matched_session_complete"

@@ -2149,6 +2149,7 @@ export interface CompositeExecutionProjection {
 }
 
 export interface ReconActivity {
+  started_at_utc?: string | null;
   activity_id: string;
   date: string;
   sport: string;
@@ -2158,6 +2159,7 @@ export interface ReconActivity {
 }
 
 export interface ReconRow {
+  today_match_token?: string;
   index: number;
   session_id: string;
   date: string;
@@ -2538,6 +2540,7 @@ export interface TodaySession {
 }
 
 export interface TodayYesterday {
+  current_day_rows?: ReconRow[];
   status: "available" | "empty" | "unavailable" | string;
   reason: string | null;
   date: string;

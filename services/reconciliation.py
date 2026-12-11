@@ -19,8 +19,8 @@ from services.planning_cycles import current_plan_snapshot
 from models.plan_actual_reconciliation import build_reconciliation
 from models.planning_checkpoints import restore_goal_plan_from_checkpoint
 from models.session_identity import ensure_session_identities
-from models.swim_calendar import SwimCalendarAssignment
-from models.planning_build_confirmation import PlanningBuildPreviewError
+from models.swim_calendar import SwimCalendarAssignment, calendar_assignments
+from models.planning_build_confirmation import PlanningBuildPreviewError, fingerprint
 from services.swim_workout_fact import read_authored_swim_matches
 from utils.product_semantics import normalize_sport_key
 
@@ -74,6 +74,7 @@ def reconciliation_at(
     include_provider: bool = True,
     checkpoint: dict[str, Any] | None | object = _UNSET,
     authored_assignments: list[SwimCalendarAssignment] | None = None,
+    include_calendar: bool = False,
 ) -> Dict[str, Any]:
     latest = current_plan_snapshot(db)[1] if checkpoint is _UNSET else checkpoint
     goal_plan = restore_goal_plan_from_checkpoint(latest)
@@ -98,6 +99,10 @@ def reconciliation_at(
         end_date=resolved_as_of.isoformat(),
     )
     activity_rows = db.get_activities_between(start.isoformat(), resolved_as_of.isoformat())
+    # Daily readers need the same ownership as Weeks, including when a
+    # generated swim shares the date. Derive assignments from this checkpoint.
+    if include_calendar and goal_plan.get("swim_calendar"):
+        authored_assignments = calendar_assignments(goal_plan)
     authored_matches = None
     if authored_assignments:
         swim_dates = {
@@ -109,6 +114,8 @@ def reconciliation_at(
                 db, authored_assignments, swim_dates=swim_dates, first=start, last=resolved_as_of,
             )
         except PlanningBuildPreviewError:
+            if include_calendar:
+                raise  # Never fall back to a heuristic feedback target on a failed read.
             # The ordinary plan remains available when authored evidence cannot be read.
             pass
     payload = build_reconciliation(
@@ -122,6 +129,24 @@ def reconciliation_at(
         ledger_rows=ledger_rows,
         authored_matches=authored_matches,
     )
+    if include_calendar and not include_provider:
+        for row in payload["rows"]:
+            if (row["date"] == resolved_as_of.isoformat() and row["match_status"] == "ambiguous"
+                    and row.get("kind") != "composite" and not row["actual_activity_ids"]
+                    and row["candidate_activities"]):
+                row["today_match_token"] = fingerprint({
+                    "checkpoint": payload["base_checkpoint_id"], "session": row["session_id"],
+                    "date": row["date"], "candidates": row["candidate_activities"],
+                    "revisions": [entry.get("id") for entry in ledger_rows
+                                  if entry.get("session_date") == row["date"]],
+                })
+    if include_calendar and payload.get("authored_swim_facts"):
+        # Keep dates for per-day totals without changing the public fact shape.
+        dates = {str(item.assignment_id): item.date.isoformat() for item in authored_assignments or []}
+        payload["_authored_activities"] = [
+            {**fact, "date": dates[key], "sport": "swim"}
+            for key, fact in payload["authored_swim_facts"].items()
+        ]
     if provider.get("status") == "unavailable":
         quality = dict(payload.get("data_quality") or {})
         reasons = list(quality.get("reasons") or [])

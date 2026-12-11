@@ -99,6 +99,7 @@ class MatchCorrectionRequest(BaseModel):
     actual_role: Optional[str] = None
     action: str = "confirm"
     client_request_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    today_match_token: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 class DemandRequest(BaseModel):
@@ -594,6 +595,7 @@ def planning_record_match(
             actual_role=req.actual_role,
             action=req.action,
             client_request_id=req.client_request_id,
+            **({"today_match_token": req.today_match_token} if req.today_match_token is not None else {}),
         )
     except planning_service.StalePlanningCheckpointError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
