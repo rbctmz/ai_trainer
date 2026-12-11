@@ -517,7 +517,54 @@ def test_composite_export_requires_and_resolves_explicit_leg():
     assert identified["session_templates"][0]["legs"][1]["leg_id"].endswith(":2")
 
 
-def test_recovery_replan_rescales_brick_legs_atomically():
+def test_rescale_composite_brick_legs_atomically():
+    start = datetime(2026, 7, 13)
+    daily = [
+        (start + timedelta(days=index), 20.0, {"run": 5.0, "bike": 5.0, "swim": 10.0})
+        for index in range(7)
+    ]
+    daily[5] = (start + timedelta(days=5), 80.0, {"run": 25.0, "bike": 55.0, "swim": 0.0})
+    summary = [
+        {
+            "phase": "Build",
+            "weekly_tss": 200,
+            "day_roles": ["easy", "quality", "easy", "recovery", "easy", "long", "off"],
+            "day_focuses": ["Легкая"] * 5 + ["Длительная"] + ["Отдых"],
+        }
+    ]
+    templates = build_daily_session_templates(
+        daily,
+        summary,
+        "Триатлон",
+        "Олимпийка",
+        zone_snapshot={"ftp": 200, "lthr": 165},
+        brick_day_indices={5},
+    )
+    before = templates[5]
+
+    # In-bounds rescale: every leg stays inside its definition snapshot.
+    after = rescale_materialized_session(
+        before, target_tss=88.0, parts={"bike": 60.0, "run": 28.0}
+    )
+
+    assert after["kind"] == "composite"
+    assert after["sport"] == "brick"
+    assert after["materialization_status"] == "materialized"
+    assert [leg["sport"] for leg in after["legs"]] == ["bike", "run"]
+    assert sum(leg["duration_minutes"] for leg in after["legs"]) + after["transition_minutes"] == after["duration_minutes"]
+    assert all(
+        sum(step["tss"] for step in leg["materialized_steps"])
+        == pytest.approx(leg["target_tss"], abs=0.2)
+        for leg in after["legs"]
+    )
+    assert after["prescription_fingerprint"] != before["prescription_fingerprint"]
+
+
+def test_near_term_brick_edit_below_run_bounds_lands_on_feasible_budget():
+    """#796: reducing a brick day would push the run leg below its catalog
+    minimum; the near-term editor must not write that prescription. It lands
+    on the nearest feasible budget instead (run leg at its 30-minute bound),
+    never on the requested below-bounds rescale."""
     start = datetime(2026, 7, 13)
     daily = [
         (start + timedelta(days=index), 20.0, {"run": 5.0, "bike": 5.0, "swim": 10.0})
@@ -552,27 +599,148 @@ def test_recovery_replan_rescales_brick_legs_atomically():
         }
     )
     before = original["session_templates"][5]
+    before_run_leg = next(leg for leg in before["legs"] if leg["sport"] == "run")
+    run_min_minutes = before_run_leg["definition_snapshot"]["min_duration_minutes"]
 
     updated = apply_near_term_day_edits(
-        original,
+        deepcopy(original),
         [{"index": 5, "session_role": "recovery", "sport": "brick", "total_tss": 60}],
         horizon_days=7,
         post_edit_strategy="protect_recovery",
     )
     after = updated["session_templates"][5]
 
-    assert updated["daily_plan"][5][1] == pytest.approx(59.7, abs=0.1)
-    assert after["kind"] == "composite"
-    assert after["sport"] == "brick"
-    assert [leg["sport"] for leg in after["legs"]] == ["bike", "run"]
-    assert sum(leg["target_tss"] for leg in after["legs"]) == pytest.approx(59.7, abs=0.1)
-    assert sum(leg["duration_minutes"] for leg in after["legs"]) + after["transition_minutes"] == after["duration_minutes"]
-    assert all(
-        sum(step["tss"] for step in leg["materialized_steps"])
-        == pytest.approx(leg["target_tss"], abs=0.1)
-        for leg in after["legs"]
+    # Not the requested below-bounds rescale (run ~18.8 TSS / ~23 min): the
+    # editor keeps the run leg inside its persisted definition bounds.
+    after_run_leg = next(leg for leg in after["legs"] if leg["sport"] == "run")
+    assert after_run_leg["duration_minutes"] >= run_min_minutes
+    assert after_run_leg["materialization_status"] == "materialized"
+    assert after_run_leg["failed_bounds"] == []
+    assert after_run_leg["target_tss"] != pytest.approx(18.8, abs=0.1)
+    assert updated["daily_plan"][5][1] != pytest.approx(60.0, abs=0.1)
+
+
+def _materialized_run_quality() -> dict:
+    return materialize_session_template(
+        phase="Build",
+        session_role="quality",
+        sport="run",
+        target_tss=30,
+        estimated_duration_minutes=30,
+        goal_type="triathlon",
+        zone_snapshot={"threshold_pace": 300},
     )
-    assert after["prescription_fingerprint"] != before["prescription_fingerprint"]
+
+
+def test_run_rescale_below_definition_bounds_is_infeasible():
+    """#796 reproduction: 30 TSS / 30 min quality run scaled to 22.5 TSS must
+    not stay materialized while its definition requires >= 30 min / >= 25 TSS."""
+    before = _materialized_run_quality()
+    assert before["materialization_status"] == "materialized"
+    assert before["definition_snapshot"]["min_duration_minutes"] == 30
+
+    after = rescale_materialized_session(before, target_tss=22.5, parts={"run": 22.5})
+
+    assert after["duration_minutes"] == 22
+    assert after["materialization_status"] == "infeasible"
+    assert "duration_below_minimum" in after["failed_bounds"]
+    assert "tss_below_minimum" in after["failed_bounds"]
+    # The definition snapshot is never rewritten to disguise the violation,
+    # and the source session is untouched.
+    assert after["definition_snapshot"]["min_duration_minutes"] == 30
+    assert before["duration_minutes"] == 30
+    assert before["materialization_status"] == "materialized"
+
+
+def test_run_rescale_within_bounds_stays_materialized():
+    """Boundary equality and in-range scaling keep the honest status."""
+    before = _materialized_run_quality()
+
+    same = rescale_materialized_session(before, target_tss=30, parts={"run": 30})
+    assert same["materialization_status"] == "materialized"
+    assert same["failed_bounds"] == []
+
+    up = rescale_materialized_session(before, target_tss=45, parts={"run": 45})
+    assert up["materialization_status"] == "materialized"
+    assert up["failed_bounds"] == []
+
+
+def test_run_rescale_above_maximum_is_infeasible():
+    before = _materialized_run_quality()
+
+    after = rescale_materialized_session(before, target_tss=120, parts={"run": 120})
+
+    assert after["materialization_status"] == "infeasible"
+    assert "duration_above_maximum" in after["failed_bounds"]
+    assert "tss_above_maximum" in after["failed_bounds"]
+
+
+def test_swim_rescale_below_definition_bounds_is_infeasible():
+    """Swim characterization: the same snapshot check covers swim, which the
+    shared helper now reaches on the non-bike branch."""
+    swim = materialize_session_template(
+        phase="Build",
+        session_role="easy",
+        sport="swim",
+        target_tss=30,
+        estimated_duration_minutes=40,
+        goal_type="triathlon",
+        zone_snapshot={},
+    )
+    assert swim["definition_snapshot"]["min_duration_minutes"] == 35
+
+    after = rescale_materialized_session(swim, target_tss=5, parts={"swim": 5})
+
+    assert after["materialization_status"] == "infeasible"
+    assert "duration_below_minimum" in after["failed_bounds"]
+    assert "tss_below_minimum" in after["failed_bounds"]
+
+
+def test_rescale_without_snapshot_invents_no_bounds():
+    """Legacy sessions without a definition snapshot fail nothing: absence of
+    bounds is not treated as a violation."""
+    legacy = deepcopy(_materialized_run_quality())
+    legacy.pop("definition_snapshot", None)
+
+    after = rescale_materialized_session(legacy, target_tss=10, parts={"run": 10})
+
+    assert after["materialization_status"] == "materialized"
+    assert after["failed_bounds"] == []
+
+
+def test_composite_run_leg_below_bounds_makes_parent_infeasible():
+    start = datetime(2026, 7, 13)
+    daily = [
+        (start + timedelta(days=index), 20.0, {"run": 5.0, "bike": 5.0, "swim": 10.0})
+        for index in range(7)
+    ]
+    daily[5] = (start + timedelta(days=5), 80.0, {"run": 25.0, "bike": 55.0, "swim": 0.0})
+    summary = [
+        {
+            "phase": "Build",
+            "weekly_tss": 200,
+            "day_roles": ["easy", "quality", "easy", "recovery", "easy", "long", "off"],
+            "day_focuses": ["Легкая"] * 5 + ["Длительная"] + ["Отдых"],
+        }
+    ]
+    brick = build_daily_session_templates(
+        daily,
+        summary,
+        "Триатлон",
+        "Олимпийка",
+        zone_snapshot={"ftp": 200, "lthr": 165},
+        brick_day_indices={5},
+    )[5]
+
+    after = rescale_materialized_session(
+        deepcopy(brick), target_tss=58.0, parts={"bike": 55.0, "run": 3.0}
+    )
+
+    legs = {leg["sport"]: leg for leg in after["legs"]}
+    assert legs["run"]["materialization_status"] == "infeasible"
+    assert "duration_below_minimum" in legs["run"]["failed_bounds"]
+    assert legs["bike"]["materialization_status"] == "materialized"
+    assert after["materialization_status"] == "infeasible"
 
 
 def test_weekly_rebalance_refreshes_persisted_prescription_and_identity():

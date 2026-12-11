@@ -1922,6 +1922,15 @@ def rescale_materialized_session(
                     # rewritten target.
                     new_leg_tss = round(effective_tss, 1)
                 leg["target_tss"] = new_leg_tss
+            else:
+                # Issue #796: non-bike legs get the same bounds recheck the
+                # bike branch performs via power evidence. A persisted
+                # snapshot without bounds (legacy) fails nothing.
+                failed = _failed_bounds_from_snapshot(
+                    leg.get("definition_snapshot"), new_minutes, new_leg_tss
+                )
+                leg["failed_bounds"] = failed
+                leg["materialization_status"] = "infeasible" if failed else "materialized"
             legs.append(leg)
         updated["legs"] = legs
         duration = sum(int(leg.get("duration_minutes") or 0) for leg in legs) + transition
@@ -1975,6 +1984,16 @@ def rescale_materialized_session(
             # overwrite that derived target with the requested budget — hiding
             # the discrepancy is exactly what the fail-closed path forbids.
             _apply_power_evidence_to_session(updated, requested_tss=target_tss)
+        else:
+            # Issue #796: recheck the persisted snapshot bounds after a
+            # proportional rescale, mirroring the bike branch. The definition
+            # snapshot is never rewritten to disguise a violation; a legacy
+            # session without bounds fails nothing.
+            failed = _failed_bounds_from_snapshot(
+                updated.get("definition_snapshot"), duration, target_tss
+            )
+            updated["failed_bounds"] = failed
+            updated["materialization_status"] = "infeasible" if failed else "materialized"
         updated["total_tss"] = round(
             float((updated.get("parameter_snapshot") or {}).get("target_tss") or target_tss),
             1,
