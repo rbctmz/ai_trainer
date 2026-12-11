@@ -197,7 +197,7 @@ ai_trainer_env/
 # Logs and temporary files
 *.log
 logs/
-output/transcribe/
+output/
 debug.log
 app.log
 garmin_debug.log
@@ -226,7 +226,6 @@ sleep_data_*.csv
 # Browser automation artifacts
 .playwright-cli/
 .playwright-mcp/
-output/playwright/
 
 # macOS specific
 .DS_Store
