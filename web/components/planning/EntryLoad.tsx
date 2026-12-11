@@ -92,8 +92,13 @@ export function EntryLoadSummary({ assessment, adjustments = [], onEdit, compact
   const heading = supported ? "Начальная нагрузка согласована с ограничениями" : assessment.status === "needs_baseline" ? "Нужны данные для начальной нагрузки" : assessment.status === "blocked" ? "План не укладывается в ограничения" : "Начальная нагрузка не проверена";
   const profile = assessment.profile;
   const retainedNotice = assessment.warnings.some(w => w.code === "entry_limits_retained") ? <p className="mt-2 text-sm text-ink-soft">Сохранены стартовые ограничения выбранного цикла; новая история показана отдельно.</p> : null;
+  const firstBlocker = assessment.blockers[0];
+  const firstBlockerText = firstBlocker
+    ? `${firstBlocker.sport ? `${ENTRY_SPORT_LABELS[firstBlocker.sport]}: ` : ""}${firstBlocker.date ? `${firstBlocker.date} · ` : ""}${reasonText[firstBlocker.code] ?? "Не удалось согласовать назначение. Проверьте сведения и ограничения, затем пересоберите план."}`
+    : "";
   const content = <section aria-label="Проверка начальной нагрузки" className={`mt-4 rounded-card border p-4 ${supported ? "border-surface-border bg-surface" : "border-tone-warning/40 bg-tone-warning/5"}`}>
     <h3 className="text-sm font-semibold text-ink">{heading}</h3>
+    {supported ? null : <p role="alert" className="sr-only">{firstBlockerText ? `${heading}: ${firstBlockerText}` : heading}</p>}
     {assessment.scope ? <p className="mt-1 text-sm text-ink-soft">Начальный период: {assessment.scope.start_date} — {assessment.scope.end_date}.</p> : null}
     <p className="mt-1 text-sm text-ink-soft">Проверка ограничений не оценивает медицинскую безопасность и достижение тренировочной цели.</p>
     {assessment.blockers.length ? <ul className="mt-3 space-y-2 text-sm text-ink">{assessment.blockers.map((reason, index) => <li key={index}>
@@ -125,6 +130,10 @@ export function EntryLoadSummary({ assessment, adjustments = [], onEdit, compact
     {onEdit ? <button type="button" onClick={onEdit} className="mt-3 rounded-lg border border-surface-border px-3 py-2 text-sm text-ink">Уточнить историю и ограничения</button> : null}
   </section>;
   // Only successful checks collapse. Refusals and unknown outcomes remain visible.
+  // #712: refusals carry a visually hidden alert paragraph next to the plain
+  // heading. The alert role announces on insertion (the component mounts with
+  // the refusal already populated), while the heading keeps its implicit role
+  // for outline navigation; supported previews render no alert at all.
   return compact && supported ? <div>
     {retainedNotice}
     <details className="mt-1 text-sm text-ink-soft">
