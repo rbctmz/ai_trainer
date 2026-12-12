@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { fetcher } from "@/lib/api";
 import { dataSourceLabel } from "@/lib/sourceLabels";
@@ -14,15 +14,29 @@ const METRIC_LABELS: Record<DailyMetricCoverage["key"], string> = {
   steps: "Шаги",
 };
 
-export function DataCoverageCard() {
+/**
+ * Coverage section of Settings (#876, moved from «Обзор»): the single full
+ * card behind /settings#coverage. The dashboard only links here — no summary
+ * and no coverage request there (prototype decision A, #873).
+ */
+export function CoverageSection() {
   const [days, setDays] = useState<30 | 90>(30);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const { data, error, isLoading } = useSWR<DataCoverageResponse>(`/api/sync/coverage?days=${days}`, fetcher);
 
+  // Anchor landing (#coverage): move focus to the section heading so keyboard
+  // users continue from the section, not from the top of the page.
+  useEffect(() => {
+    if (window.location.hash === "#coverage") {
+      headingRef.current?.focus({ preventScroll: true });
+    }
+  }, []);
+
   return (
-    <section className="rounded-card border border-surface-border bg-surface p-5 shadow-card">
+    <section id="coverage" aria-labelledby="coverage-heading" className="rounded-card border border-surface-border bg-surface p-5 shadow-card">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-ink">Покрытие данных</h2>
+          <h2 id="coverage-heading" ref={headingRef} tabIndex={-1} className="text-base font-semibold text-ink">Покрытие данных</h2>
           <p className="mt-1 text-xs text-ink-faint">
             Локальная инвентаризация Garmin Connect и Intervals.icu без обращения к провайдерам.
           </p>
