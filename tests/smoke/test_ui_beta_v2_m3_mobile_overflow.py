@@ -27,7 +27,11 @@ def test_nav_keeps_destinations_visible_on_mobile():
 
     assert "hidden" in source and "sm:inline" in source  # бренд прячется на телефоне
     assert "sm:px-3" in source  # компактные ссылки на mobile
-    assert "overflow-x-auto" in source  # страховочный локальный скролл навбара
+    # #873/#874: вместо локального скролла навбар перестраивается в два ряда
+    # ниже 720 px (прототип #873) — пункты назначения видны без прокрутки.
+    assert "max-[720px]:order-3" in source
+    assert "max-[720px]:basis-full" in source
+    assert "overflow-x-auto" not in source
 
 
 def test_planning_wide_tables_scroll_locally():
