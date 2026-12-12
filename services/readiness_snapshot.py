@@ -13,7 +13,7 @@ from typing import Any
 import pandas as pd
 
 from data.database import Database
-from models.load_metrics import canonical_activities_frame
+from models.load_metrics import canonical_activities_frame, saved_load_for_display
 from models.readiness import (
     FACTOR_WEIGHTS,
     INTERVENTION_BLOCKED_NO_ELIGIBLE,
@@ -58,6 +58,7 @@ def _build_measured_readiness_snapshot(
     stale_after_days: int = 2,
     as_of: date | None = None,
     observed_at_utc: datetime | None = None,
+    load_revision: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build the canonical JSON-safe readiness fact without look-ahead."""
     anchor = as_of or athlete_local_date()
@@ -72,7 +73,7 @@ def _build_measured_readiness_snapshot(
         hrv_df = _bounded(db.get_hrv_data(36500), anchor)
         health_df = _bounded(db.get_daily_health(36500), anchor)
         training_df = _bounded(db.get_training_status_history(36500), anchor)
-        activity_rows = canonical_activities_frame(db, anchor)
+        activity_rows = canonical_activities_frame(db, anchor) if load_revision is None else None
         activities_df = _bounded(activity_rows, anchor)
     except Exception:
         return _unknown_snapshot(
@@ -89,6 +90,7 @@ def _build_measured_readiness_snapshot(
         activities_df,
         today=anchor,
         max_value_age_days=None,
+        load_revision=load_revision,
     )
     score = result["score"]
     if score is None:
@@ -122,7 +124,7 @@ def _build_measured_readiness_snapshot(
             "hrv": _latest_date(hrv_df),
             "daily_health": _latest_date(health_df),
             "training_status": _latest_date(training_df),
-            "activities": _latest_date(activities_df),
+            "activities": load_revision["data_through"] if load_revision else _latest_date(activities_df),
         },
         "metric_sources": {
             "sleep": _latest_metric_source(
@@ -384,14 +386,20 @@ def project_persisted_readiness_snapshot(row: dict[str, Any]) -> dict[str, Any]:
 def build_readiness_snapshot(
     db: Database, *, stale_after_days: int = 2, as_of: date | None = None,
     observed_at_utc: datetime | None = None,
+    prefer_persisted_load: bool = False,
 ) -> dict[str, Any]:
-    """Attach independent self-reports without changing measured readiness."""
+    """Read current measurements. Only product readers opt into saved load.
+
+    A new post-sync capture and historical analytics must always measure
+    the underlying activities, never recursively copy a previous capture.
+    """
     from services.subjective_wellness import build_subjective_wellness
 
     anchor = as_of or athlete_local_date()
     result = _build_measured_readiness_snapshot(
         db, stale_after_days=stale_after_days, as_of=anchor,
         observed_at_utc=observed_at_utc,
+        load_revision=saved_load_for_display(db, anchor) if prefer_persisted_load else None,
     )
     result["subjective_wellness"] = build_subjective_wellness(db, as_of=anchor)
     return result

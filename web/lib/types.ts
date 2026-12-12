@@ -108,7 +108,22 @@ export interface SubjectiveWellness {
   }[];
 }
 
+export interface ReadinessLoad {
+  ctl: number | null;
+  atl: number | null;
+  tsb: number | null;
+  window_days: number;
+  as_of?: string;
+  source?: "persisted" | "live";
+  snapshot_id?: number;
+  revision?: number;
+  capture_mode?: "prospective";
+  observed_at_utc?: string;
+  data_through?: string | null;
+}
+
 export interface ReadinessSnapshot {
+  tsb?: ReadinessLoad | null;
   subjective_wellness?: SubjectiveWellness;
   score: number | null;
   status: ReadinessSnapshotStatus | string;
@@ -498,6 +513,18 @@ export type CoachEvent =
       type: "meta";
       cycle_context?: CycleContext;
       chat_id: string;
+      load_metrics?: {
+        ctl?: number | null;
+        atl?: number | null;
+        tsb?: number | null;
+        metrics_window_days?: number | null;
+        as_of_date?: string | null;
+        source?: "persisted" | "live";
+        snapshot_id?: number;
+        revision?: number;
+        capture_mode?: "prospective";
+        observed_at_utc?: string;
+      };
       readiness_snapshot?: ReadinessSnapshot;
       readiness_conflicts?: Record<string, unknown>;
       recovery_replan?: Record<string, unknown>;
@@ -1017,13 +1044,6 @@ export interface PlanningLoadMetrics {
 }
 
 export interface PlanningReadinessSnapshot extends ReadinessSnapshot {
-  tsb?: {
-    ctl: number | null;
-    atl: number | null;
-    tsb: number | null;
-    as_of?: string;
-    window_days?: number;
-  };
   id?: number;
   revision?: number;
   capture_mode?: string;
@@ -2486,7 +2506,7 @@ export interface TodayReadiness {
   drivers: TodayReadinessDriver[];
   factors: ReadinessSnapshotFactor[];
   missing_inputs?: string[];
-  tsb: { ctl: number | null; atl: number | null; tsb: number | null; window_days: number } | null;
+  tsb: ReadinessLoad | null;
   stale: boolean;
   reason: string | null;
   /** Server-owned freshness verdict: the UI renders it, never recomputes it. */

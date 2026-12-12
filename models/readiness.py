@@ -130,6 +130,7 @@ def compute_readiness_today(
     *,
     today: date | None = None,
     max_value_age_days: int | None = STALE_AFTER_DAYS,
+    load_revision: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """max_value_age_days=None разрешает сколь угодно старые значения:
     потребитель (например, readiness_snapshot) сам помечает результат stale
@@ -181,9 +182,9 @@ def compute_readiness_today(
     if garmin_factor:
         factors.append(garmin_factor)
 
-    tsb_payload = _tsb_metrics(activities_df, anchor)
+    tsb_payload = load_revision or _tsb_metrics(activities_df, anchor)
     if tsb_payload is not None:
-        factors.append(_tsb_factor(tsb_payload))
+        factors.append(_tsb_factor(tsb_payload, anchor))
 
     if not factors:
         return _empty_result()
@@ -496,13 +497,15 @@ def _provenance_fields(
     }
 
 
-def _derived_state_provenance(as_of: str | None) -> dict[str, Any]:
-    """Provenance производного состояния нагрузки (TSB): дата = anchor."""
+def _derived_state_provenance(as_of: str | None, anchor: date) -> dict[str, Any]:
+    """Вчерашняя сохранённая нагрузка не является сегодняшним наблюдением."""
+    age = (anchor - date.fromisoformat(as_of)).days if as_of else None
+    status = _observation_status(verified=age is not None, age_days=age)
     return {
         "observation_as_of": as_of,
-        "age_days": 0,
-        "observation_status": OBSERVATION_CONFIRMED_TODAY,
-        "intervention_eligible": True,
+        "age_days": age,
+        "observation_status": status,
+        "intervention_eligible": status == OBSERVATION_CONFIRMED_TODAY,
         "evidence_kind": EVIDENCE_KIND_DERIVED_STATE,
     }
 
@@ -752,7 +755,7 @@ def _tsb_metrics(activities_df: pd.DataFrame | None, anchor: date) -> dict[str, 
     return compute_load_metrics(activities_df, anchor)
 
 
-def _tsb_factor(tsb_payload: dict[str, Any]) -> dict[str, Any]:
+def _tsb_factor(tsb_payload: dict[str, Any], anchor: date) -> dict[str, Any]:
     tsb = float(tsb_payload["tsb"])
     if tsb > 5:
         note = "свежесть"
@@ -774,7 +777,7 @@ def _tsb_factor(tsb_payload: dict[str, Any]) -> dict[str, Any]:
         "deviation": None,
         "evidence": f"TSB {tsb:+.1f} ({note})",
         "source": "activities.tss → Banister",
-        "stale_input": False,
+        "stale_input": tsb_payload.get("as_of") != anchor.isoformat(),
         "as_of": tsb_payload.get("as_of"),
-        **_derived_state_provenance(tsb_payload.get("as_of")),
+        **_derived_state_provenance(tsb_payload.get("as_of"), anchor),
     }

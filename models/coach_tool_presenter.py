@@ -350,7 +350,7 @@ def format_tool_result(tool_name: str, data: Any) -> str:
         tsb_emoji = "🟢" if data["tsb"] > 5 else "🟡" if data["tsb"] > -10 else "🟠" if data["tsb"] > -25 else "🔴"
 
         return f"""
-## 📊 Текущие метрики производительности
+## 📊 Метрики производительности{(" на " + data["computed_for"]) if data.get("computed_for") else ""}
 
 ### 🎯 Модель Банистера:
 • **CTL** (хроническая нагрузка): **{data['ctl']:.1f}** 📈

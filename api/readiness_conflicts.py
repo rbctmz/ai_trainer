@@ -18,7 +18,8 @@ from models.swim_calendar import calendar_assignments
 from api.planning_service import get_active_plan
 from data.database import Database
 from utils.athlete_time import athlete_local_date
-from models.readiness import LOAD_METRICS_WINDOW_DAYS, compute_readiness_today
+from models.load_metrics import canonical_activities_frame, saved_load_for_display
+from models.readiness import compute_readiness_today
 from services.readiness_snapshot import build_readiness_freshness
 from models.readiness_conflicts import (
     DEFAULT_HORIZON_DAYS,
@@ -42,12 +43,13 @@ def build_readiness_conflict_report(
 ) -> dict[str, Any]:
     today = today or athlete_local_date()
 
+    revision = saved_load_for_display(db, today)
     try:
         sleep_df = db.get_sleep_data(36500)
         hrv_df = db.get_hrv_data(36500)
         health_df = db.get_daily_health(36500)
         training_df = db.get_training_status_history(36500)
-        activities_df = db.get_activities(LOAD_METRICS_WINDOW_DAYS)
+        activities_df = None if revision else canonical_activities_frame(db, today)
     except Exception:
         sleep_df = hrv_df = health_df = training_df = activities_df = None
 
@@ -58,7 +60,11 @@ def build_readiness_conflict_report(
         training_df,
         activities_df,
         today=today,
+        load_revision=revision,
     )
+    if revision:
+        # The report selects today's sessions even when the TSB observation is older.
+        readiness["as_of_date"] = today.isoformat()
     # Свежесть как часть evidence: гейт и его отчёт должны объяснять, какие
     # факторы обосновали вмешательство (issue #557, review P2).
     readiness["freshness"] = build_readiness_freshness(readiness, anchor=today)

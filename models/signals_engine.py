@@ -207,6 +207,9 @@ def _readiness_signal(
     training_status: Any = None,
     activities_df: pd.DataFrame | None = None,
     health_df: pd.DataFrame | None = None,
+    *,
+    as_of: date | None = None,
+    load_revision: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     # Единая точка расчёта готовности (issue #139): Garmin readiness — один из
     # факторов fusion, а не override; личные базлайны и TSB внутри модели.
@@ -219,6 +222,8 @@ def _readiness_signal(
         _training_status_frame(training_status),
         activities_df,
         max_value_age_days=None,
+        today=as_of,
+        load_revision=load_revision,
     )
     value = fused["score"]
     source = "fusion" if value is not None else "none"
@@ -494,6 +499,7 @@ def assemble_signals(
     metrics_activities_df: pd.DataFrame | None = None,
     acwr_activities_df: pd.DataFrame | None = None,
     acwr_as_of: date | None = None,
+    load_revision: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Assemble normalized load/recovery/readiness signals.
 
@@ -527,7 +533,7 @@ def assemble_signals(
         if metrics_activities_df is not None
         else load_activities
     )
-    metrics = training_load_metrics(metrics_frame, as_of=as_of)
+    metrics = load_revision or training_load_metrics(metrics_frame, as_of=as_of)
     acwr_frame = acwr_activities_df if acwr_activities_df is not None else activities_df
     acwr_load = _sanitize_load_frame(
         _without_multisport_envelopes(_frame_or_empty(acwr_frame))
@@ -553,6 +559,8 @@ def assemble_signals(
         status_frame,
         load_activities,
         health_df,
+        as_of=as_of if load_revision else None,
+        load_revision=load_revision,
     )
     critical_status, critical_action, recommendations = _recommendations_for_signals(load, hrv)
     state = _state_signal(load, readiness, critical_status)

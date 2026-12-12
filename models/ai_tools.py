@@ -19,7 +19,7 @@ from models.planning_checkpoints import (
     restore_goal_plan_from_checkpoint,
 )
 from models.coach_constraints import normalize_constraint_sport
-from models.load_metrics import canonical_activities_frame
+from models.load_metrics import canonical_activities_frame, compute_load_metrics, saved_load_for_display
 from models.readiness import LOAD_METRICS_WINDOW_DAYS as COACH_LOAD_METRICS_WINDOW_DAYS
 from models.readiness import compute_readiness_today
 from models.signals_engine import assemble_signals
@@ -942,6 +942,22 @@ class AITools:
             "avg_heart_rate": float(df["avg_hr"].mean()) if "avg_hr" in df.columns and not df["avg_hr"].isna().all() else 0
         }
     
+    def _today_context(self) -> dict[str, Any] | None:
+        context = getattr(self, "today_decision_context", None)
+        if not isinstance(context, dict):
+            return None
+        try:
+            anchor = date.fromisoformat(context.get("date")).isoformat()
+        except (TypeError, ValueError):
+            return None
+        readiness = context.get("readiness")
+        story = context.get("story")
+        if (isinstance(readiness, dict)
+                and readiness.get("as_of_date") == anchor
+                and isinstance(story, dict) and story.get("date") == anchor):
+            return context
+        return None
+
     def get_performance_metrics(self, days: int = 30) -> Dict[str, Any]:
         """Получить метрики производительности (CTL/ATL/TSB).
 
@@ -951,24 +967,29 @@ class AITools:
         """
         report_days = max(1, int(days or 30))
         metrics_window_days = COACH_LOAD_METRICS_WINDOW_DAYS
-        today = athlete_local_date()
+        context = self._today_context()
+        today = date.fromisoformat(context["date"]) if context else athlete_local_date()
         report_df = _bounded_to_date(self.db.get_activities(report_days), today)
+        # One Coach turn keeps the revision already published in its meta event.
+        revision = (context["readiness"].get("tsb") if context
+                    else saved_load_for_display(self.db, today))
+        if not isinstance(revision, dict) or revision.get("tsb") is None:
+            revision = None
         # Issue #731: каноническое окно/ряд — как в readiness снапшоте, иначе
         # метрики коуча расходятся с «Обзором» и «Планом».
         metrics_df = canonical_activities_frame(self.db, today)
 
-        if metrics_df.empty:
+        if revision is None:
+            revision = compute_load_metrics(metrics_df, today)
+        if revision is None:
             return {
                 "message": "Нет данных для расчета метрик производительности",
                 "data_through": None,
                 "computed_for": today.isoformat(),
             }
 
-        # Issue #231: anchor CTL/ATL/TSB to today so a rest morning shows the
-        # fresh "today" TSB (matching the canonical readiness sidebar), not a
-        # value frozen at the last activity date (second instance of #139).
-        # Issue #577: "today" is the athlete calendar day, not the host clock.
-        signals = assemble_signals(activities_df=metrics_df, as_of=today)
+        # Keep the readiness evidence on the same load and athlete day.
+        signals = assemble_signals(activities_df=metrics_df, as_of=today, load_revision=revision)
         load = signals["load"]
         tss_data = []
 
@@ -982,8 +1003,9 @@ class AITools:
         ctl = float(load["ctl"])
         atl = float(load["atl"])
         tsb = float(load["tsb"])
-        data_through = _latest_date_iso(metrics_df)
-        computed_for = today.isoformat()
+        saved = revision if revision and revision.get("source") == "persisted" else None
+        data_through = saved.get("data_through") if saved else _latest_date_iso(metrics_df)
+        computed_for = saved["as_of"] if saved else today.isoformat()
 
         return {
             "ctl": ctl,
@@ -991,8 +1013,10 @@ class AITools:
             "tsb": tsb,
             "report_period_days": report_days,
             "metrics_window_days": metrics_window_days,
-            # data_through = last activity date; computed_for = today (the
-            # anchor). The model must never read data_through as "today" (#231).
+            # Report/trend rows are independent from the selected load date.
+            "source": "persisted" if saved else "live",
+            **({key: saved[key] for key in ("snapshot_id", "revision", "observed_at_utc", "capture_mode")}
+               if saved else {}),
             "data_through": data_through,
             "computed_for": computed_for,
             "as_of_date": computed_for,
@@ -1011,25 +1035,15 @@ class AITools:
         """
         from services.subjective_wellness import build_subjective_wellness
 
-        context = getattr(self, "today_decision_context", None)
-        if isinstance(context, dict):
-            anchor = str(context.get("date") or "")[:10]
-            readiness = context.get("readiness")
-            story = context.get("story")
-            if (
-                len(anchor) == 10
-                and isinstance(readiness, dict)
-                and readiness.get("as_of_date") == anchor
-                and isinstance(story, dict)
-                and story.get("date") == anchor
-            ):
-                return {
-                    "success": True,
-                    "computed_for": anchor,
-                    "readiness": readiness,
-                    "subjective_wellness": readiness.get("subjective_wellness"),
-                    "decision_story": story,
-                }
+        context = self._today_context()
+        if context:
+            return {
+                "success": True,
+                "computed_for": context["date"],
+                "readiness": context["readiness"],
+                "subjective_wellness": context["readiness"].get("subjective_wellness"),
+                "decision_story": context["story"],
+            }
 
         # Issue #577: the readiness anchor is the athlete calendar day, so this
         # tool and the canonical snapshot share one date around host midnight.
@@ -1042,7 +1056,8 @@ class AITools:
             training_df = _bounded_to_date(
                 self.db.get_training_status_history(36500), today
             )
-            activities_df = canonical_activities_frame(self.db, today)
+            revision = saved_load_for_display(self.db, today)
+            activities_df = None if revision else canonical_activities_frame(self.db, today)
         except Exception as exc:
             result = {
                 "success": True, "computed_for": today.isoformat(),
@@ -1053,7 +1068,8 @@ class AITools:
             return result
 
         snapshot = compute_readiness_today(
-            sleep_df, hrv_df, health_df, training_df, activities_df, today=today
+            sleep_df, hrv_df, health_df, training_df, activities_df, today=today,
+            load_revision=revision,
         )
         if not snapshot:
             result = {

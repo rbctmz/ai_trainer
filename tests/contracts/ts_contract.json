@@ -1,7 +1,7 @@
 {
   "meta": {
     "source": "web/lib/types.ts",
-    "source_sha256": "4cb9cd27165c5025229c0168cf64884c8ec0acb2f3637d78dea6f4341ddbb454",
+    "source_sha256": "0ee5c32b5b024e1174f232be36618c48689da22cc1d736431c7ea15c80cc5718",
     "registry": "tests/contracts/registry.json",
     "registry_sha256": "42d66d112653f66e3121912ccc1ebc55d2e51758251cb3108ac227528539cb2e"
   },
@@ -25811,102 +25811,14 @@
           "optional": true,
           "spec": {
             "kinds": [
+              "null",
               "object"
             ],
             "literals": [],
             "widened": false,
             "items": null,
-            "fields": {
-              "as_of": {
-                "optional": true,
-                "spec": {
-                  "kinds": [
-                    "string"
-                  ],
-                  "literals": [],
-                  "widened": false,
-                  "items": null,
-                  "fields": null,
-                  "ref": null,
-                  "wildcard": false,
-                  "variants": null,
-                  "record_values": null,
-                  "array_length": null
-                }
-              },
-              "atl": {
-                "optional": false,
-                "spec": {
-                  "kinds": [
-                    "null",
-                    "number"
-                  ],
-                  "literals": [],
-                  "widened": false,
-                  "items": null,
-                  "fields": null,
-                  "ref": null,
-                  "wildcard": false,
-                  "variants": null,
-                  "record_values": null,
-                  "array_length": null
-                }
-              },
-              "ctl": {
-                "optional": false,
-                "spec": {
-                  "kinds": [
-                    "null",
-                    "number"
-                  ],
-                  "literals": [],
-                  "widened": false,
-                  "items": null,
-                  "fields": null,
-                  "ref": null,
-                  "wildcard": false,
-                  "variants": null,
-                  "record_values": null,
-                  "array_length": null
-                }
-              },
-              "tsb": {
-                "optional": false,
-                "spec": {
-                  "kinds": [
-                    "null",
-                    "number"
-                  ],
-                  "literals": [],
-                  "widened": false,
-                  "items": null,
-                  "fields": null,
-                  "ref": null,
-                  "wildcard": false,
-                  "variants": null,
-                  "record_values": null,
-                  "array_length": null
-                }
-              },
-              "window_days": {
-                "optional": true,
-                "spec": {
-                  "kinds": [
-                    "number"
-                  ],
-                  "literals": [],
-                  "widened": false,
-                  "items": null,
-                  "fields": null,
-                  "ref": null,
-                  "wildcard": false,
-                  "variants": null,
-                  "record_values": null,
-                  "array_length": null
-                }
-              }
-            },
-            "ref": null,
+            "fields": null,
+            "ref": "ReadinessLoad",
             "wildcard": false,
             "variants": null,
             "record_values": null,
@@ -27739,6 +27651,217 @@
       "record_values": null,
       "array_length": null
     },
+    "ReadinessLoad": {
+      "kinds": [
+        "object"
+      ],
+      "literals": [],
+      "widened": false,
+      "items": null,
+      "fields": {
+        "as_of": {
+          "optional": true,
+          "spec": {
+            "kinds": [
+              "string"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "atl": {
+          "optional": false,
+          "spec": {
+            "kinds": [
+              "null",
+              "number"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "capture_mode": {
+          "optional": true,
+          "spec": {
+            "kinds": [
+              "string"
+            ],
+            "literals": [
+              "prospective"
+            ],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "ctl": {
+          "optional": false,
+          "spec": {
+            "kinds": [
+              "null",
+              "number"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "data_through": {
+          "optional": true,
+          "spec": {
+            "kinds": [
+              "null",
+              "string"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "observed_at_utc": {
+          "optional": true,
+          "spec": {
+            "kinds": [
+              "string"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "revision": {
+          "optional": true,
+          "spec": {
+            "kinds": [
+              "number"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "snapshot_id": {
+          "optional": true,
+          "spec": {
+            "kinds": [
+              "number"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "source": {
+          "optional": true,
+          "spec": {
+            "kinds": [
+              "string"
+            ],
+            "literals": [
+              "live",
+              "persisted"
+            ],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "tsb": {
+          "optional": false,
+          "spec": {
+            "kinds": [
+              "null",
+              "number"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "window_days": {
+          "optional": false,
+          "spec": {
+            "kinds": [
+              "number"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        }
+      },
+      "ref": null,
+      "wildcard": false,
+      "variants": null,
+      "record_values": null,
+      "array_length": null
+    },
     "ReadinessObservationStatus": {
       "kinds": [
         "string"
@@ -28097,6 +28220,24 @@
             "items": null,
             "fields": null,
             "ref": "SubjectiveWellness",
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "tsb": {
+          "optional": true,
+          "spec": {
+            "kinds": [
+              "null",
+              "object"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": "ReadinessLoad",
             "wildcard": false,
             "variants": null,
             "record_values": null,
@@ -47184,80 +47325,8 @@
             "literals": [],
             "widened": false,
             "items": null,
-            "fields": {
-              "atl": {
-                "optional": false,
-                "spec": {
-                  "kinds": [
-                    "null",
-                    "number"
-                  ],
-                  "literals": [],
-                  "widened": false,
-                  "items": null,
-                  "fields": null,
-                  "ref": null,
-                  "wildcard": false,
-                  "variants": null,
-                  "record_values": null,
-                  "array_length": null
-                }
-              },
-              "ctl": {
-                "optional": false,
-                "spec": {
-                  "kinds": [
-                    "null",
-                    "number"
-                  ],
-                  "literals": [],
-                  "widened": false,
-                  "items": null,
-                  "fields": null,
-                  "ref": null,
-                  "wildcard": false,
-                  "variants": null,
-                  "record_values": null,
-                  "array_length": null
-                }
-              },
-              "tsb": {
-                "optional": false,
-                "spec": {
-                  "kinds": [
-                    "null",
-                    "number"
-                  ],
-                  "literals": [],
-                  "widened": false,
-                  "items": null,
-                  "fields": null,
-                  "ref": null,
-                  "wildcard": false,
-                  "variants": null,
-                  "record_values": null,
-                  "array_length": null
-                }
-              },
-              "window_days": {
-                "optional": false,
-                "spec": {
-                  "kinds": [
-                    "number"
-                  ],
-                  "literals": [],
-                  "widened": false,
-                  "items": null,
-                  "fields": null,
-                  "ref": null,
-                  "wildcard": false,
-                  "variants": null,
-                  "record_values": null,
-                  "array_length": null
-                }
-              }
-            },
-            "ref": null,
+            "fields": null,
+            "ref": "ReadinessLoad",
             "wildcard": false,
             "variants": null,
             "record_values": null,
