@@ -1498,3 +1498,72 @@ the new contract and passed both browser widths using intercepted test data.
 The [post-merge CI run](https://github.com/rbctmz/ai_trainer/actions/runs/48886236076)
 passed 4,839 Python tests with 21 skips and all 183 Playwright cases.
 Escaped defects remain under observation.
+
+## Class B Post-Merge Record — PR #879 / issue #875 (2026-12-12)
+
+[PR #879](https://github.com/rbctmz/ai_trainer/pull/879) merged as `cd6f1b7` at
+21:17:08 UTC. PR cycle time was 1h 01m 11s. Calendar lead time for
+[#875](https://github.com/rbctmz/ai_trainer/issues/875) was 9h 58m 34s. GitHub
+closed the issue manually after merge because the PR body used `Refs`.
+
+The change moved backup diagnostics off every page (variant A of #873): the
+layout renders one compact warning/status line naming every cause, while full
+local/cloud cards and the single bounded retry live in `/settings#backups`
+behind one shared status provider (one SWR subscription set, one
+`backup-status-changed` listener, one retry owner).
+
+One native Codex review of `b20f5a7` found one P2: the new Settings copy
+claimed retry only verifies an existing copy, but tracing
+`/api/backup/check` → `SnapshotRuntime.check('manual_retry')` →
+`automatic_snapshots._run` showed it copies the current database, publishes a
+new snapshot when the generation differs, and runs retention cleanup. Fixed
+in `d2f2e83` by describing the actual behavior; a verification round on
+`d2f2e83` was clean.
+[Native review](https://github.com/rbctmz/ai_trainer/pull/879#issuecomment-7659478544)
+
+**Observed:** the first Web E2E attempt failed on
+`test_source_capture_and_reload_precede_any_ai_work` with `KeyError:
+'source_text'` and no HTTP errors in the preserved diagnostics — the same
+timing flake seen on docs-only PR #868. A rerun on the unchanged head passed.
+The flake is tracked separately in [#880](https://github.com/rbctmz/ai_trainer/issues/880).
+
+**Inferred:** the failure is a test-side race (capture event not yet delivered
+when asserted), not a product regression from this diff. **Verified by:** the
+green rerun on the same SHA and diagnostics showing all API responses 200.
+Final CI was green (Contributor-safe, Web E2E, Docker API, contract, secret
+scan, link).
+
+Escaped defects: none observed as of 2026-12-12; the observation remains open.
+
+## Class B Post-Merge Record — PR #878 / issue #876 (2026-12-12)
+
+[PR #878](https://github.com/rbctmz/ai_trainer/pull/878) merged as `896a684` at
+21:52:03 UTC. PR cycle time was 1h 36m 13s. Calendar lead time for
+[#876](https://github.com/rbctmz/ai_trainer/issues/876) was 10h 33m 28s.
+GitHub closed the issue manually after merge because the PR body used `Refs`.
+
+Implementation ran in a separate worktree via a delegated agent while #879 was
+built in the main checkout. The change moves data coverage to
+`/settings#coverage` (variant A: link from «Обзор» only, no summary and no
+coverage request on the dashboard) and was rebased onto #879 with the single
+`settings/page.tsx` conflict resolved by composing all three sections.
+
+Three native Codex rounds were used: clean on `3eca8ab`, clean on the rebased
+`47b8853`, and clean on `6e9d8a9` after the test fix below; the merged used the
+documented review-budget exception (3/2) with owner acceptance.
+[Native review](https://github.com/rbctmz/ai_trainer/pull/878#issuecomment-7660373560)
+
+**Observed:** the first Contributor-safe run on the rebased head failed
+`test_dashboard_summary_contract_with_data` with `assert 'Вс' == 'Сб'`: the
+server (athlete timezone Europe/Moscow) already reported Sunday while the UTC
+runner still expected Saturday from naive `datetime.now()`. The reproduction
+window is 21:00–00:00 UTC.
+
+**Inferred:** a runner-timezone assumption in the test, pre-existing and
+unrelated to the coverage move. **Verified by:** the test now computes the
+expected weekday in `Settings.ATHLETE_TIMEZONE` and passed locally inside the
+window (21:34 UTC = 00:34 MSK) and in final CI (Contributor-safe, Web E2E,
+Docker API, contract, secret scan, link).
+
+Escaped defects: none observed as of 2026-12-12; the observation remains open.
+The parent #873 remains open for the integrative acceptance pass.
