@@ -1,4 +1,6 @@
-"""Synthetic cloud/local facts stay separate; browser never starts a transfer."""
+"""Synthetic cloud/local facts stay separate (#875): compact strip on working
+pages, full read-only cards only in Настройки; browser never starts a transfer."""
+
 import json
 from pathlib import Path
 
@@ -9,6 +11,7 @@ from tests.e2e.test_backup_status_ui import payload as local_payload
 
 pytestmark = pytest.mark.e2e
 ROOT = Path(__file__).resolve().parents[2]
+EVIDENCE = ROOT / 'docs/design/evidence/issue-873'
 
 
 def payload(state, warning=None):
@@ -21,18 +24,18 @@ def payload(state, warning=None):
             'drill_warning': warning}
 
 
-@pytest.mark.parametrize('state,warning,expected', [
-    ('disabled', None, 'Облачные резервные копии выключены.'),
-    ('unknown', 'cloud_drill_due', 'Состояние облачной копии неизвестно.'),
-    ('ready', None, 'Облачная копия проверена.'),
-    ('stale', None, 'Облачная копия устарела.'),
-    ('degraded', None, 'Облачную копию не удалось обновить.'),
-    ('ready', 'cloud_drill_due', 'Пора проверить восстановление из облака.'),
-    ('ready', 'cloud_drill_failed', 'Проверка восстановления из облака не завершена.'),
-    ('error', None, 'Состояние облачной копии неизвестно.'),
+@pytest.mark.parametrize('state,warning,strip_expected,card_expected', [
+    ('disabled', None, 'облачная выключена', 'Облачные резервные копии выключены.'),
+    ('unknown', 'cloud_drill_due', 'Состояние облачной копии неизвестно', 'Состояние облачной копии неизвестно.'),
+    ('ready', None, 'облачная проверена', 'Облачная копия проверена.'),
+    ('stale', None, 'Облако устарело', 'Облачная копия устарела.'),
+    ('degraded', None, 'Облачную копию не удалось обновить', 'Облачную копию не удалось обновить.'),
+    ('ready', 'cloud_drill_due', 'Пора проверить восстановление из облака', 'Пора проверить восстановление из облака.'),
+    ('ready', 'cloud_drill_failed', 'Проверка восстановления не завершена', 'Проверка восстановления из облака не завершена.'),
+    ('error', None, 'Состояние облачной копии неизвестно', 'Состояние облачной копии неизвестно.'),
 ])
 @pytest.mark.parametrize('width,theme', [(1280, 'light'), (390, 'light'), (1280, 'dark'), (390, 'dark')])
-def test_cloud_status_is_read_only_and_separate(web_stack, state, warning, expected, width, theme):
+def test_cloud_status_is_read_only_and_separate(web_stack, state, warning, strip_expected, card_expected, width, theme):
     page = web_stack.page
     requests = []
     def cloud_status(route):
@@ -46,9 +49,17 @@ def test_cloud_status_is_read_only_and_separate(web_stack, state, warning, expec
     page.set_viewport_size({'width': width, 'height': 900})
     page.add_init_script(f"localStorage.setItem('theme', '{theme}');")
     try:
+        # Рабочий экран: компактная строка, полных карточек нет.
         page.goto(web_stack.web_base + '/today')
+        strip = page.get_by_test_id('backup-status-strip')
+        expect(strip).to_contain_text(strip_expected)
+        expect(page.get_by_test_id('cloud-backup-status')).to_have_count(0)
+        expect(page.get_by_test_id('backup-status')).to_have_count(0)
+        # Полные сведения — только в Настройках.
+        strip.click()
         banner = page.get_by_test_id('cloud-backup-status')
-        expect(banner).to_contain_text(expected)
+        expect(banner).to_be_visible()
+        expect(banner).to_contain_text(card_expected)
         expect(page.get_by_test_id('backup-status')).to_contain_text('Резервная копия проверена.')
         if state in {'ready', 'stale', 'degraded'}:
             for label in ('Локальные данные проверены:', 'Чтение из облака проверено:', 'Восстановление проверено:'):
@@ -60,9 +71,8 @@ def test_cloud_status_is_read_only_and_separate(web_stack, state, warning, expec
         assert 'cloud_' not in banner.inner_text() and '/private/' not in banner.inner_text()
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
         if state == 'stale' or warning == 'cloud_drill_failed':
-            evidence = ROOT / 'docs/design/evidence/issue-757'
-            evidence.mkdir(parents=True, exist_ok=True)
-            banner.screenshot(path=str(evidence / f'cloud-{state}-{warning or "none"}-{width}-{theme}.png'))
+            EVIDENCE.mkdir(parents=True, exist_ok=True)
+            banner.screenshot(path=str(EVIDENCE / f'cloud-{state}-{warning or "none"}-{width}-{theme}.png'))
     finally:
         page.unroute('**/api/backup/cloud/status*', cloud_status)
         page.unroute('**/api/backup/status*', local_status)

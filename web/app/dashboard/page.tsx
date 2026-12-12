@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import useSWR from "swr";
 import { fetcher, isDemo, postJSON, setDemo } from "@/lib/api";
@@ -16,7 +17,6 @@ import { SleepWidget } from "@/components/dashboard/SleepWidget";
 import { RaceProjection } from "@/components/dashboard/RaceProjection";
 import { AthleteProfileCard } from "@/components/dashboard/AthleteProfileCard";
 import { SyncControl } from "@/components/sync/SyncControl";
-import { DataCoverageCard } from "@/components/sync/DataCoverageCard";
 
 export default function DashboardPage() {
   const { data, error, isLoading, mutate } = useSWR<DashboardResponse>(
@@ -56,7 +56,15 @@ export default function DashboardPage() {
 
       <ActivitiesWidget />
 
-      <DataCoverageCard />
+      {/* Покрытие переехало в Настройки (#876): отсюда только ссылка, без
+          сводки и без запроса покрытия на «Обзоре». Доступна и при пустой базе. */}
+      <Link
+        href="/settings#coverage"
+        className="flex items-center justify-between gap-3 rounded-card border border-surface-border bg-surface px-4 py-3 text-sm font-medium text-ink shadow-card transition hover:bg-surface-muted"
+      >
+        <span>Покрытие данных</span>
+        <span aria-hidden="true" className="text-ink-faint">→</span>
+      </Link>
 
       {isLoading ? <SkeletonState /> : null}
 
