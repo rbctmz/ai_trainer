@@ -1470,3 +1470,31 @@ full CI on the final head was green (Contributor-safe, Web E2E, Docker API,
 contract, secret scan, link).
 
 Escaped defects: none observed as of 2026-12-11; the observation remains open.
+
+## Class A post-merge record for PR #869 and issue #792 (2026-12-12 MSK)
+
+[PR #869](https://github.com/rbctmz/ai_trainer/pull/869) merged as `33c8645`
+at 2026-12-11 22:09:19 UTC. The PR cycle took 16m 10s. Calendar time from
+opening [#792](https://github.com/rbctmz/ai_trainer/issues/792) to this partial
+delivery was 13d 11h 23m 4s. The issue remains open for owner acceptance.
+
+[One independent review](https://github.com/rbctmz/ai_trainer/pull/869#issuecomment-7636430067)
+covered `48c1a89` with zero findings and zero open threads. No review-driven
+changes or follow-up P2s. The [PR CI run](https://github.com/rbctmz/ai_trainer/actions/runs/48883657023)
+passed without a rerun. Local checks passed 4,844 tests with 16 skips and
+60 targeted browser cases. Active work and agent wait time were not captured.
+
+**Observed** — two browser scenarios received 404 after local midnight when
+saving feedback. **Inferred** — the server compared the athlete's date with
+the UTC date. **Verified by** — a fixed-clock test replicated the refusal.
+The corrected flow still rejects feedback before the actual end and accepts
+both submission and correction afterwards.
+
+**Observed** — [label-triggered readiness](https://github.com/rbctmz/ai_trainer/actions/runs/48885970676)
+ended with `startup_failure`. **Inferred** — readiness had not been recomputed.
+**Verified by** — the [targeted dispatch](https://github.com/rbctmz/ai_trainer/actions/runs/48886121161)
+reported ready on the reviewed head. The running local application served
+the new contract and passed both browser widths using intercepted test data.
+The [post-merge CI run](https://github.com/rbctmz/ai_trainer/actions/runs/48886236076)
+passed 4,839 Python tests with 21 skips and all 183 Playwright cases.
+Escaped defects remain under observation.
