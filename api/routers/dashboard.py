@@ -42,7 +42,9 @@ def dashboard_summary(
     state: HeadlessState = Depends(get_headless_state),
 ) -> Dict[str, Any]:
     """Command-center summary: today's state, workout, week load, next action."""
-    readiness_snapshot = build_readiness_snapshot(db)
+    metrics_anchor = athlete_local_date()
+    readiness_snapshot = build_readiness_snapshot(db, as_of=metrics_anchor, prefer_persisted_load=True)
+    load = readiness_snapshot.get("tsb") or {}
     activities_df = db.get_activities(30)
     if activities_df is None or activities_df.empty:
         return {
@@ -69,8 +71,9 @@ def dashboard_summary(
     # `signals.critical`, `signals.recommendations` и `load.form` считаются
     # здесь, поэтому обе половины ответа обязаны читать один и тот же ряд
     # (issue #598).
-    metrics_anchor = athlete_local_date()
-    metrics_activities_df = canonical_activities_frame(db, metrics_anchor)
+    # For missing load evidence retain the ordinary empty/live diagnostics.
+    revision = load if load.get("tsb") is not None else None
+    metrics_activities_df = None if revision else canonical_activities_frame(db, metrics_anchor)
     current_status = calculate_current_status(
         activities_df,
         hrv_df,
@@ -81,6 +84,7 @@ def dashboard_summary(
         # окно теряет дни отдыха после неё.
         acwr_as_of=datetime.now().date(),
         metrics_activities_df=metrics_activities_df,
+        load_revision=revision,
         as_of=metrics_anchor,
     )
     current_status = project_readiness_snapshot(current_status, readiness_snapshot)
@@ -89,6 +93,7 @@ def dashboard_summary(
         current_status,
         latest_training_status,
         activities_df,
+        reference_date=metrics_anchor,
     )
     return {
         "has_data": True,
@@ -316,7 +321,9 @@ def dashboard_widgets(
     state: HeadlessState = Depends(get_headless_state),
 ) -> Dict[str, Any]:
     """Secondary dashboard widgets: Training Score, Daily Outlook, Race Projection."""
-    readiness_snapshot = build_readiness_snapshot(db)
+    metrics_anchor = athlete_local_date()
+    readiness_snapshot = build_readiness_snapshot(db, as_of=metrics_anchor, prefer_persisted_load=True)
+    load = readiness_snapshot.get("tsb") or {}
     # Keep 90 days for ramp-rate history and weekly lookup. The initial signal
     # assembly remains backward-compatible, then project_readiness_snapshot()
     # replaces today's readiness/CTL/ATL/TSB with the canonical 90-day fusion
@@ -329,8 +336,9 @@ def dashboard_widgets(
     empty = activities_df is None or activities_df.empty
     empty_30 = activities_df_30 is None or activities_df_30.empty
     latest_training_status = get_latest_training_status(db)
-    metrics_anchor = athlete_local_date()
-    metrics_activities_df = canonical_activities_frame(db, metrics_anchor)
+    # For missing load evidence retain the ordinary empty/live diagnostics.
+    revision = load if load.get("tsb") is not None else None
+    metrics_activities_df = None if revision else canonical_activities_frame(db, metrics_anchor)
     current_status = calculate_current_status(
         activities_df_30 if not empty_30 else pd.DataFrame(),
         hrv_df,
@@ -343,6 +351,7 @@ def dashboard_widgets(
         # /summary: иначе один и тот же атлет видит разные CTL/ATL/TSB (issue #598,
         # граница окна — находка ревью #614).
         metrics_activities_df=metrics_activities_df,
+        load_revision=revision,
         as_of=metrics_anchor,
     )
     current_status = project_readiness_snapshot(current_status, readiness_snapshot)

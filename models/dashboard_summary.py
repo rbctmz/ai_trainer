@@ -424,6 +424,7 @@ def calculate_current_status(
     acwr_as_of: date | None = None,
     metrics_activities_df: pd.DataFrame | None = None,
     as_of: date | None = None,
+    load_revision: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build dashboard status from explicitly supplied dataframes.
 
@@ -445,6 +446,7 @@ def calculate_current_status(
         as_of=as_of,
         acwr_activities_df=acwr_activities_df,
         acwr_as_of=acwr_as_of,
+        load_revision=load_revision,
     )
     status = current_status_from_signals(signals)
 
