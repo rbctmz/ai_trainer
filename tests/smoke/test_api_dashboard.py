@@ -57,7 +57,15 @@ def test_dashboard_summary_contract_with_data(tmp_path):
     assert summary["today"]["tone"] in {"danger", "warning", "success", "neutral"}
     assert summary["today"]["date_label"].split()[0] in {"Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"}
     assert len(summary["next_days"]) == 7
-    assert summary["next_days"][0]["label"].split()[0] == ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"][datetime.now().weekday()]
+    # Ожидаемый день — в таймзоне атлета, как считает сервер: наивный
+    # datetime.now() раннера расходится у полуночи (MSK vs UTC), тест был
+    # флаки в окне 21:00–00:00 UTC.
+    from zoneinfo import ZoneInfo
+
+    from config.settings import Settings
+
+    athlete_weekday = datetime.now(ZoneInfo(Settings.ATHLETE_TIMEZONE)).weekday()
+    assert summary["next_days"][0]["label"].split()[0] == ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"][athlete_weekday]
     assert "sport_label" in summary["next_days"][0]
 
 
