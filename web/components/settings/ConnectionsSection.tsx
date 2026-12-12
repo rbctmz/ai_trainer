@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import useSWR from "swr";
 import { fetcher, isDemo } from "@/lib/api";
 import type { SyncProvidersResponse } from "@/lib/types";
@@ -12,9 +13,15 @@ import type { SyncProvidersResponse } from "@/lib/types";
  * installation-scoped request is skipped and the limitation is explained.
  */
 export function ConnectionsSection() {
-  const demo = isDemo();
+  // localStorage is client-only: reading it during render mismatches the
+  // server HTML in demo mode (hydration error). Start unknown, resolve after
+  // mount; neither branch renders differently between server and client.
+  const [demo, setDemo] = useState<boolean | null>(null);
+  useEffect(() => {
+    setDemo(isDemo());
+  }, []);
   const { data, error } = useSWR<SyncProvidersResponse>(
-    demo ? null : "/api/sync/providers",
+    demo === false ? "/api/sync/providers" : null,
     fetcher,
   );
 
@@ -26,7 +33,7 @@ export function ConnectionsSection() {
       <p className="mt-1 text-sm text-ink-soft">
         Откуда поступают тренировки и восстановление. Синхронизация запускается на экранах «Сегодня» и «Обзор».
       </p>
-      {demo ? (
+      {demo === true ? (
         <p role="status" className="mt-3 rounded-xl border border-surface-border bg-surface p-3 text-sm text-ink-soft">
           Демо-режим: конфигурация подключений относится к установке, и в демо-режиме запрос не выполняется — показаны только тестовые данные.
         </p>

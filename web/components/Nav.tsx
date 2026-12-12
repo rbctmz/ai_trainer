@@ -34,9 +34,12 @@ export function Nav() {
 
   return (
     <div className="mb-6 space-y-2">
-      <nav className="flex items-center gap-1 overflow-x-auto rounded-card border border-surface-border bg-surface p-1 shadow-card">
+      {/* #873 (prototype): below 720px the bar wraps to two rows — utilities
+          (gear/demo/theme) stay on the first row, primary links take the
+          full second row. Single-row horizontal scrolling is gone. */}
+      <nav className="flex flex-wrap items-center gap-1 rounded-card border border-surface-border bg-surface p-1 shadow-card">
         <span className="hidden px-3 text-sm font-bold text-ink sm:inline">🏃 AI Trainer</span>
-        <div className="ml-auto flex items-center gap-1">
+        <div className="flex items-center gap-1 max-[720px]:order-3 max-[720px]:basis-full max-[720px]:gap-0.5">
           {links.map((l) => {
             const isDashboardChild =
               l.href === "/dashboard" &&
@@ -51,7 +54,7 @@ export function Nav() {
               <Link
                 key={l.href}
                 href={l.href}
-                className={`whitespace-nowrap rounded-lg px-2 py-1.5 text-sm font-medium transition sm:px-3 ${
+                className={`whitespace-nowrap rounded-lg px-2 py-1.5 text-sm font-medium transition sm:px-3 max-[720px]:flex-1 max-[720px]:px-1 max-[720px]:text-center max-[348px]:px-0.5 max-[348px]:text-[13px] ${
                   active ? "bg-accent text-accent-foreground" : "text-ink-soft hover:bg-surface-muted"
                 }`}
               >
@@ -59,11 +62,13 @@ export function Nav() {
               </Link>
             );
           })}
+        </div>
+        <div className="ml-auto flex items-center gap-1 max-[720px]:order-2">
           <Link
             href="/settings"
             aria-label="Настройки"
             title="Настройки"
-            className={`ml-1 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-sm transition ${
+            className={`whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-sm transition ${
               pathname.startsWith("/settings")
                 ? "border-accent bg-accent text-accent-foreground"
                 : "border-surface-border text-ink-faint hover:bg-surface-muted"
@@ -75,7 +80,7 @@ export function Nav() {
             type="button"
             onClick={toggleDemo}
             title="Демо-режим: изолированные тестовые данные"
-            className={`ml-1 whitespace-nowrap rounded-lg border px-2 py-1.5 text-xs font-medium transition sm:px-2.5 ${
+            className={`whitespace-nowrap rounded-lg border px-2 py-1.5 text-xs font-medium transition sm:px-2.5 ${
               demo
                 ? "border-tone-warning bg-tone-warning/10 text-tone-warning"
                 : "border-surface-border text-ink-faint hover:bg-surface-muted"
