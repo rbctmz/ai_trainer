@@ -59,6 +59,18 @@ export function Nav() {
               </Link>
             );
           })}
+          <Link
+            href="/settings"
+            aria-label="Настройки"
+            title="Настройки"
+            className={`ml-1 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-sm transition ${
+              pathname.startsWith("/settings")
+                ? "border-accent bg-accent text-accent-foreground"
+                : "border-surface-border text-ink-faint hover:bg-surface-muted"
+            }`}
+          >
+            <span aria-hidden="true">⚙️</span>
+          </Link>
           <button
             type="button"
             onClick={toggleDemo}
