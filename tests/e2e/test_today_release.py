@@ -59,7 +59,7 @@ def test_readiness_and_independent_sessions(today, status, score, label, width, 
     capture(page, f"today-{width}-{theme}")
 
 
-def test_backup_disclosure_keeps_alerts_visible(today):
+def test_backup_warning_line_links_to_settings_copies(today):
     from tests.e2e.test_backup_status_ui import payload as local
     from tests.e2e.test_cloud_backup_status_ui import payload as cloud
 
@@ -70,17 +70,27 @@ def test_backup_disclosure_keeps_alerts_visible(today):
     page.route("**/api/backup/cloud/status*", lambda route: route.fulfill(json=cloud_data))
     try:
         page.goto(url)
-        toggle = page.locator("summary").filter(has_text="Резервные копии")
-        expect(toggle).to_be_visible(timeout=2500)
-        expect(page.get_by_test_id("backup-status")).to_be_hidden()
-        toggle.press("Enter")
+        # Вариант А (#875): здоровая строка-ссылка, карточек на рабочей странице нет.
+        strip = page.get_by_test_id("backup-status-strip")
+        expect(strip).to_be_visible(timeout=2500)
+        expect(strip).to_contain_text("локальная проверена")
+        expect(page.get_by_test_id("backup-status")).to_have_count(0)
+        expect(page.get_by_test_id("cloud-backup-status")).to_have_count(0)
+        strip.click()
+        expect(page.get_by_role("heading", name="Резервные копии", exact=True)).to_be_visible()
         expect(page.get_by_test_id("backup-status")).to_be_visible()
         expect(page.get_by_test_id("cloud-backup-status")).to_be_visible()
-        toggle.press("Enter")
+        page.goto(url)
         local_data.update(reason_code="backup_retention_failed")
         cloud_data.update(drill_warning="cloud_drill_due")
         page.evaluate("window.dispatchEvent(new Event('backup-status-changed'))")
-        expect(page.get_by_text("Пора проверить восстановление", exact=False)).to_be_visible()
+        # Обе причины видны одной компактной строкой; повтора на рабочем экране нет.
+        strip = page.get_by_test_id("backup-status-strip")
+        expect(strip).to_contain_text("Очистка копий приостановлена")
+        expect(strip).to_contain_text("Пора проверить восстановление из облака")
+        expect(page.get_by_role("button", name="Повторить проверку резервной копии")).to_have_count(0)
+        strip.click()
+        expect(page.get_by_test_id("backup-status")).to_be_visible()
         expect(page.get_by_role("button", name="Повторить проверку резервной копии")).to_be_visible()
     finally:
         page.unroute("**/api/backup/status*")
