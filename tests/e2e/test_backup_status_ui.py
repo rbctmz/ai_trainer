@@ -1,4 +1,6 @@
-"""Synthetic backup warning/retry; never replay a saved business command."""
+"""Synthetic backup warning/retry (#875, вариант А): compact strip on working
+pages, full cards only in Настройки; retry never replays a saved business command."""
+
 import json
 from pathlib import Path
 
@@ -7,6 +9,7 @@ from playwright.sync_api import expect
 
 pytestmark = pytest.mark.e2e
 ROOT = Path(__file__).resolve().parents[2]
+EVIDENCE = ROOT / 'docs/design/evidence/issue-873'
 
 
 def payload(state, *, snapshot=True):
@@ -16,21 +19,28 @@ def payload(state, *, snapshot=True):
             'reason_code': 'backup_io_error' if state == 'degraded' else None}
 
 
-@pytest.mark.parametrize('state,snapshot,expected', [
-    ('disabled', False, 'Автоматические резервные копии выключены.'),
-    ('unknown', False, 'Состояние резервной копии неизвестно.'),
-    ('ready', True, 'Резервная копия проверена.'),
-    ('degraded', False, 'Данные сохранены, резервная копия не обновлена.'),
+@pytest.mark.parametrize('state,snapshot,strip_expected,card_expected', [
+    ('disabled', False, 'локальная выключена', 'Автоматические резервные копии выключены.'),
+    ('unknown', False, 'Состояние локальной копии неизвестно', 'Состояние резервной копии неизвестно.'),
+    ('ready', True, 'локальная проверена', 'Резервная копия проверена.'),
+    ('degraded', False, 'Локальная копия не обновлена', 'Данные сохранены, резервная копия не обновлена.'),
 ])
-def test_backup_states_are_honest(web_stack, state, snapshot, expected):
+def test_backup_states_are_honest(web_stack, state, snapshot, strip_expected, card_expected):
     page = web_stack.page
     def handler(route):
         route.fulfill(status=200, content_type='application/json', body=json.dumps(payload(state, snapshot=snapshot)))
     page.route('**/api/backup/status*', handler)
     try:
+        # Рабочий экран: только компактная строка, полной карточки нет.
         page.goto(web_stack.web_base + '/today')
+        strip = page.get_by_test_id('backup-status-strip')
+        expect(strip).to_contain_text(strip_expected)
+        expect(page.get_by_test_id('backup-status')).to_have_count(0)
+        # Полные сведения — в Настройках.
+        strip.click()
         banner = page.get_by_test_id('backup-status')
-        expect(banner).to_contain_text(expected)
+        expect(banner).to_be_visible()
+        expect(banner).to_contain_text(card_expected)
         if state != 'disabled' and not snapshot:
             expect(banner).to_contain_text('Время последней проверенной копии неизвестно.')
         assert 'backup_io_error' not in banner.inner_text()
@@ -62,16 +72,25 @@ def test_retry_is_bounded_and_does_not_repeat_business_save(web_stack, width, th
     page.add_init_script(f"localStorage.setItem('theme', '{theme}');")
     try:
         page.goto(web_stack.web_base + '/today')
+        # Вариант А: на рабочем экране только строка-предупреждение со ссылкой.
+        strip = page.get_by_test_id('backup-status-strip')
+        expect(strip).to_contain_text('Локальная копия не обновлена')
+        expect(page.get_by_test_id('backup-status')).to_have_count(0)
+        expect(page.get_by_role('button', name='Повторить проверку резервной копии')).to_have_count(0)
+        EVIDENCE.mkdir(parents=True, exist_ok=True)
+        strip.screenshot(path=str(EVIDENCE / f'backup-strip-{width}-{theme}.png'))
+        strip.click()
         banner = page.get_by_test_id('backup-status')
+        expect(banner).to_be_visible()
         button = banner.get_by_role('button', name='Повторить проверку резервной копии', exact=True)
         expect(button).to_be_enabled()
-        evidence = ROOT / 'docs/design/evidence/issue-623-m3'
-        evidence.mkdir(parents=True, exist_ok=True)
-        banner.screenshot(path=str(evidence / f'backup-{width}-{theme}.png'))
+        banner.screenshot(path=str(EVIDENCE / f'backup-card-{width}-{theme}.png'))
         button.focus()
         button.press("Enter")
         pending = banner.get_by_role('button', name='Проверяем резервную копию…', exact=True)
         expect(pending).to_be_disabled()
+        # Общий провайдер: строка в layout на той же странице показывает проверку.
+        expect(page.get_by_test_id('backup-status-strip')).to_contain_text('Проверяем резервную копию…')
         pending.evaluate('(button) => button.click()')
         assert len(held) == 1
         assert held[0].request.post_data_json == {}
@@ -117,15 +136,20 @@ def test_verified_copy_with_maintenance_warning_can_retry_only_backup(web_stack,
     page.add_init_script(f"localStorage.setItem('theme', '{theme}');")
     try:
         page.goto(web_stack.web_base + '/today')
+        # Вариант А: причина видна компактной строкой; подтверждённая копия не становится «не обновлена».
+        strip = page.get_by_test_id('backup-status-strip')
+        expect(strip).to_contain_text('Очистка копий приостановлена')
+        expect(page.get_by_test_id('backup-status')).to_have_count(0)
+        EVIDENCE.mkdir(parents=True, exist_ok=True)
+        strip.screenshot(path=str(EVIDENCE / f'maintenance-strip-{width}-{theme}.png'))
+        strip.click()
         banner = page.get_by_test_id('backup-status')
+        expect(banner).to_be_visible()
         expect(banner).to_contain_text('Резервная копия проверена.')
         expect(banner).to_contain_text('Очистка старых копий приостановлена')
         expect(banner).not_to_contain_text('резервная копия не обновлена')
         assert reason not in banner.inner_text()
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
-        evidence = ROOT / 'docs/design/evidence/issue-623-m4'
-        evidence.mkdir(parents=True, exist_ok=True)
-        banner.screenshot(path=str(evidence / f'maintenance-{width}-{theme}.png'))
         button = banner.get_by_role('button', name='Повторить проверку резервной копии', exact=True)
         button.focus()
         button.press('Enter')
