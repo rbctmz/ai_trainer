@@ -1,0 +1,68 @@
+"use client";
+
+import useSWR from "swr";
+import { fetcher, isDemo } from "@/lib/api";
+import type { SyncProvidersResponse } from "@/lib/types";
+
+/**
+ * Read-only provider configuration (#874): labels, configured flags and the
+ * recommended source. "Configured" describes installation configuration and
+ * never proves reachability; secrets, ids and connection details from the
+ * payload are intentionally not rendered (ASR-SEC-1). In demo mode the
+ * installation-scoped request is skipped and the limitation is explained.
+ */
+export function ConnectionsSection() {
+  const demo = isDemo();
+  const { data, error } = useSWR<SyncProvidersResponse>(
+    demo ? null : "/api/sync/providers",
+    fetcher,
+  );
+
+  return (
+    <section aria-labelledby="settings-connections-heading" className="mt-5">
+      <h2 id="settings-connections-heading" className="text-base font-semibold text-ink">
+        Подключения и синхронизация
+      </h2>
+      <p className="mt-1 text-sm text-ink-soft">
+        Откуда поступают тренировки и восстановление. Синхронизация запускается на экранах «Сегодня» и «Обзор».
+      </p>
+      {demo ? (
+        <p role="status" className="mt-3 rounded-xl border border-surface-border bg-surface p-3 text-sm text-ink-soft">
+          Демо-режим: конфигурация подключений относится к установке, и в демо-режиме запрос не выполняется — показаны только тестовые данные.
+        </p>
+      ) : error ? (
+        <p role="alert" className="mt-3 rounded-xl border border-surface-border bg-surface p-3 text-sm text-tone-warning">
+          Не удалось проверить настройки источников. Проверьте конфигурацию в локальном .env.
+        </p>
+      ) : !data ? (
+        <p role="status" className="mt-3 text-sm text-ink-faint">
+          Проверяем подключения…
+        </p>
+      ) : (
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          {data.providers.map((provider) => (
+            <article
+              key={provider.source}
+              className="rounded-card border border-surface-border bg-surface p-4 shadow-card"
+            >
+              <h3 className="text-sm font-semibold text-ink">{provider.label}</h3>
+              <p className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                <span className={provider.configured ? "text-tone-success" : "text-ink-faint"}>
+                  {provider.configured ? "Настроен" : "Не настроен"}
+                </span>
+                {provider.source === data.recommended_source ? (
+                  <span className="rounded-full border border-surface-border px-2 py-0.5 text-ink-soft">
+                    Рекомендуемый источник
+                  </span>
+                ) : null}
+              </p>
+              {provider.description ? (
+                <p className="mt-2 text-xs text-ink-soft">{provider.description}</p>
+              ) : null}
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
