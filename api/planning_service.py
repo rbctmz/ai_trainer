@@ -577,10 +577,10 @@ def _apply_active_coach_constraints(
 
 
 def current_status(db: Database) -> Dict[str, Any]:
-    signals, _df = _current_signals(db)
     context, selected_checkpoint = current_plan_snapshot(db)
     checkpoint = summarize_planning_checkpoint(selected_checkpoint)
     today = date.fromisoformat(context["athlete_day"])
+    signals, _df = _current_signals(db, as_of=today)
     # Issue #731 (persisted source of truth): пока существует post-sync capture,
     # весь ответ строится от выбранной ревизии — числа, TSB-зависимые
     # интерпретации и рекомендации согласованы между собой; живой канонический
@@ -611,7 +611,10 @@ def current_status(db: Database) -> Dict[str, Any]:
         }
     else:
         metrics = {**_metrics_from_signals(signals), "source": "live", "as_of": today.isoformat()}
-        readiness_snapshot = build_readiness_snapshot(db)
+        readiness_snapshot = build_readiness_snapshot(db, as_of=today)
+        # Even on the first read, the evidence must use the exact 90-day
+        # window. The separate ACWR frame can contain 91 calendar dates.
+        signals = project_readiness_snapshot({"signals": signals}, readiness_snapshot)["signals"]
     active_constraints = db.get_coach_constraints(
         start_date=today.isoformat(),
         end_date=(today + timedelta(days=30)).isoformat(),

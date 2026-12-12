@@ -138,7 +138,6 @@ def coach_chat(
     chat_manager.add_message(chat_id, "user", message)
     history = chat_manager.get_chat_messages(chat_id)[:-1]
     ai_tools = AITools(db)
-    load_metrics_context = _load_metrics_context(ai_tools)
     # Keep the same checkpoint boundary as the Today snapshot, which captures
     # the active plan before the recovery loop can create a new checkpoint.
     cycle_context, selected_checkpoint = current_plan_snapshot(db)
@@ -151,6 +150,7 @@ def coach_chat(
             db,
             as_of=local_today,
             observed_at_utc=observed_at_utc,
+            prefer_persisted_load=True,
         )
         if local_today is not None
         else {
@@ -228,6 +228,8 @@ def coach_chat(
             "readiness": readiness_snapshot,
             "story": ai_tools.today_decision_story,
         }
+
+    load_metrics_context = _load_metrics_context(ai_tools)
 
     def stream() -> Iterator[str]:
         message_id = str(uuid.uuid4())[:8]
@@ -602,6 +604,9 @@ def _load_metrics_context(ai_tools: AITools) -> dict[str, Any]:
         "tsb": metrics.get("tsb"),
         "metrics_window_days": metrics.get("metrics_window_days"),
         "as_of_date": metrics.get("as_of_date"),
+        **{key: metrics[key] for key in (
+            "source", "snapshot_id", "revision", "observed_at_utc", "capture_mode",
+        ) if key in metrics},
     }
 
 

@@ -198,7 +198,15 @@ def test_all_load_paths_agree_on_91_day_boundary_db(tmp_path, monkeypatch) -> No
     )
     assert canonical is not None
     # Граница реальна: без фильтра окна было бы 91 дата, с каноном — 90.
-    assert len(db.get_activities(LOAD_METRICS_WINDOW_DAYS)) == _BOUNDARY_ROWS
+    inclusive = db.get_activities(LOAD_METRICS_WINDOW_DAYS)
+    assert len(inclusive) == _BOUNDARY_ROWS
+    assert _triple(compute_load_metrics(inclusive, anchor)) == {
+        "ctl": 44.3, "atl": 50.0, "tsb": -5.7,
+    }
+    cutoff = anchor - timedelta(days=LOAD_METRICS_WINDOW_DAYS)
+    aligned = inclusive.loc[pd.to_datetime(inclusive["date"]).dt.date > cutoff]
+    assert len(aligned) == LOAD_METRICS_WINDOW_DAYS
+    assert compute_load_metrics(aligned, anchor) == canonical
 
     tools = AITools(db)
     snapshot = build_readiness_snapshot(db, as_of=anchor)
@@ -472,3 +480,129 @@ def test_planning_metrics_fall_back_live_before_first_capture(tmp_path, monkeypa
         assert metrics[key] == pytest.approx(canonical[key], abs=0.05), key
     assert metrics["source"] == "live"
     assert metrics["as_of"] == anchor.isoformat()
+
+
+def test_current_load_surfaces_switch_only_after_capture(tmp_path, monkeypatch):
+    from api.routers import coach, dashboard
+    from api.today_snapshot import build_today_decision_snapshot
+    from config.settings import Settings
+    from tests.smoke.test_coach_load_metrics_window import _events
+    from utils.app_state import make_headless_state
+
+    anchor = _ANCHOR
+    _patch_athlete_anchor(monkeypatch, anchor)
+    monkeypatch.setattr(dashboard, "athlete_local_date", lambda: anchor)
+    monkeypatch.setattr(coach, "athlete_local_date", lambda *_: anchor)
+    monkeypatch.setattr(Settings, "CHATS_DIR", str(tmp_path / "chats"))
+    monkeypatch.setattr(Settings, "ATHLETE_TIMEZONE", "Europe/Moscow")
+    db = Database(str(tmp_path / "surfaces.db"))
+    db.save_activities([{
+        "activity_id": f"boundary-{n}", "date": (anchor - timedelta(days=n)).isoformat(),
+        "sport": "cycling", "duration_minutes": 60, "tss": 50.0,
+    } for n in range(91)])
+
+    def capture(hour):
+        record_post_sync_recovery_state(
+            db, capture_run_id=f"revision-{hour}",
+            observed_at_utc=datetime(2026, 10, 24, hour, tzinfo=timezone.utc),
+        )
+        return select_persisted_load_snapshot(db, anchor)
+
+    def verify(expected, saved=None):
+        history = db.get_readiness_snapshots()
+        status = _planning_client(db).get("/api/planning/status").json()
+        summary = dashboard.dashboard_summary(db=db, state=make_headless_state(db))
+        widgets = dashboard.dashboard_widgets(db=db, state=make_headless_state(db))
+        today = build_today_decision_snapshot(db, today=anchor)
+        tools = AITools(db)
+        readiness = tools.get_readiness_today()["readiness"]
+        metrics = [tools.get_performance_metrics(days) for days in (30, 60, 90, 180, 365)]
+        meta = _events(coach.coach_chat(coach.ChatRequest(message="Сводка", provider="mock"), db))[0]
+        tools.today_decision_context = {
+            "date": anchor.isoformat(), "readiness": meta["readiness_snapshot"],
+            "story": {"date": anchor.isoformat()},
+        }
+        paths = {
+            "planning": status["metrics"], "today": today["readiness"]["tsb"],
+            "summary": summary["signals"]["load"], "widgets": widgets["signals"]["load"],
+            "standalone": readiness["tsb"], "context": tools.get_readiness_today()["readiness"]["tsb"],
+            "meta": meta["load_metrics"], "context_metrics": _load_metrics_context(tools),
+            **{str(m["report_period_days"]): m for m in metrics},
+        }
+        mismatch = {k: _triple(v) for k, v in paths.items() if _triple(v) != expected}
+        assert not mismatch, (expected, mismatch)
+        assert summary["summary"]["today"]["ctl"] == expected["ctl"]
+        assert summary["summary"]["today"]["tsb"] == expected["tsb"]
+        for signals in [status["signals"], summary["signals"], widgets["signals"], *(m["signals"] for m in metrics)]:
+            assert _triple(signals["load"]) == expected
+            assert signals["load"]["form"] == tsb_zone(expected["tsb"])["label"]
+            assert signals["critical"]["status"] == status["signals"]["critical"]["status"]
+            assert next(d for d in signals["readiness"]["drivers"] if d["key"] == "tsb")["evidence"] == (
+                next(d for d in today["readiness"]["drivers"] if d["key"] == "tsb")["evidence"]
+            )
+        if saved:
+            for load in [paths["today"], paths["standalone"], paths["meta"], *metrics,
+                         summary["readiness_snapshot"]["tsb"], widgets["readiness_snapshot"]["tsb"]]:
+                assert load["snapshot_id"] == saved["id"]
+                assert load["revision"] == saved["revision"]
+        assert db.get_readiness_snapshots() == history
+
+    initial = _triple(compute_load_metrics(
+        pd.DataFrame(db.get_activities_between(*load_metrics_window_bounds(anchor))), anchor,
+    ))
+    verify(initial)
+    first = capture(8)
+    assert _triple(first["tsb"]) == initial
+    db.save_activities([{"activity_id": "extra", "date": anchor.isoformat(),
+                         "sport": "cycling", "duration_minutes": 180, "tss": 300.0}])
+    verify(initial, first)
+    second = capture(9)
+    assert second["tsb"]["tsb"] < -30 and second["revision"] > first["revision"]
+    verify(_triple(second["tsb"]), second)
+
+
+def test_previous_load_is_dated_and_never_eligible_as_a_current_observation(tmp_path, monkeypatch):
+    from api.readiness_conflicts import build_readiness_conflict_report
+    from api.today_snapshot import build_today_decision_snapshot
+    from config.settings import Settings
+
+    anchor = _ANCHOR
+    _patch_athlete_anchor(monkeypatch, anchor)
+    monkeypatch.setattr(Settings, "ATHLETE_TIMEZONE", "Europe/Moscow")
+    db = Database(str(tmp_path / "previous.db"))
+    db.save_activities([{"activity_id": "previous", "date": "2026-10-22", "sport": "running", "tss": 80}])
+    record_post_sync_recovery_state(db, capture_run_id="previous",
+                                    observed_at_utc=datetime(2026, 10, 23, 8, tzinfo=timezone.utc))
+    previous = select_persisted_load_snapshot(db, anchor)
+    today = build_today_decision_snapshot(db, today=anchor)
+    assert today["date"] == anchor.isoformat()
+    readiness = today["readiness"]
+    assert _triple(readiness["tsb"]) == _triple(previous["tsb"])
+    assert readiness["tsb"]["as_of"] == "2026-10-23"
+    assert readiness["freshness"]["outdated"] == ["tsb"]
+    assert readiness["intervention_score"] is None
+    assert readiness["drivers"][0]["age_days"] == 1
+    gate = build_readiness_conflict_report(db, today=anchor)
+    assert gate["as_of"] == anchor.isoformat()
+    assert "tsb" not in gate["readiness"]["eligible_inputs"]
+    metric = AITools(db).get_performance_metrics()
+    assert metric["data_through"] == "2026-10-22"
+    assert metric["as_of_date"] == metric["computed_for"] == "2026-10-23"
+
+    # Capturing again must use raw inputs. An in-flight Coach turn retains
+    # its original load even if a new capture arrives before the tool call.
+    tools = AITools(db)
+    tools.today_decision_context = {
+        "date": anchor.isoformat(), "story": {"date": anchor.isoformat()},
+        "readiness": build_readiness_snapshot(db, as_of=anchor, prefer_persisted_load=True),
+    }
+    record_post_sync_recovery_state(db, capture_run_id="next",
+                                    observed_at_utc=datetime(2026, 10, 24, 8, tzinfo=timezone.utc))
+    assert tools.get_performance_metrics()["snapshot_id"] == previous["id"]
+    assert AITools(db).get_performance_metrics()["snapshot_id"] != previous["id"]
+
+
+@pytest.mark.parametrize("bad", [None, "invalid", float("inf"), float("nan")])
+def test_unusable_capture_cannot_mix_missing_values_with_real_tsb(bad):
+    row = {"local_date": _ANCHOR.isoformat(), "tsb": {"ctl": bad, "atl": 40, "tsb": -10}}
+    assert persisted_load_metrics(row, _ANCHOR) is None

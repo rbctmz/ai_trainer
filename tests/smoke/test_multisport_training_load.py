@@ -217,8 +217,9 @@ def test_signal_load_and_readiness_receive_same_deduplicated_activities(
     captured: dict[str, pd.DataFrame] = {}
 
     def capture_readiness(
-        sleep_df, hrv_df, training_status, activities_df, health_df
+        sleep_df, hrv_df, training_status, activities_df, health_df, *, as_of, load_revision
     ) -> dict[str, object]:
+        assert load_revision is None
         captured["activities"] = activities_df.copy()
         return {
             "value": None,

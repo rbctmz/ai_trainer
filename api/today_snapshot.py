@@ -471,7 +471,7 @@ def _readiness_snapshot(
     db: Database, *, as_of: date,
 ) -> tuple[dict[str, Any], str | None]:
     try:
-        value = build_readiness_snapshot(db, as_of=as_of)
+        value = build_readiness_snapshot(db, as_of=as_of, prefer_persisted_load=True)
     except Exception as exc:
         return {}, str(exc)
     return (dict(value), None) if isinstance(value, Mapping) else ({}, "invalid snapshot")

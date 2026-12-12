@@ -11,6 +11,7 @@ issue #731 step A2 before any scale fix.
 from __future__ import annotations
 
 from datetime import date, timedelta
+from math import isfinite
 from typing import Any
 
 import pandas as pd
@@ -177,13 +178,20 @@ def persisted_load_metrics(snapshot: dict[str, Any] | None, anchor: date) -> dic
     if not isinstance(snapshot, dict):
         return None
     tsb = snapshot.get("tsb") if isinstance(snapshot.get("tsb"), dict) else None
-    if not tsb or tsb.get("tsb") is None:
+    if not tsb:
         return None
-    zone = tsb_zone(float(tsb["tsb"]))
+    try:
+        values = {key: round(float(tsb[key]), 1) for key in ("ctl", "atl", "tsb")}
+        day = date.fromisoformat(snapshot["local_date"])
+    except (ValueError, KeyError, TypeError, OverflowError):
+        return None
+    if day > anchor or not all(isfinite(value) for value in values.values()):
+        return None
+    if tsb.get("as_of") not in (None, day.isoformat()):
+        return None
+    zone = tsb_zone(values["tsb"])
     return {
-        "ctl": round(float(tsb.get("ctl") or 0.0), 1),
-        "atl": round(float(tsb.get("atl") or 0.0), 1),
-        "tsb": round(float(tsb.get("tsb") or 0.0), 1),
+        **values,
         "form": zone["label"],
         "source": "persisted",
         "as_of": snapshot.get("local_date") or anchor.isoformat(),
@@ -192,4 +200,22 @@ def persisted_load_metrics(snapshot: dict[str, Any] | None, anchor: date) -> dic
         "revision": snapshot.get("revision"),
         "capture_mode": snapshot.get("capture_mode"),
         "target_key": snapshot.get("target_key"),
+    }
+
+
+def saved_load_for_display(db: Any, anchor: date) -> dict[str, Any] | None:
+    """Нагрузка выбранной ревизии для чтения. При записи всегда нужен новый расчёт."""
+    row = select_persisted_load_snapshot(db, anchor)
+    load = persisted_load_metrics(row, anchor)
+    if row is None or load is None:
+        return None
+    provenance = row.get("provenance") or {}
+    sources = provenance.get("sources") if isinstance(provenance, dict) else None
+    return {
+        **{key: load[key] for key in (
+            "ctl", "atl", "tsb", "as_of", "source", "snapshot_id", "revision",
+            "observed_at_utc", "capture_mode",
+        )},
+        "window_days": LOAD_METRICS_WINDOW_DAYS,
+        "data_through": sources.get("activities") if isinstance(sources, dict) else None,
     }
