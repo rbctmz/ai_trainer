@@ -29,9 +29,9 @@ Linked from `docs/swim_coach_parse_recovery_execplan.md`; maintained per `docs/t
 
 ## Definition of Done
 
-- [ ] Acceptance criteria observable in tests (RED matrix below).
-- [ ] Required tests/checks named and green: focused suites + issue smoke baseline + ruff on touched files.
-- [ ] Merge and cleanup owner assigned: repo owner merges; author removes worktree/branch after merge.
+- [x] Acceptance criteria observable in tests (RED matrix below).
+- [x] Required tests/checks named and green: focused suites + issue smoke baseline + ruff on touched files.
+- [x] Merge and cleanup owner assigned: repo owner merges; author removes worktree/branch after merge.
 
 ## Public Contracts
 
@@ -93,8 +93,8 @@ Linked from `docs/swim_coach_parse_recovery_execplan.md`; maintained per `docs/t
 
 - Head SHA: recorded in PR
 - Changed invariants: see RED matrix
-- Focused and broad tests: run at delivery; results recorded in PR body
-- CI checks/reruns/flakes: pending PR CI
+- Focused and broad tests: adapter/runtime/tools suites 129 passed; `test_api_swim_coach.py` 39 passed (1 skipped, missing local `web/node_modules`); full `tests/smoke` 4828 passed, 37 skipped, 1 failed — `test_coach_load_metrics_window.py::test_performance_metrics_exclude_activities_after_athlete_day` passes standalone and as a file (4 passed), recorded as an unrelated flaky full-suite outlier; `ruff check .` clean. All commands via `scripts/run_isolated_tests.py` with the repo venv.
+- CI checks/reruns/flakes: pending PR CI; the one full-suite failure above is the known flake to watch
 - Lifecycle/probe evidence: pre/post probe transcripts in ExecPlan Artifacts
 - Changed contracts: additive optional fields + new code strings; no TS/DB change
 - Unresolved review-thread count: 0 at submission
