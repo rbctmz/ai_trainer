@@ -280,7 +280,11 @@ def _stream_turn(
             ):
                 code = "swim_coach_unverified_claim"
             else:
-                reason = _parse_failure_reason(attempt_results)
+                # Specific parse texts say the draft is unchanged, so they
+                # apply only when this turn wrote nothing; after a mutation
+                # the generic code plus the "already updated" suffix is the
+                # truthful combination.
+                reason = None if tools.mutated else _parse_failure_reason(attempt_results)
                 code = (
                     PARSE_FAILURE_CODES[reason]
                     if reason is not None
@@ -348,6 +352,8 @@ def _stream_turn(
                 )
         else:
             text = "Не удалось завершить ответ Коуча. Откройте актуальный черновик и проверьте результат."
+            if tools.mutated:
+                text += " Черновик уже обновился. Проверьте изменения перед повтором."
     elif tools.mutated:
         text = "Черновик обновлён. Проверьте программу и подтвердите сохранение."
     elif questions:

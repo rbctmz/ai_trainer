@@ -1005,6 +1005,31 @@ def test_empty_parse_arguments_are_reported_without_a_retry(setup, monkeypatch):
     assert drafts.get_draft(db, empty["import_id"]) == empty
 
 
+def test_failed_second_write_keeps_generic_code_after_a_mutation(setup, monkeypatch):
+    """After a successful parse in the same turn, the truthful text is the
+    generic failure plus the already-updated suffix — not "unchanged"."""
+    client, db, _ = setup
+    empty = capture(db)
+    provider = Provider(
+        [
+            call("parse_swim_import", {"content": content()}),
+            call("patch_swim_import", {"operation": {"op": "bogus_operation"}}),
+        ]
+    )
+    monkeypatch.setattr(coach, "resolve_provider", lambda _: provider)
+
+    reply = client.post("/api/coach/swim-import", json=request(empty))
+    out = events(reply)
+    update = next(e for e in out if e["type"] == "swim_import")
+    answer = next(e["content"] for e in out if e["type"] == "token")
+
+    assert update["code"] == "swim_coach_tool_failed"
+    assert update["revision"] == 1
+    assert "Черновик уже обновился" in answer
+    assert "черновик не изменён" not in answer
+    assert drafts.get_draft(db, empty["import_id"])["revision"] == 1
+
+
 def test_recovery_is_skipped_when_the_revision_moved_externally(setup, monkeypatch):
     client, db, _ = setup
     empty = capture(db)
