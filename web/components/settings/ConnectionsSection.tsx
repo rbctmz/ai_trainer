@@ -24,6 +24,9 @@ export function ConnectionsSection() {
     demo === false ? "/api/sync/providers" : null,
     fetcher,
   );
+  // #873-P2: an incomplete payload (no providers array) is an unknown state,
+  // never a page crash and never a fabricated "not configured".
+  const providers = data && Array.isArray(data?.providers) ? data.providers : null;
 
   return (
     <section aria-labelledby="settings-connections-heading" className="mt-5">
@@ -40,25 +43,29 @@ export function ConnectionsSection() {
           <p role="status" className="rounded-xl border border-surface-border bg-surface p-3 text-sm text-ink-soft">
             Демо-режим: конфигурация подключений относится к установке, и в демо-режиме запрос не выполняется — показаны только тестовые данные.
           </p>
-        ) : error ? (
+        ) : error || (data && providers === null) ? (
           <p role="alert" className="rounded-xl border border-surface-border bg-surface p-3 text-sm text-tone-warning">
             Не удалось проверить настройки источников. Проверьте конфигурацию в локальном .env.
           </p>
-        ) : !data ? (
+        ) : !data || providers === null ? (
           <p role="status" className="text-sm text-ink-faint">
             Проверяем подключения…
           </p>
         ) : (
           <div className="grid gap-3 sm:grid-cols-2">
-          {data.providers.map((provider) => (
+          {providers.map((provider) => (
             <article
               key={provider.source}
               className="rounded-card border border-surface-border bg-surface p-4 shadow-card"
             >
-              <h3 className="text-sm font-semibold text-ink">{provider.label}</h3>
+              <h3 className="text-sm font-semibold text-ink">{provider.label || provider.source}</h3>
               <p className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-                <span className={provider.configured ? "text-tone-success" : "text-ink-faint"}>
-                  {provider.configured ? "Настроен" : "Не настроен"}
+                <span className={provider.configured === true ? "text-tone-success" : "text-ink-faint"}>
+                  {provider.configured === true
+                    ? "Настроен"
+                    : provider.configured === false
+                      ? "Не настроен"
+                      : "Состояние неизвестно"}
                 </span>
                 {provider.source === data.recommended_source ? (
                   <span className="rounded-full border border-surface-border px-2 py-0.5 text-ink-soft">
