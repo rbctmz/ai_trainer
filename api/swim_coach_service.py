@@ -27,6 +27,11 @@ LABELS = {
 }
 
 INITIAL_PARSE_TOOLS = frozenset({"parse_swim_import", "ask_swim_import_question"})
+# Recovery on an already-parsed draft must offer the patch tool, not a
+# re-parse the store would reject as already parsed (Codex review round 1).
+EXISTING_DRAFT_RECOVERY_TOOLS = frozenset(
+    {"patch_swim_import", "ask_swim_import_question"}
+)
 PARSE_CLARIFICATIONS = {
     SWIM_COACH_CONTEXT_REQUIRED: (
         "Где проходит тренировка: бассейн или открытая вода? Для бассейна укажите "
@@ -63,7 +68,10 @@ PROVIDER_ERRORS = {
 
 PARSE_MUTATION_TOOLS = frozenset({"parse_swim_import", "patch_swim_import"})
 _BROKEN_ARGUMENT_ERRORS = frozenset({"invalid_json", "non_object_arguments"})
-_TRUNCATED_FINISH_REASONS = frozenset({"length", "max_tokens", "incomplete"})
+# Only explicit length tokens count as confirmed exhaustion; a bare
+# Responses `incomplete` without a max-output-tokens reason does not
+# (Codex review round 1, PR #891).
+_TRUNCATED_FINISH_REASONS = frozenset({"length", "max_tokens"})
 _RECOVERABLE_REASONS = frozenset({"truncated", "invalid_json"})
 PARSE_FAILURE_CODES = {
     "truncated": "swim_coach_parse_truncated",
@@ -253,7 +261,11 @@ def _stream_turn(
                 in_recovery = True
                 attempt_call_start = len(tools.calls)
                 recovery_required = (
-                    INITIAL_PARSE_TOOLS
+                    (
+                        INITIAL_PARSE_TOOLS
+                        if tools.initial["document"] is None
+                        else EXISTING_DRAFT_RECOVERY_TOOLS
+                    )
                     if getattr(provider, "supports_required_tool_choice", False) is True
                     else None
                 )

@@ -49,15 +49,15 @@ def call(name, arguments):
     }
 
 
-def broken_call(finish_reason="length"):
-    """A parse call whose wire arguments were destroyed before the adapter."""
+def broken_call(finish_reason="length", name="parse_swim_import"):
+    """A mutation call whose wire arguments were destroyed before the adapter."""
     return {
         "text": "",
         "finish_reason": finish_reason,
         "tool_calls": [
             {
                 "id": "call1",
-                "name": "parse_swim_import",
+                "name": name,
                 "arguments": {},
                 "arguments_error": "invalid_json",
             }
@@ -952,6 +952,9 @@ def test_parse_button_recovers_from_truncated_deepseek_sdk_arguments(setup, monk
     [
         ("length", "swim_coach_parse_truncated", True),
         ("tool_calls", "swim_coach_parse_invalid_json", False),
+        # Codex review round 1: a bare Responses `incomplete` without an
+        # explicit max-output-tokens reason is not confirmed exhaustion.
+        ("incomplete", "swim_coach_parse_invalid_json", False),
     ],
 )
 def test_unrecovered_broken_parse_reports_specific_safe_reason(
@@ -1028,6 +1031,56 @@ def test_failed_second_write_keeps_generic_code_after_a_mutation(setup, monkeypa
     assert "Черновик уже обновился" in answer
     assert "черновик не изменён" not in answer
     assert drafts.get_draft(db, empty["import_id"])["revision"] == 1
+
+
+def test_dialogue_recovers_broken_patch_on_an_existing_draft(setup, monkeypatch):
+    """Codex review round 1: recovery on a parsed draft must offer patch,
+    not force a re-parse that the store rejects as already parsed."""
+    client, db, _ = setup
+    drafted = parse(db, capture(db))
+    assert drafted["revision"] == 1 and drafted["document"] is not None
+
+    class RequiredProvider(Provider):
+        supports_required_tool_choice = True
+
+        def __init__(self, rounds=()):
+            super().__init__(rounds)
+            self.required_flags = []
+
+        def generate_with_tools(self, messages, tools, system_prompt="", *, require_tool=False):
+            self.required_flags.append(require_tool)
+            return super().generate_with_tools(messages, tools, system_prompt)
+
+    provider = RequiredProvider(
+        [
+            broken_call(name="patch_swim_import"),
+            {"text": "", "tool_calls": []},
+            call(
+                "patch_swim_import",
+                {
+                    "operation": {
+                        "op": "set_title",
+                        "title": "Recovered title",
+                        "workout_id": "one",
+                    }
+                },
+            ),
+        ]
+    )
+    monkeypatch.setattr(coach, "resolve_provider", lambda _: provider)
+
+    reply = client.post(
+        "/api/coach/swim-import",
+        json=request(drafted, message="Переименуй первую тренировку"),
+    )
+    out = events(reply)
+    update = next(e for e in out if e["type"] == "swim_import")
+
+    assert (update["status"], update["code"], update["revision"]) == ("draft", None, 2)
+    assert provider.required_flags == [False, False, True]
+    current = drafts.get_draft(db, drafted["import_id"])
+    assert current["revision"] == 2
+    assert current["document"]["workouts"][0]["title"] == "Recovered title"
 
 
 def test_recovery_is_skipped_when_the_revision_moved_externally(setup, monkeypatch):

@@ -27,7 +27,7 @@ def missing_answer_notice(provider_label: str, max_tokens: object, finish_reason
     from the same output budget, so an exhausted budget used to reach the coach
     as an empty string (issue #558).
     """
-    if str(finish_reason or "") in {"length", "max_tokens", "incomplete"}:
+    if str(finish_reason or "") in {"length", "max_tokens"}:
         cause = (
             f"бюджет вывода исчерпан (AI_RESPONSE_MAX_TOKENS={max_tokens}); "
             "увеличьте лимит или оставьте thinking выключенным"
@@ -64,6 +64,28 @@ def _safe_finish_reason(value: Any) -> Optional[str]:
     if not all(ch.isalnum() or ch in "_-" for ch in text):
         return None
     return text
+
+
+def _responses_finish_reason(response: Any) -> Optional[str]:
+    """Map a Responses ``status`` onto the shared finish token.
+
+    Only an explicit ``incomplete_details.reason == "max_output_tokens"``
+    maps to ``length``; other incomplete outcomes (e.g. content filtering)
+    keep the ``incomplete`` token so downstream never mistakes them for a
+    confirmed output-budget exhaustion (Codex review round 1, PR #891).
+    """
+    status = _safe_finish_reason(getattr(response, "status", None))
+    if status != "incomplete":
+        return status
+    details = getattr(response, "incomplete_details", None)
+    reason = (
+        details.get("reason")
+        if isinstance(details, Mapping)
+        else getattr(details, "reason", None) if details is not None else None
+    )
+    if _safe_finish_reason(reason) == "max_output_tokens":
+        return "length"
+    return status
 
 
 def _parse_native_tool_arguments(raw: Any) -> tuple[Dict[str, Any], Optional[str]]:
@@ -832,7 +854,7 @@ class DeepSeekResponsesToolsMixin:
             fallback = getattr(response, "output_text", None)
             if isinstance(fallback, str) and fallback:
                 result["text"] = fallback
-        finish_reason = _safe_finish_reason(getattr(response, "status", None))
+        finish_reason = _responses_finish_reason(response)
         if not result["text"].strip() and not result["tool_calls"]:
             # Issue #558: `status=incomplete` with an all-reasoning output means
             # the budget ran out; the coach must not receive empty text.
@@ -1006,7 +1028,7 @@ class DeepSeekResponsesProvider(DeepSeekResponsesToolsMixin, AIProvider):
                 return missing_answer_notice(
                     "DeepSeek Responses",
                     self.settings.AI_RESPONSE_MAX_TOKENS,
-                    getattr(response, "status", None),
+                    _responses_finish_reason(response),
                 )
             return text
 
