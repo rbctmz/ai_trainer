@@ -104,6 +104,12 @@ class Settings:
     # context and caused mid-sentence truncation.
     AI_RESPONSE_MAX_TOKENS = int(os.getenv("AI_RESPONSE_MAX_TOKENS", 1800))
 
+    # Swim Coach parse turns carry a whole program as tool arguments, which
+    # easily exceeds the global answer budget above and used to truncate
+    # mid-JSON (issue #890). This swim-scoped ceiling only raises the limit
+    # for swim-import turns; the global cap is unchanged for every other call.
+    SWIM_COACH_RESPONSE_MAX_TOKENS = int(os.getenv("SWIM_COACH_RESPONSE_MAX_TOKENS", 4096))
+
     # Sampling temperature for native function-calling (tool) requests.
     # Tool selection and JSON arguments must be deterministic, so this defaults
     # to 0.0 while free-text responses keep the higher sampling temperature

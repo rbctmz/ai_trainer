@@ -49,6 +49,85 @@ def call(name, arguments):
     }
 
 
+def broken_call(finish_reason="length"):
+    """A parse call whose wire arguments were destroyed before the adapter."""
+    return {
+        "text": "",
+        "finish_reason": finish_reason,
+        "tool_calls": [
+            {
+                "id": "call1",
+                "name": "parse_swim_import",
+                "arguments": {},
+                "arguments_error": "invalid_json",
+            }
+        ],
+    }
+
+
+def three_workout_content():
+    """Synthetic week: nested repeats, a seconds rest and a breaths rest."""
+    from tests.smoke._swim_import_fixtures import meters
+
+    base = content()
+    return {
+        "title": base["title"],
+        "source_spans": base["source_spans"],
+        "workouts": [
+            {
+                "id": "week-1",
+                "title": "Intervals",
+                "environment": "pool",
+                "pool_length_meters": 25,
+                "steps": [
+                    {
+                        "kind": "group",
+                        "id": "w1.series",
+                        "name": "4x100 m",
+                        "repeat": {
+                            "kind": "count",
+                            "count": {"minimum": 4, "maximum": 4},
+                        },
+                        "last_rest": "omit",
+                        "steps": [
+                            meters("w1.swim", 100),
+                            {
+                                "id": "w1.rest",
+                                "kind": "rest",
+                                "mode": "fixed",
+                                "seconds": {"minimum": 20, "maximum": 20},
+                            },
+                        ],
+                    },
+                    meters("w1.main", 200),
+                ],
+            },
+            {
+                "id": "week-2",
+                "title": "Endurance",
+                "environment": "pool",
+                "pool_length_meters": 25,
+                "steps": [
+                    meters("w2.main", 400),
+                    {
+                        "id": "w2.rest",
+                        "kind": "rest",
+                        "mode": "open",
+                        "breaths": {"minimum": 3, "maximum": 4},
+                    },
+                ],
+            },
+            {
+                "id": "week-3",
+                "title": "Open water",
+                "environment": "open_water",
+                "pool_length_meters": None,
+                "steps": [meters("w3.main", 1000)],
+            },
+        ],
+    }
+
+
 @pytest.fixture
 def setup(tmp_path, monkeypatch):
     from config.settings import Settings
@@ -642,7 +721,8 @@ def test_invalid_deepseek_parse_logs_only_schema_details(setup, monkeypatch, cap
     out = events(response)
     update = next(event for event in out if event["type"] == "swim_import")
     assert update["status"] == "error"
-    assert update["code"] == "swim_coach_tool_failed"
+    # Issue #890: valid JSON rejected by the schema is its own safe category.
+    assert update["code"] == "swim_coach_parse_schema_error"
     assert update["revision"] == 0 and update["readback_status"] == "current"
     assert len(outbound) == 1
     assert outbound[0]["tool_choice"] == "required"
@@ -706,7 +786,7 @@ def test_parse_button_clarifies_inconsistent_workout_context(
     assert drafts.get_draft(db, empty["import_id"]) == empty
     assert len(provider.calls) == 1
     if extra_argument:
-        assert (update["status"], update["code"]) == ("error", "swim_coach_tool_failed")
+        assert (update["status"], update["code"]) == ("error", "swim_coach_parse_schema_error")
         assert "длину дорожки" not in answer
     else:
         assert (update["status"], update["code"]) == ("unparsed", None)
@@ -757,3 +837,193 @@ def test_swim_import_requests_cue_scope_and_retries_the_same_draft(setup, monkey
     assert series["instructions"].rstrip(".") == EFFORT_CUE
     assert series["steps"][1]["instructions"] == PACE_CUE
     assert series["steps"][0]["instructions"] == ""
+
+
+# ---------------------------------------------------------------------------
+# Truncated parse recovery (issue #890)
+# ---------------------------------------------------------------------------
+
+
+def _assert_three_workout_week(document):
+    assert [w["id"] for w in document["workouts"]] == ["week-1", "week-2", "week-3"]
+    series = document["workouts"][0]["steps"][0]
+    assert series["kind"] == "group"
+    assert series["repeat"] == {"kind": "count", "count": {"minimum": 4, "maximum": 4}}
+    assert series["steps"][1]["seconds"] == {"minimum": 20, "maximum": 20}
+    breaths_rest = document["workouts"][1]["steps"][1]
+    assert breaths_rest["mode"] == "open"
+    assert breaths_rest["breaths"] == {"minimum": 3, "maximum": 4}
+    assert document["workouts"][2]["environment"] == "open_water"
+
+
+def test_dialogue_recovers_week_after_truncated_parse_arguments(setup, monkeypatch):
+    client, db, _ = setup
+    empty = capture(db)
+    # First loop: broken call, then an empty round. The service-level recovery
+    # attempt must consume the complete third response in the same turn.
+    provider = Provider(
+        [
+            broken_call(),
+            {"text": "", "tool_calls": []},
+            call("parse_swim_import", {"content": three_workout_content()}),
+        ]
+    )
+    monkeypatch.setattr(coach, "resolve_provider", lambda _: provider)
+
+    reply = client.post(
+        "/api/coach/swim-import",
+        json=request(empty, message="Бассейн, дорожка 25 метров."),
+    )
+    out = events(reply)
+    update = next(e for e in out if e["type"] == "swim_import")
+
+    assert (update["status"], update["code"], update["revision"]) == ("draft", None, 1)
+    # Two first-loop rounds, then the recovery round consumed the complete
+    # response (a fourth provider call is the loop's trailing text round).
+    assert len(provider.calls) == 4
+    current = drafts.get_draft(db, empty["import_id"])
+    assert current["revision"] == 1
+    _assert_three_workout_week(current["document"])
+    assert library.list_programs(db) == []
+
+
+def test_parse_button_recovers_from_truncated_deepseek_sdk_arguments(setup, monkeypatch):
+    from config.settings import Settings
+
+    monkeypatch.setattr(Settings, "SWIM_COACH_RESPONSE_MAX_TOKENS", 4096, raising=False)
+    client, db, _ = setup
+    empty = capture(db)
+    provider = DeepSeekProvider(
+        settings=SimpleNamespace(
+            DEEPSEEK_API_KEY=None,
+            DEEPSEEK_MODEL="offline",
+            DEEPSEEK_BASE_URL="https://provider.invalid",
+            AI_RESPONSE_MAX_TOKENS=1800,
+            AI_TOOLS_TEMPERATURE=0,
+            AI_DEEPSEEK_THINKING=True,
+        )
+    )
+    provider.api_key = "offline-only"
+    outbound = []
+    complete = json.dumps({"content": three_workout_content()})
+
+    def create(**kwargs):
+        outbound.append(kwargs)
+        if len(outbound) == 1:
+            function = SimpleNamespace(
+                name="parse_swim_import",
+                arguments='{"content":{"workouts":[',
+            )
+            finish = "length"
+        else:
+            function = SimpleNamespace(name="parse_swim_import", arguments=complete)
+            finish = "tool_calls"
+        message = SimpleNamespace(
+            content="",
+            tool_calls=[SimpleNamespace(id="call1", function=function)],
+        )
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=message, finish_reason=finish)]
+        )
+
+    provider.client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=create)),
+    )
+    monkeypatch.setattr(coach, "resolve_provider", lambda _: provider)
+
+    reply = client.post(
+        "/api/coach/swim-import", json=request(empty, intent="parse")
+    )
+    out = events(reply)
+    update = next(e for e in out if e["type"] == "swim_import")
+
+    assert (update["status"], update["code"], update["revision"]) == ("draft", None, 1)
+    assert len(outbound) == 2
+    assert [kwargs["max_tokens"] for kwargs in outbound] == [4096, 4096]
+    assert all(kwargs["tool_choice"] == "required" for kwargs in outbound)
+    assert '{"content":{"workouts":[' not in reply.text
+    current = drafts.get_draft(db, empty["import_id"])
+    assert current["revision"] == 1
+    _assert_three_workout_week(current["document"])
+
+
+@pytest.mark.parametrize(
+    "finish_reason, code, claims_limit",
+    [
+        ("length", "swim_coach_parse_truncated", True),
+        ("tool_calls", "swim_coach_parse_invalid_json", False),
+    ],
+)
+def test_unrecovered_broken_parse_reports_specific_safe_reason(
+    setup, monkeypatch, finish_reason, code, claims_limit
+):
+    client, db, _ = setup
+    empty = capture(db)
+    provider = Provider(
+        [
+            broken_call(finish_reason),
+            {"text": "", "tool_calls": []},
+            broken_call(finish_reason),
+            {"text": "", "tool_calls": []},
+        ]
+    )
+    monkeypatch.setattr(coach, "resolve_provider", lambda _: provider)
+
+    reply = client.post("/api/coach/swim-import", json=request(empty))
+    out = events(reply)
+    update = next(e for e in out if e["type"] == "swim_import")
+    answer = next(e["content"] for e in out if e["type"] == "token")
+
+    assert (update["status"], update["code"], update["revision"]) == ("error", code, 0)
+    assert ("лимит длины ответа" in answer) is claims_limit
+    assert "Исходник сохранён" in answer
+    assert "в диалоге" in answer
+    assert len(provider.calls) == 4
+    assert drafts.get_draft(db, empty["import_id"]) == empty
+
+
+def test_empty_parse_arguments_are_reported_without_a_retry(setup, monkeypatch):
+    client, db, _ = setup
+    empty = capture(db)
+    provider = Provider([call("parse_swim_import", {})])
+    monkeypatch.setattr(coach, "resolve_provider", lambda _: provider)
+
+    reply = client.post(
+        "/api/coach/swim-import", json=request(empty, intent="parse")
+    )
+    out = events(reply)
+    update = next(e for e in out if e["type"] == "swim_import")
+    answer = next(e["content"] for e in out if e["type"] == "token")
+
+    assert update["code"] == "swim_coach_parse_empty_arguments"
+    assert update["revision"] == 0
+    assert "не вернул структуру программы" in answer
+    assert "Исходник сохранён" in answer
+    assert "Разобрать с Коучем" in answer
+    # The two loop rounds only — empty arguments never trigger a recovery call.
+    assert len(provider.calls) == 2
+    assert drafts.get_draft(db, empty["import_id"]) == empty
+
+
+def test_recovery_is_skipped_when_the_revision_moved_externally(setup, monkeypatch):
+    client, db, _ = setup
+    empty = capture(db)
+
+    class BumpingProvider(Provider):
+        def generate_with_tools(self, messages, tools, system_prompt=""):
+            result = super().generate_with_tools(messages, tools, system_prompt)
+            if len(self.calls) == 2:
+                parse(db, empty)
+            return result
+
+    provider = BumpingProvider([broken_call(), {"text": "", "tool_calls": []}])
+    monkeypatch.setattr(coach, "resolve_provider", lambda _: provider)
+
+    reply = client.post("/api/coach/swim-import", json=request(empty))
+    out = events(reply)
+    update = next(e for e in out if e["type"] == "swim_import")
+
+    assert len(provider.calls) == 2
+    assert update["code"] == "swim_import_stale"
+    assert update["revision"] == 1
+    assert drafts.get_draft(db, empty["import_id"])["revision"] == 1
