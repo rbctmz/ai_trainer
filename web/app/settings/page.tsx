@@ -7,8 +7,8 @@ export default function SettingsPage() {
     <main className="space-y-5">
       <h1 className="text-2xl font-bold text-ink">Настройки</h1>
       <ConnectionsSection />
-      <CoverageSection />
       <BackupsSection />
+      <CoverageSection />
     </main>
   );
 }
