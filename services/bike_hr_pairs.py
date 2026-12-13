@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Optional
 
 from config.settings import Settings
-from data.data_processor import resolve_ftp_for_activity
+from data.data_processor import resolve_ftp_for_activity, resolve_stored_manual_threshold
 from utils.product_semantics import normalize_sport_key
 
 
@@ -103,7 +103,15 @@ def record_bike_hr_pair(database, row: dict) -> bool:
     timeline = get_timeline() if callable(get_timeline) else []
     ftp_on_date = None
     ftp_verified = False
-    if history and activity_day is not None:
+    # #887 D7: a manual value in force at a proven stored start wins over
+    # the dated profile history; otherwise the existing chain is unchanged.
+    manual_hist = resolve_stored_manual_threshold(
+        database, "ftp", "bike", started_at_stored=row.get("started_at_utc")
+    )
+    if manual_hist["manual_value"] is not None:
+        ftp_on_date = manual_hist["manual_value"]
+        ftp_verified = True
+    elif history and activity_day is not None:
         ftp_on_date, ftp_verified = resolve_ftp_for_activity(
             history,
             timeline,

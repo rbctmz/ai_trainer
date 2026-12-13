@@ -10,7 +10,12 @@ import uuid
 from typing import Any, Dict, Literal, Mapping
 
 from config.settings import Settings
-from data.data_processor import ActivityProcessor, resolve_athlete_tss_profile
+from data.data_processor import (
+    ActivityProcessor,
+    resolve_auto_threshold,
+    resolve_historical_manual_threshold,
+    resolve_stored_manual_threshold,
+)
 from data.data_processor_phase1 import Phase1DataProcessor
 from models.activity_intervals import normalize_garmin_splits_payload
 from services.activity_ingest import ingest_provider_activity, normalize_provider_activity
@@ -41,6 +46,30 @@ _TRANSIENT_ERROR_MARKERS = (
     "connection error",
     "remote disconnected",
 )
+
+
+def _resolve_batch_activity_ftp(database, activity, auto_ftp):
+    """Per-activity FTP for a Garmin sync batch (#887 D7).
+
+    A proven raw Garmin start (``startTimeGMT`` with a time component, even
+    genuine midnight) resolves the manual layer at that instant; without a
+    raw start the stored form applies (exact-midnight stored values stay
+    unproven). No applicable manual value -> the batch automatic base,
+    which excludes the current manual value.
+    """
+    raw_start = activity.get("startTimeGMT")
+    if raw_start:
+        hist = resolve_historical_manual_threshold(
+            database, "ftp", "bike", started_at_raw=raw_start
+        )
+    else:
+        hist = resolve_stored_manual_threshold(
+            database,
+            "ftp",
+            "bike",
+            started_at_stored=activity.get("started_at_utc"),
+        )
+    return hist["manual_value"] if hist["manual_value"] is not None else auto_ftp
 
 
 def _empty_activity_counts() -> SyncCounts:
@@ -690,7 +719,14 @@ def _sync_activities(
     if df.empty:
         return counts
 
-    ftp, lthr, swim_css = resolve_athlete_tss_profile(database)
+    # #887 D7: batch base excludes the manual layer; per-activity proven
+    # starts inside a manual window override it via _resolve_batch_activity_ftp.
+    profile_snapshot = database.get_athlete_profile() or {}
+    ftp_auto = resolve_auto_threshold(
+        database, "ftp", profile=profile_snapshot
+    )["value"]
+    lthr = profile_snapshot.get("lthr") or Settings.USER_LTHR
+    swim_css = profile_snapshot.get("swim_threshold_pace_seconds_per_100m")
     for _, row in df.iterrows():
         # The ENTIRE per-activity pipeline — row.to_dict → resolve_tss → pre-clean →
         # normalize → ingest — runs under ONE try/except, so ANY per-activity failure
@@ -706,10 +742,13 @@ def _sync_activities(
             if not activity_id:  # matches legacy sync_activities' skip test
                 counts["skipped"] += 1
                 continue
+            activity_ftp = _resolve_batch_activity_ftp(
+                database, activity_dict, ftp_auto
+            )
             activity_dict.update(
                 ActivityProcessor.resolve_tss(
                     activity_dict,
-                    ftp=ftp,
+                    ftp=activity_ftp,
                     lthr=lthr,
                     swim_threshold_pace_seconds_per_100m=swim_css,
                 )

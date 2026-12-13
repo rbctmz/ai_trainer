@@ -14,7 +14,7 @@ This document is maintained in accordance with `.agent/PLANS.md` in the reposito
 - [x] (2026-12-13) Редакция 2 по R1–R7; раунд 2: R1/R2/R4/R5/R7 закрыты, R3/R6 P2 закрыты редакцией 2.1 в обоих документах. Бюджет ревью 2/2; M0 и M1 делегируемы сейчас, M2 — после этих уточнений (внесены).
 - [x] M0: baseline characterization 198 passed на `e0c6a95` (выполнено владельцем 2026-12-13 до делегирования M1).
 - [x] M1: журнал + резолвер с режимами current/historical/unknown_start + `Settings.*_EXPLICIT` (write-API нет). Draft PR #888: RED — коллекция падала на отсутствующем API, затем 6 поведенческих падений по ревью раунда 1; GREEN — 22 passed в `test_threshold_overrides.py`, baseline + новые = 220 passed одним прогоном.
-- [ ] M2: исторические потребители FTP (Garmin-batch, repair, bike HR pairs), characterization repair на provider-fallback строках, drift на эффективное FTP.
+- [x] M2: исторические потребители FTP (Garmin-batch per-activity, repair, bike HR pairs), characterization repair на provider-fallback строках (два инварианта R6), drift на эффективное FTP с фильтром 10%/30 дней (D15). Draft PR по #887: 226 passed в объединённом наборе (198 baseline + 28 новых).
 - [ ] M3: planning FTP (snapshot + источники каталога).
 - [ ] M4: API чтения `effective_thresholds` с `after_reset`-preview; типы и контракт по направлению D13.
 - [ ] M5: write-API FTP (PUT/reset) с валидацией D10, идемпотентностью D11 и логом без чисел D14.

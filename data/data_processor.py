@@ -129,6 +129,74 @@ def resolve_historical_manual_threshold(
     return {"manual_value": value, "proven": True, "verified": True}
 
 
+def parse_stored_proven_start_instant(value):
+    """Proven instant for a *stored* ``started_at_utc`` value (#887 D7).
+
+    Stored values may already have passed normalization that turned a
+    date-only raw start into midnight UTC; that information is gone, so an
+    exact-midnight stored instant does not prove the start time. Genuine
+    midnight starts lose historical manual resolution and fall back to the
+    dated auto chain — the conservative direction.
+    """
+    instant = parse_proven_start_instant(value)
+    if instant is None:
+        return None
+    if (instant.hour, instant.minute, instant.second, instant.microsecond) == (
+        0,
+        0,
+        0,
+        0,
+    ):
+        return None
+    return instant
+
+
+def _manual_at(database, field, discipline, instant):
+    getter = getattr(database, "get_manual_threshold_at", None)
+    return getter(field, discipline, instant) if callable(getter) else None
+
+
+def resolve_stored_manual_threshold(
+    database, field, discipline, *, started_at_stored
+):
+    """Historical manual layer for stored starts (repair/pairs, #887 D7)."""
+    _validate_threshold_key(field, discipline)
+    instant = parse_stored_proven_start_instant(started_at_stored)
+    if instant is None:
+        return {"manual_value": None, "proven": False, "verified": False}
+    return {
+        "manual_value": _manual_at(database, field, discipline, instant),
+        "proven": True,
+        "verified": True,
+    }
+
+
+def resolve_auto_threshold(database, field, discipline="bike", *, profile=_PROFILE_UNSET):
+    """Automatic-layer resolution with the manual layer excluded.
+
+    Profile -> env/builtin. Used as the fallback base for historical rows
+    whose start proves no manual value was in force (#887 D7): today's
+    manual value must never backfill into those rows.
+    """
+    from config.settings import Settings as _Settings
+
+    _validate_threshold_key(field, discipline)
+    snapshot = (
+        database.get_athlete_profile() if profile is _PROFILE_UNSET else profile
+    ) or {}
+    profile_value = snapshot.get(field) or None
+    if profile_value is not None:
+        return {"value": profile_value, "source": "profile"}
+    if field == "ftp":
+        env_value, env_explicit = _Settings.USER_FTP, _Settings.USER_FTP_EXPLICIT
+    else:
+        env_value, env_explicit = _Settings.USER_LTHR, _Settings.USER_LTHR_EXPLICIT
+    return {
+        "value": env_value,
+        "source": "env" if env_explicit else "builtin_default",
+    }
+
+
 def resolve_athlete_ftp_lthr(database):
     """Return (ftp, lthr) to use for TSS math: the athlete's Intervals.icu-synced
     profile when available, falling back to the static Settings.USER_FTP/USER_LTHR

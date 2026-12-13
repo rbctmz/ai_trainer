@@ -1057,8 +1057,9 @@ class Database:
         """
         from data.data_processor import (
             ActivityProcessor,
-            resolve_athlete_tss_profile,
+            resolve_auto_threshold,
             resolve_ftp_for_activity,
+            resolve_stored_manual_threshold,
         )
 
         conn.row_factory = sqlite3.Row
@@ -1077,12 +1078,26 @@ class Database:
         ftp_history = profile_store.ftp_history()
         ftp_timeline = profile_store.ftp_timeline()
 
-        ftp, lthr, swim_css = resolve_athlete_tss_profile(self)
+        # #887 D7: the repair fallback base excludes the manual layer.
+        # resolve_athlete_tss_profile is manual-aware since M1; using it here
+        # would backfill today's manual FTP into historical rows on reopen.
+        profile_snapshot = profile_store.get() or {}
+        ftp = resolve_auto_threshold(self, "ftp", profile=profile_snapshot)["value"]
+        lthr = profile_snapshot.get("lthr") or Settings.USER_LTHR
+        swim_css = profile_snapshot.get("swim_threshold_pace_seconds_per_100m")
 
         for row in rows:
             activity = dict(row)
             row_ftp = ftp
-            if ftp_history:
+            manual_hist = resolve_stored_manual_threshold(
+                self,
+                "ftp",
+                "bike",
+                started_at_stored=activity.get("started_at_utc"),
+            )
+            if manual_hist["manual_value"] is not None:
+                row_ftp = manual_hist["manual_value"]
+            elif ftp_history:
                 try:
                     activity_date = datetime.strptime(
                         str(activity.get("date"))[:10], "%Y-%m-%d"
