@@ -9,15 +9,17 @@ reset is an event too, never a delete (ADR-0006 pattern).
 """
 from __future__ import annotations
 
-import math
 import sqlite3
-from datetime import datetime
 from typing import Any, Optional
 
 # field -> (unit, disciplines). LTHR keys are reserved by the schema; the
 # release-1 resolver ignores manual LTHR events (legacy scalar behavior).
 FIELD_UNITS = {"ftp": "W", "lthr": "bpm"}
 DISCIPLINES = ("bike", "run", "swim")
+# Manual input ranges are strict schema-level guards (D10): a tiny positive
+# float would overflow the TSS division on the next database open, so the
+# journal must refuse anything but an in-range integer before INSERT.
+FIELD_RANGES = {"ftp": (1, 1000), "lthr": (1, 250)}
 
 
 def create_manual_threshold_events_table(conn: sqlite3.Connection) -> None:
@@ -38,25 +40,23 @@ def create_manual_threshold_events_table(conn: sqlite3.Connection) -> None:
 
 
 def _validate_key(field: str, discipline: str) -> str:
+    # Error messages name the restriction only, never the submitted input.
     if field not in FIELD_UNITS:
-        raise ValueError(f"unknown threshold field: {field!r}")
+        raise ValueError("unknown threshold field")
     if field == "ftp" and discipline != "bike":
-        raise ValueError(f"ftp is bike-only, got discipline {discipline!r}")
+        raise ValueError("ftp threshold is bike-only")
     if discipline not in DISCIPLINES:
-        raise ValueError(f"unknown discipline: {discipline!r}")
+        raise ValueError("unknown discipline")
     return FIELD_UNITS[field]
 
 
-def _validate_value(value: Any) -> float:
-    if isinstance(value, bool):
-        raise ValueError("threshold value must be a number")
-    try:
-        number = float(value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"threshold value is not numeric: {value!r}") from exc
-    if not math.isfinite(number) or number <= 0:
-        raise ValueError(f"threshold value must be finite and positive: {value!r}")
-    return number
+def _validate_value(field: str, value: Any) -> float:
+    low, high = FIELD_RANGES[field]
+    if type(value) is not int or not (low <= value <= high):
+        raise ValueError(
+            f"manual threshold must be an integer in {low}..{high}"
+        )
+    return float(value)
 
 
 class ThresholdOverrideStore:
@@ -111,8 +111,8 @@ class ThresholdOverrideStore:
         """
         from data.data_processor import parse_utc_instant
 
-        at = instant if isinstance(instant, datetime) else parse_utc_instant(instant)
-        if at is None:
+        at = parse_utc_instant(instant)
+        if at is None or at != at:  # NaT parses to itself and is not equal
             return None
         active: Optional[float] = None
         for event in self._rows(field, discipline):
@@ -152,7 +152,7 @@ class ThresholdOverrideStore:
         Returns True when a row was inserted.
         """
         unit = _validate_key(field, discipline)
-        number = _validate_value(value)
+        number = _validate_value(field, value)
 
         def work() -> bool:
             if self.current_manual_value(field, discipline) == number:

@@ -287,3 +287,104 @@ def test_store_state_at_uses_parsed_instants(tmp_path):
     assert store.manual_value_at("ftp", "bike", "2026-07-10T07:00:00Z") is None
     assert store.manual_value_at("ftp", "bike", "2026-07-10T09:00:00+00:00") == 255.0
     conn.close()
+
+
+# --- review #888 round 1 regressions ----------------------------------------
+
+
+def test_store_rejects_non_integer_and_out_of_range_values(tmp_path):
+    db = _db(tmp_path)
+    for bad in (1e-160, 0.5, 255.0, "255", True, None, 0, 1001):
+        with pytest.raises(ValueError):
+            db.record_manual_threshold("ftp", "bike", bad)
+    with pytest.raises(ValueError):
+        db.record_manual_threshold("lthr", "bike", 251)
+    assert db.get_manual_threshold_history("ftp", "bike") == []
+
+    # Boundary values are accepted.
+    assert db.record_manual_threshold("ftp", "bike", 1) is True
+    assert db.record_manual_threshold("ftp", "bike", 1000) is True
+
+
+def test_reopen_after_refused_tiny_ftp_succeeds(tmp_path):
+    path = str(tmp_path / "reopen_refused.db")
+    db = Database(path)
+    _save_profile(db, ftp=240.0)
+    with pytest.raises(ValueError) as excinfo:
+        db.record_manual_threshold("ftp", "bike", 1e-160)
+    # Error text must not echo the submitted value.
+    assert "1e-160" not in str(excinfo.value)
+
+    reopened = Database(path)
+    assert reopened.get_manual_threshold_history("ftp", "bike") == []
+
+
+def test_nat_start_is_unknown_not_proven(tmp_path):
+    import pandas as pd
+
+    db = _db(tmp_path)
+    db.record_manual_threshold("ftp", "bike", 255)
+
+    assert parse_proven_start_instant(pd.NaT) is None
+    got = resolve_historical_manual_threshold(
+        db, "ftp", "bike", started_at_raw=pd.NaT
+    )
+    assert got == {"manual_value": None, "proven": False, "verified": False}
+    assert db.get_manual_threshold_at("ftp", "bike", pd.NaT) is None
+
+
+def test_naive_datetime_agrees_with_utc_text(tmp_path):
+    from datetime import datetime
+
+    db = _db(tmp_path)
+    _insert_event(db, "ftp", "bike", "set", 255, "2026-07-10 08:00:00", "W")
+
+    naive = datetime(2026, 7, 10, 9, 0, 0)
+    assert db.get_manual_threshold_at("ftp", "bike", naive) == 255.0
+    assert db.get_manual_threshold_at(
+        "ftp", "bike", "2026-07-10T09:00:00Z"
+    ) == 255.0
+
+
+def test_tss_profile_uses_single_snapshot(tmp_path):
+    db = _db(tmp_path)
+    first = {
+        "ftp": 240.0,
+        "lthr": 160.0,
+        "swim_threshold_pace_seconds_per_100m": 120.0,
+        "source": "intervals_icu",
+    }
+    second = {
+        "ftp": 245.0,
+        "lthr": 165.0,
+        "swim_threshold_pace_seconds_per_100m": 110.0,
+        "source": "intervals_icu",
+    }
+    snapshots = [first, second]
+    db.get_athlete_profile = lambda: snapshots.pop(0) if snapshots else second
+
+    ftp, lthr, css = resolve_athlete_tss_profile(db)
+    assert (ftp, lthr, css) == (240.0, 160.0, 120.0)
+
+
+def test_resolver_rejects_invalid_keys(tmp_path):
+    db = _db(tmp_path)
+    _save_profile(db, ftp=240.0)
+    for field, discipline in (
+        ("ftp", "run"),
+        ("ftp", "swim"),
+        ("ftp", "row"),
+        ("power", "bike"),
+        ("max_hr", "bike"),
+        ("lthr", "row"),
+    ):
+        with pytest.raises(ValueError):
+            resolve_threshold_contexts(db, field, discipline)
+        with pytest.raises(ValueError):
+            resolve_historical_manual_threshold(
+                db, field, discipline, started_at_raw="2026-07-10T09:00:00Z"
+            )
+
+    empty = _db(tmp_path, "empty_keys.db")
+    with pytest.raises(ValueError):
+        resolve_threshold_contexts(empty, "ftp", "run")

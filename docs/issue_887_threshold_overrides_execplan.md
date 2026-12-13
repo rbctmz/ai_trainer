@@ -13,7 +13,7 @@ This document is maintained in accordance with `.agent/PLANS.md` in the reposito
 - [x] (2026-12-13) Slice spec + ExecPlan v1; независимое ревью раунд 1 — BLOCK (R1–R7).
 - [x] (2026-12-13) Редакция 2 по R1–R7; раунд 2: R1/R2/R4/R5/R7 закрыты, R3/R6 P2 закрыты редакцией 2.1 в обоих документах. Бюджет ревью 2/2; M0 и M1 делегируемы сейчас, M2 — после этих уточнений (внесены).
 - [x] M0: baseline characterization 198 passed на `e0c6a95` (выполнено владельцем 2026-12-13 до делегирования M1).
-- [x] M1: журнал + резолвер с режимами current/historical/unknown_start + `Settings.*_EXPLICIT` (write-API нет). Draft PR по #887: RED — коллекция новых тестов падала на отсутствующем API; GREEN — 16 passed, baseline-набор 213 passed вместе с новыми.
+- [x] M1: журнал + резолвер с режимами current/historical/unknown_start + `Settings.*_EXPLICIT` (write-API нет). Draft PR #888: RED — коллекция падала на отсутствующем API, затем 6 поведенческих падений по ревью раунда 1; GREEN — 22 passed в `test_threshold_overrides.py`, baseline + новые = 220 passed одним прогоном.
 - [ ] M2: исторические потребители FTP (Garmin-batch, repair, bike HR pairs), characterization repair на provider-fallback строках, drift на эффективное FTP.
 - [ ] M3: planning FTP (snapshot + источники каталога).
 - [ ] M4: API чтения `effective_thresholds` с `after_reset`-preview; типы и контракт по направлению D13.

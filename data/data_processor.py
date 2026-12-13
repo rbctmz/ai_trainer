@@ -27,18 +27,33 @@ def parse_proven_start_instant(value):
     must pass the raw provider value before any normalization that could
     turn a date-only start into midnight.
     """
-    if value is None:
+    if value is None or value is pd.NaT:
         return None
     if isinstance(value, datetime):
         parsed = parse_utc_instant(value)
-        return parsed
+        return None if parsed is None or parsed != parsed else parsed
     raw = str(value).strip()
     if not raw or ("T" not in raw and " " not in raw):
         return None
     return parse_utc_instant(raw)
 
 
-def resolve_threshold_contexts(database, field, discipline="bike"):
+_PROFILE_UNSET = object()
+
+
+def _validate_threshold_key(field, discipline):
+    # Read-side key rules mirror the store (D2): FTP is bike-only, unknown
+    # fields must never fall into the legacy LTHR branch. Messages name the
+    # restriction only, never the submitted input.
+    if field not in ("ftp", "lthr"):
+        raise ValueError("unknown threshold field")
+    if field == "ftp" and discipline != "bike":
+        raise ValueError("ftp threshold is bike-only")
+    if discipline not in ("bike", "run", "swim"):
+        raise ValueError("unknown discipline")
+
+
+def resolve_threshold_contexts(database, field, discipline="bike", *, profile=_PROFILE_UNSET):
     """Effective threshold values per context for one (field, discipline).
 
     Returns manual/profile components plus the TSS and planning resolutions.
@@ -49,6 +64,8 @@ def resolve_threshold_contexts(database, field, discipline="bike"):
     """
     from config.settings import Settings as _Settings
 
+    _validate_threshold_key(field, discipline)
+
     manual_state = (
         _manual_threshold_state(database, field, discipline)
         if field == "ftp"
@@ -57,8 +74,12 @@ def resolve_threshold_contexts(database, field, discipline="bike"):
     manual_value = manual_state["value"] if manual_state else None
     manual_at = manual_state["effective_at"] if manual_state else None
 
-    profile = database.get_athlete_profile() or {}
-    profile_value = profile.get(field) or None
+    # One snapshot per resolution: callers that already read the profile
+    # (e.g. the TSS resolver) pass it in so FTP/LTHR/CSS never mix versions.
+    snapshot = (
+        database.get_athlete_profile() if profile is _PROFILE_UNSET else profile
+    ) or {}
+    profile_value = snapshot.get(field) or None
 
     env_value, env_explicit = (
         (_Settings.USER_FTP, _Settings.USER_FTP_EXPLICIT)
@@ -99,6 +120,7 @@ def resolve_historical_manual_threshold(
     value. Unproven start (date-only, missing, unparseable): proven and
     verified are both False and the manual layer never applies.
     """
+    _validate_threshold_key(field, discipline)
     instant = parse_proven_start_instant(started_at_raw)
     if instant is None:
         return {"manual_value": None, "proven": False, "verified": False}
@@ -127,9 +149,11 @@ def resolve_athlete_tss_profile(database):
     profile = database.get_athlete_profile()
     if not profile:
         # #887: a manual FTP still wins over env/builtin with no profile at all.
-        ftp = resolve_threshold_contexts(database, "ftp")["tss_value"]
+        ftp = resolve_threshold_contexts(database, "ftp", profile=profile)[
+            "tss_value"
+        ]
         return ftp, Settings.USER_LTHR, None
-    ftp = resolve_threshold_contexts(database, "ftp")["tss_value"]
+    ftp = resolve_threshold_contexts(database, "ftp", profile=profile)["tss_value"]
     lthr = profile.get('lthr') or Settings.USER_LTHR
     swim_css = profile.get('swim_threshold_pace_seconds_per_100m')
     return ftp, lthr, swim_css
