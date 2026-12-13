@@ -604,6 +604,73 @@ def test_explicit_frozen_today_date_gets_today_action_context(today, user_input)
     ]
 
 
+def test_native_loop_propagates_parse_diagnostics_without_raw_arguments(caplog):
+    """Issue #890: broken wire arguments reach tool results as safe codes only."""
+
+    class Provider:
+        def __init__(self):
+            self.overrides = []
+
+        def generate_with_tools(
+            self, messages, tools, system_prompt="", *, max_tokens_override=None
+        ):
+            self.overrides.append(max_tokens_override)
+            return {
+                "text": "",
+                "finish_reason": "length",
+                "tool_calls": [
+                    {
+                        "id": "call-1",
+                        "name": "parse_swim_import",
+                        "arguments": {},
+                        "arguments_error": "invalid_json",
+                    }
+                ],
+            }
+
+    provider = Provider()
+    ai_tools = _DummyAiTools(
+        responses={"parse_swim_import": {"success": False, "error": "invalid"}}
+    )
+    _, results = ai_coach_runtime.run_native_tool_loop(
+        provider,
+        ai_tools,
+        "разбери неделю",
+        [],
+        lambda name, data: f"{name}:{data}",
+        max_rounds=1,
+        max_tokens_override=4096,
+    )
+
+    assert provider.overrides == [4096]
+    (entry,) = results
+    assert entry["arguments_error"] == "invalid_json"
+    assert entry["finish_reason"] == "length"
+    assert entry["params"] == {}
+    assert "swim" not in str(entry["params"])
+    assert "parse_swim_import" in caplog.text
+    assert "invalid_json" in caplog.text and "length" in caplog.text
+
+
+def test_native_loop_never_forwards_override_to_a_legacy_provider():
+    """Issue #890: providers without the keyword keep working unchanged."""
+
+    class Provider:
+        def generate_with_tools(self, messages, tools, system_prompt=""):
+            return {"text": "ok", "tool_calls": []}
+
+    _, results = ai_coach_runtime.run_native_tool_loop(
+        Provider(),
+        _DummyAiTools(),
+        "привет",
+        [],
+        lambda name, data: f"{name}:{data}",
+        max_tokens_override=4096,
+    )
+
+    assert results == []
+
+
 def test_finalize_without_provider_keeps_previous_behavior():
     ai_tools = _DummyAiTools()
 
