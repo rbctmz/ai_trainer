@@ -106,6 +106,29 @@ def test_parser_function_call_normalizes_identity():
     ]
 
 
+def test_parser_flags_truncated_and_non_object_string_arguments():
+    """Issue #890: a truncated Responses function call must not look like `{}`."""
+    from models.ai_providers import responses_output_to_result
+
+    truncated = responses_output_to_result(
+        [_function_call_item("call_1", "parse_swim_import", '{"content":{"workouts":[')]
+    )
+    assert truncated["tool_calls"] == [
+        {
+            "id": "call_1",
+            "name": "parse_swim_import",
+            "arguments": {},
+            "arguments_error": "invalid_json",
+        }
+    ]
+
+    non_object = responses_output_to_result(
+        [_function_call_item("call_2", "parse_swim_import", "[1, 2]")]
+    )
+    assert non_object["tool_calls"][0]["arguments_error"] == "non_object_arguments"
+    assert '{"content"' not in str(truncated)
+
+
 def test_parser_skips_reasoning_items():
     from models.ai_providers import responses_output_to_result
 
@@ -220,6 +243,30 @@ def test_adapter_calls_responses_create_with_instructions_tools_input():
     ]
     assert kwargs["input"] == [{"role": "user", "content": "привет"}]
     assert result == {"text": "готово", "tool_calls": []}
+
+
+def test_adapter_preserves_incomplete_status_and_broken_arguments():
+    """Issue #890: `status=incomplete` with a truncated call keeps both facts."""
+    provider, _ = _stub_responses_provider(
+        output=[_function_call_item("call_7", "parse_swim_import", '{"content":{')],
+        status="incomplete",
+    )
+
+    result = provider.generate_with_tools([{"role": "user", "content": "q"}], [])
+
+    assert result["finish_reason"] == "incomplete"
+    assert result["tool_calls"][0]["arguments"] == {}
+    assert result["tool_calls"][0]["arguments_error"] == "invalid_json"
+
+
+def test_adapter_max_tokens_override_raises_only_the_ceiling():
+    provider, client = _stub_responses_provider(output=[_message_item("готово")])
+
+    provider.generate_with_tools(
+        [{"role": "user", "content": "q"}], [], max_tokens_override=4096
+    )
+
+    assert client.last_kwargs["max_output_tokens"] == 4096
 
 
 def test_adapter_returns_normalized_tool_calls():

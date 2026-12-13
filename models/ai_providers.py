@@ -52,6 +52,55 @@ def probe_success_message(response_text: str) -> str:
     )
 
 
+def _safe_finish_reason(value: Any) -> Optional[str]:
+    """Return a short provider finish token, or None for anything unusual.
+
+    Only the token itself crosses the adapter boundary (issue #890): never a
+    raw payload, so a sanitized enum-like string is all downstream may see.
+    """
+    text = str(value or "").strip()
+    if not text or len(text) > 32:
+        return None
+    if not all(ch.isalnum() or ch in "_-" for ch in text):
+        return None
+    return text
+
+
+def _parse_native_tool_arguments(raw: Any) -> tuple[Dict[str, Any], Optional[str]]:
+    """Parse wire tool arguments into ``(arguments, safe_error_code)``.
+
+    Empty wire arguments and well-formed ``{}`` are a legitimate empty call
+    (many tools take no arguments) and carry no error. Unparseable JSON —
+    including a call truncated by the output budget — is ``invalid_json``;
+    well-formed JSON that is not an object is ``non_object_arguments``. The
+    raw string never leaves this helper (issue #890).
+    """
+    if raw is None or isinstance(raw, Mapping):
+        return dict(raw or {}), None
+    if isinstance(raw, str):
+        if not raw.strip():
+            return {}, None
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            return {}, "invalid_json"
+        if isinstance(parsed, dict):
+            return parsed, None
+        return {}, "non_object_arguments"
+    return {}, "non_object_arguments"
+
+
+def _output_token_budget(settings: Any, max_tokens_override: Optional[int]) -> int:
+    """Global cap, raised (never lowered) by an explicit per-call override."""
+    base = int(settings.AI_RESPONSE_MAX_TOKENS)
+    if max_tokens_override is None:
+        return base
+    try:
+        return max(base, int(max_tokens_override))
+    except (TypeError, ValueError):
+        return base
+
+
 def _native_tool_failure(provider_label: str, exc: Exception) -> Dict[str, Any]:
     return {
         "text": f"Ошибка {provider_label}: {exc}",
@@ -109,6 +158,8 @@ class AIProvider(ABC):
         messages: List[Dict[str, Any]],
         tools: List[Dict[str, Any]],
         system_prompt: str = "",
+        *,
+        max_tokens_override: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Нативный вызов с инструментами (Issue #190).
 
@@ -117,7 +168,11 @@ class AIProvider(ABC):
         ответ: ``{"text": str, "tool_calls": [{"id", "name", "arguments"}]}``,
         где ``arguments`` — уже распарсенный dict, никогда SDK-объект или
         JSON-строка. При ошибке SDK ответ может содержать безопасный код
-        ``provider_error`` отдельно от текста ошибки.
+        ``provider_error`` отдельно от текста ошибки. Отдельные вызовы с
+        непарсящимися аргументами могут нести безопасный ``arguments_error``,
+        а ответ целиком — санитизированный ``finish_reason``, когда провайдер
+        его сообщил; в счастливом пути форма ответа не меняется (#890).
+        ``max_tokens_override`` только повышает бюджет вывода этого вызова.
         """
         raise NotImplementedError(
             f"{type(self).__name__} не поддерживает нативный function calling"
@@ -125,24 +180,25 @@ class AIProvider(ABC):
 
 
 def _native_tool_calls_from_openai_message(message: Any) -> List[Dict[str, Any]]:
-    """Normalize OpenAI-style ``message.tool_calls`` into the shared shape."""
+    """Normalize OpenAI-style ``message.tool_calls`` into the shared shape.
+
+    A call whose arguments cannot be parsed keeps ``arguments={}`` for shape
+    compatibility but gains a safe ``arguments_error`` code instead of being
+    indistinguishable from a legitimate empty call (issue #890).
+    """
     normalized: List[Dict[str, Any]] = []
     for call in list(getattr(message, "tool_calls", None) or []):
         function = getattr(call, "function", None)
         raw_arguments = getattr(function, "arguments", "") if function else ""
-        try:
-            arguments = json.loads(raw_arguments) if raw_arguments else {}
-        except (TypeError, ValueError):
-            arguments = {}
-        if not isinstance(arguments, dict):
-            arguments = {}
-        normalized.append(
-            {
-                "id": str(getattr(call, "id", "") or ""),
-                "name": str(getattr(function, "name", "") or "") if function else "",
-                "arguments": arguments,
-            }
-        )
+        arguments, arguments_error = _parse_native_tool_arguments(raw_arguments)
+        normalized_call: Dict[str, Any] = {
+            "id": str(getattr(call, "id", "") or ""),
+            "name": str(getattr(function, "name", "") or "") if function else "",
+            "arguments": arguments,
+        }
+        if arguments_error is not None:
+            normalized_call["arguments_error"] = arguments_error
+        normalized.append(normalized_call)
     return normalized
 
 
@@ -217,6 +273,7 @@ class OpenAICompatibleToolsMixin:
         system_prompt: str = "",
         *,
         require_tool: bool = False,
+        max_tokens_override: Optional[int] = None,
     ) -> Dict[str, Any]:
         if not getattr(self, "client", None):
             return {"text": f"{type(self).__name__}: клиент не настроен", "tool_calls": []}
@@ -229,7 +286,7 @@ class OpenAICompatibleToolsMixin:
         request: Dict[str, Any] = {
             "model": self.model,
             "messages": full_messages,
-            "max_tokens": self.settings.AI_RESPONSE_MAX_TOKENS,
+            "max_tokens": _output_token_budget(self.settings, max_tokens_override),
             # Tool selection/arguments must be deterministic (issue #440).
             "temperature": self.settings.AI_TOOLS_TEMPERATURE,
         }
@@ -261,13 +318,17 @@ class OpenAICompatibleToolsMixin:
         message = choice.message
         tool_calls = _native_tool_calls_from_openai_message(message)
         text = str(getattr(message, "content", None) or "")
+        finish_reason = _safe_finish_reason(getattr(choice, "finish_reason", None))
         if not tool_calls and not text.strip():
             # A tool-call turn legitimately carries no text; a plain empty answer
             # does not, and the runtime must not treat it as a coach reply.
             text = missing_answer_notice(
-                type(self).__name__, self.settings.AI_RESPONSE_MAX_TOKENS, getattr(choice, "finish_reason", None)
+                type(self).__name__, self.settings.AI_RESPONSE_MAX_TOKENS, finish_reason
             )
-        return {"text": text, "tool_calls": tool_calls}
+        result: Dict[str, Any] = {"text": text, "tool_calls": tool_calls}
+        if finish_reason is not None:
+            result["finish_reason"] = finish_reason
+        return result
 
 
 class OpenAIProvider(OpenAICompatibleToolsMixin, AIProvider):
@@ -466,13 +527,15 @@ class AnthropicProvider(AIProvider):
         messages: List[Dict[str, Any]],
         tools: List[Dict[str, Any]],
         system_prompt: str = "",
+        *,
+        max_tokens_override: Optional[int] = None,
     ) -> Dict[str, Any]:
         if not self.client:
             return {"text": "Anthropic провайдер не настроен", "tool_calls": []}
 
         request: Dict[str, Any] = {
             "model": self.model,
-            "max_tokens": self.settings.AI_RESPONSE_MAX_TOKENS,
+            "max_tokens": _output_token_budget(self.settings, max_tokens_override),
             "temperature": 0.7,
             "messages": self._messages_for_tool_use(messages),
         }
@@ -500,15 +563,25 @@ class AnthropicProvider(AIProvider):
             if block_type == "text":
                 text_parts.append(str(getattr(block, "text", "") or ""))
             elif block_type == "tool_use":
-                raw_input = getattr(block, "input", None)
-                tool_calls.append(
-                    {
-                        "id": str(getattr(block, "id", "") or ""),
-                        "name": str(getattr(block, "name", "") or ""),
-                        "arguments": dict(raw_input) if isinstance(raw_input, dict) else {},
-                    }
+                arguments, arguments_error = _parse_native_tool_arguments(
+                    getattr(block, "input", None)
                 )
-        return {"text": "\n".join(part for part in text_parts if part), "tool_calls": tool_calls}
+                normalized_call: Dict[str, Any] = {
+                    "id": str(getattr(block, "id", "") or ""),
+                    "name": str(getattr(block, "name", "") or ""),
+                    "arguments": arguments,
+                }
+                if arguments_error is not None:
+                    normalized_call["arguments_error"] = arguments_error
+                tool_calls.append(normalized_call)
+        result = {
+            "text": "\n".join(part for part in text_parts if part),
+            "tool_calls": tool_calls,
+        }
+        finish_reason = _safe_finish_reason(getattr(response, "stop_reason", None))
+        if finish_reason is not None:
+            result["finish_reason"] = finish_reason
+        return result
 
     def is_available(self) -> bool:
         return self.client is not None and self.api_key is not None
@@ -715,6 +788,7 @@ class DeepSeekResponsesToolsMixin:
         system_prompt: str = "",
         *,
         require_tool: bool = False,
+        max_tokens_override: Optional[int] = None,
     ) -> Dict[str, Any]:
         if not getattr(self, "client", None):
             return {"text": f"{type(self).__name__}: клиент не настроен", "tool_calls": []}
@@ -723,7 +797,7 @@ class DeepSeekResponsesToolsMixin:
             "model": self.model,
             "input": _messages_to_responses_input(messages),
             "instructions": system_prompt or None,
-            "max_output_tokens": self.settings.AI_RESPONSE_MAX_TOKENS,
+            "max_output_tokens": _output_token_budget(self.settings, max_tokens_override),
             # Tool selection/arguments must be deterministic (issue #440).
             "temperature": self.settings.AI_TOOLS_TEMPERATURE,
         }
@@ -758,14 +832,17 @@ class DeepSeekResponsesToolsMixin:
             fallback = getattr(response, "output_text", None)
             if isinstance(fallback, str) and fallback:
                 result["text"] = fallback
+        finish_reason = _safe_finish_reason(getattr(response, "status", None))
         if not result["text"].strip() and not result["tool_calls"]:
             # Issue #558: `status=incomplete` with an all-reasoning output means
             # the budget ran out; the coach must not receive empty text.
             result["text"] = missing_answer_notice(
                 type(self).__name__,
                 self.settings.AI_RESPONSE_MAX_TOKENS,
-                getattr(response, "status", None),
+                finish_reason,
             )
+        if finish_reason is not None:
+            result["finish_reason"] = finish_reason
         return result
 
 
@@ -804,21 +881,17 @@ def responses_output_to_result(output_items: Any) -> Dict[str, Any]:
         if item_type == "message":
             text_parts.append(_message_text_from_content_parts(_item_value(item, "content")))
         elif item_type == "function_call":
-            arguments = _item_value(item, "arguments") or {}
-            if isinstance(arguments, str):
-                try:
-                    arguments = json.loads(arguments)
-                except ValueError:
-                    arguments = {}
-            if not isinstance(arguments, dict):
-                arguments = {}
-            tool_calls.append(
-                {
-                    "id": str(_item_value(item, "call_id") or _item_value(item, "id") or ""),
-                    "name": str(_item_value(item, "name") or ""),
-                    "arguments": dict(arguments),
-                }
+            arguments, arguments_error = _parse_native_tool_arguments(
+                _item_value(item, "arguments")
             )
+            normalized_call: Dict[str, Any] = {
+                "id": str(_item_value(item, "call_id") or _item_value(item, "id") or ""),
+                "name": str(_item_value(item, "name") or ""),
+                "arguments": arguments,
+            }
+            if arguments_error is not None:
+                normalized_call["arguments_error"] = arguments_error
+            tool_calls.append(normalized_call)
     return {"text": "".join(text_parts), "tool_calls": tool_calls}
 
 
