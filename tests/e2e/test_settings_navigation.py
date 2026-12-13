@@ -7,10 +7,19 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 from playwright.sync_api import expect
 
 pytestmark = pytest.mark.e2e
+
+
+def _disable_demo(page) -> None:
+    """Гарнесс ставит demo=1 init-скриптом контекста при каждой навигации;
+    page-level скрипт, зарегистрированный позже, снимает флаг после него."""
+    page.add_init_script("localStorage.removeItem('demo')")
 
 
 def _open_settings(page, web_stack) -> None:
@@ -48,10 +57,7 @@ def test_settings_entry_demo_explanation_and_navigation(web_stack) -> None:
 def test_settings_connections_without_demo(web_stack) -> None:
     page = web_stack.page
     page.goto(f"{web_stack.web_base}/settings", wait_until="domcontentloaded")
-    # Гарнесс ставит demo=1 init-скриптом контекста при каждой навигации.
-    # Page-level init-скрипт, зарегистрированный позже, снимает флаг после
-    # него на каждой загрузке — так секция читает реальный /api/sync/providers.
-    page.add_init_script("localStorage.removeItem('demo')")
+    _disable_demo(page)
     page.reload(wait_until="domcontentloaded")
 
     # P1: в гарнессе ни один источник не настроен; рекомендация не маскирует это.
@@ -87,3 +93,89 @@ def test_settings_gear_and_primary_links_fit_viewport(web_stack, width) -> None:
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     finally:
         page.set_viewport_size({"width": 1280, "height": 900})
+
+
+def _providers_route(page, payload, *, status=200):
+    def handler(route):
+        route.fulfill(
+            status=status,
+            content_type="application/json",
+            body=json.dumps(payload),
+        )
+
+    page.route("**/api/sync/providers*", handler)
+    return handler
+
+
+def _assert_other_sections_available(page) -> None:
+    expect(page.get_by_role("heading", name="Резервные копии", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="Покрытие данных", exact=True)).to_be_visible()
+
+
+def test_settings_connections_missing_providers_list_is_isolated(web_stack) -> None:
+    """Регрессия #873-P2: ответ без массива providers не должен ронять страницу;
+    ошибка ограничивается секцией подключений, остальные разделы доступны."""
+    page = web_stack.page
+    errors_before = len(web_stack.js_errors)
+    handler = _providers_route(page, {"recommended_source": "intervals"})
+    try:
+        page.goto(f"{web_stack.web_base}/settings", wait_until="domcontentloaded")
+        _disable_demo(page)
+        page.reload(wait_until="domcontentloaded")
+
+        expect(page.get_by_text("Не удалось проверить настройки источников", exact=False)).to_be_visible()
+        expect(page.get_by_text("Не настроен", exact=True)).to_have_count(0)
+        _assert_other_sections_available(page)
+        evidence = Path(__file__).resolve().parents[2] / "docs/design/evidence/issue-873"
+        evidence.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(evidence / "providers-no-list.png"), full_page=True)
+        new_errors = web_stack.js_errors[errors_before:]
+        assert not [e for e in new_errors if "TypeError" in e], new_errors
+    finally:
+        page.unroute("**/api/sync/providers*", handler)
+
+
+def test_settings_connections_missing_configured_flag_is_unknown(web_stack) -> None:
+    """Регрессия #873-P2: отсутствие поля configured — неизвестное состояние,
+    а не ложное «Не настроен»; явный false остаётся честным отрицанием."""
+    page = web_stack.page
+    payload = {
+        "recommended_source": "intervals",
+        "providers": [
+            {"source": "intervals", "label": "Intervals.icu", "description": "", "connection": None},
+            {"source": "garmin", "label": "Garmin Connect", "description": "", "configured": False, "connection": None},
+        ],
+    }
+    handler = _providers_route(page, payload)
+    try:
+        page.goto(f"{web_stack.web_base}/settings", wait_until="domcontentloaded")
+        _disable_demo(page)
+        page.reload(wait_until="domcontentloaded")
+
+        expect(page.get_by_text("Intervals.icu", exact=True)).to_be_visible(timeout=60_000)
+        expect(page.get_by_text("Состояние неизвестно", exact=True)).to_have_count(1)
+        expect(page.get_by_text("Не настроен", exact=True)).to_have_count(1)
+        expect(page.get_by_text("Настроен", exact=True)).to_have_count(0)
+        _assert_other_sections_available(page)
+        evidence = Path(__file__).resolve().parents[2] / "docs/design/evidence/issue-873"
+        evidence.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(evidence / "providers-no-flag.png"), full_page=True)
+    finally:
+        page.unroute("**/api/sync/providers*", handler)
+
+
+def test_settings_connections_http_error_is_isolated(web_stack) -> None:
+    """Контроль #873-P2: HTTP 503 от провайдеров — предупреждение в секции,
+    остальные разделы доступны, ложных отрицательных статусов нет."""
+    page = web_stack.page
+    handler = _providers_route(page, {}, status=503)
+    try:
+        page.goto(f"{web_stack.web_base}/settings", wait_until="domcontentloaded")
+        _disable_demo(page)
+        page.reload(wait_until="domcontentloaded")
+
+        expect(page.get_by_text("Не удалось проверить настройки источников", exact=False)).to_be_visible()
+        expect(page.get_by_text("Не настроен", exact=True)).to_have_count(0)
+        _assert_other_sections_available(page)
+    finally:
+        page.unroute("**/api/sync/providers*", handler)

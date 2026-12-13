@@ -58,3 +58,16 @@ def test_settings_page_places_backups_before_coverage() -> None:
     page = SETTINGS_PAGE.read_text(encoding="utf-8")
 
     assert page.index("<BackupsSection />") < page.index("<CoverageSection />")
+
+
+CONNECTIONS = ROOT / "web" / "components" / "settings" / "ConnectionsSection.tsx"
+
+
+def test_connections_section_guards_incomplete_payloads() -> None:
+    """#873-P2: неполный ответ провайдеров не роняет страницу и не выдаёт
+    неизвестное состояние за отрицательное."""
+    source = CONNECTIONS.read_text(encoding="utf-8")
+
+    assert "Array.isArray(data?.providers)" in source
+    assert "provider.configured === false" in source
+    assert "Состояние неизвестно" in source
