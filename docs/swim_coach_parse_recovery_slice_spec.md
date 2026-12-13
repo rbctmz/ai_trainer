@@ -12,7 +12,7 @@ Linked from `docs/swim_coach_parse_recovery_execplan.md`; maintained per `docs/t
 - Class: A — Full
 - Rationale: issue #890 classifies Class A; touches provider integration boundary and a new cross-module diagnostic contract.
 - Automatic escalation triggers checked: live-provider integration (read/write via swim draft tools, no new external write authority); no data migration, schema, identity, or persistence-semantics change; no new persistent state; new cross-module contract fields are additive/optional.
-- Review budget used: 0 / 1 / 2 rounds
+- Review budget used: 1 / 2 rounds (round 1 full-diff on `efb19cd`; next review scoped delta since `efb19cd`)
 - Review trigger mode: manual
 - Review acceptance head SHA: pending
 - Review budget exception: N/A
@@ -102,13 +102,15 @@ Linked from `docs/swim_coach_parse_recovery_execplan.md`; maintained per `docs/t
 
 ## Review Findings
 
-None yet.
+| Severity | Evidence and falsifier | Gate | Owner/status |
+| --- | --- | --- | --- |
+| P2 (Codex round 1) | Broken `patch_swim_import` on an existing draft entered recovery with parse-only required tools; corrected patch rejected as `unexpected_tool`. Reproduced by new RED test `test_dialogue_recovers_broken_patch_on_an_existing_draft`. | Blocking until fixed | fixed-in `c0235e4fa56b7a022fba01bdddf4916b4186614d` |
+| P2 (Codex round 1) | Responses `status=incomplete` forwarded without `incomplete_details.reason`; `content_filter` incomplete classified as confirmed token exhaustion. Reproduced by RED tests (adapter mapping + swim `incomplete` classifier case). | Blocking until fixed | fixed-in `c0235e4fa56b7a022fba01bdddf4916b4186614d` |
 
 ## Native Review Rounds
 
 | Round | Reviewed head SHA | Trigger | Findings disposition | Stop / exception decision |
-| --- | --- | --- | --- | --- |
-| 1 | pending | manual | pending | continue |
+| 1 | `efb19cd98fb846519beb36f954b4c961748d3507` | manual (`@codex review`) | 2×P2, both reproduced RED and fixed-in `c0235e4fa56b7a022fba01bdddf4916b4186614d`; focused suites green after fix | continue — scoped delta review since `efb19cd` only (budget 2 full rounds max; this delta counts within round 2) |
 
 ## Final Verdict
 

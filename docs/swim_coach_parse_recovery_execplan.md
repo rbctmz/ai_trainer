@@ -20,6 +20,7 @@ A user saves a trainer's week (three workouts, nested series, rests expressed bo
 - [x] (2026-12-13) RED: swim API tests for truncated-then-recovered parsing (parse button with a stub DeepSeek SDK, and a dialogue clarification answer), double truncation, broken JSON without a length finish, empty arguments, schema errors, and a changed revision blocking the recovery retry.
 - [x] (2026-12-13) GREEN: swim service classification, one bounded recovery retry behind a revision readback, swim-scoped output cap from settings, and specific failure texts with a continuation action; no partial document and no duplicate revision.
 - [x] (2026-12-13) Ran the issue smoke baseline (`test_deepseek_provider.py`, `test_swim_coach_tools.py`, `test_api_swim_coach.py`) plus the touched adapter/runtime suites and `ruff`; full `tests/smoke` run: 4828 passed, 37 skipped, 1 unrelated failure in `test_coach_load_metrics_window.py` that passes standalone (file re-run: 4 passed) and is recorded as a flaky full-suite outlier, not a regression from this change. Commits per slice on `opencode/issue-890-swim-parse-recovery`; PR against `main` with `Closes #890` opened at delivery.
+- [x] (2026-12-14) Codex review round 1 on PR #891 (full-diff, manual `@codex review`, reviewed `efb19cd`): two P2 findings, both reproduced RED first and fixed in `c0235e4fa56b7a022fba01bdddf4916b4186614d` — recovery on an existing draft now offers `patch_swim_import` instead of forcing a re-parse, and a Responses `incomplete` maps to `length` only on an explicit `max_output_tokens` incomplete reason (classifier truncated set no longer contains bare `incomplete`). Focused suites re-run green after the fix; only a scoped delta review since `efb19cd` is requested next (review budget: round 1 of 2).
 
 ## Surprises & Discoveries
 
@@ -68,6 +69,10 @@ A user saves a trainer's week (three workouts, nested series, rests expressed bo
 - Decision: apply the same diagnostic preservation to all three native adapters (OpenAI-compatible chat used by DeepSeek/OpenAI, DeepSeek Responses, Anthropic) via one shared argument-parsing helper, and only propagate the fields through `run_native_tool_loop` tool-result entries when present.
   Rationale: the swim service accepts any native provider, the Responses adapter has the identical `{}`-on-error code path, and adding keys only when diagnostics exist keeps every other consumer's observed shape unchanged.
   Date/Author: 2026-12-13 / OpenCode
+
+- Decision: recovery-required tools follow the draft state — `parse_swim_import` for an unparsed draft, `patch_swim_import` (plus `ask_swim_import_question`) for an already-parsed one; and a Responses `status=incomplete` becomes the shared `length` token only when `incomplete_details.reason` is explicitly `max_output_tokens`, with bare `incomplete` removed from both the swim truncated set and the empty-answer budget notice.
+  Rationale: Codex review round 1 (PR #891) proved both edges with in-memory probes — a corrected patch was rejected as `unexpected_tool` under parse-only recovery tools, and a `content_filter` incomplete was misreported as confirmed token exhaustion. Both fixes keep the slice's failure-honesty invariant (no limit claim without explicit evidence) and preserve the appropriate mutation tool for the current draft.
+  Date/Author: 2026-12-14 / OpenCode, fixed-in `c0235e4fa56b7a022fba01bdddf4916b4186614d`
 
 ## Outcomes & Retrospective
 
