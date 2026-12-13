@@ -173,6 +173,10 @@ class Settings:
     USER_FTP = int(os.getenv("USER_FTP", 250))
     USER_LTHR = int(os.getenv("USER_LTHR", 170))
     USER_MAX_HR = int(os.getenv("USER_MAX_HR", 185))
+    # #887: явность env влияет на маркировку источника в резолвере порогов —
+    # встроенный дефолт не должен выдаваться за заданное атлетом значение.
+    USER_FTP_EXPLICIT = "USER_FTP" in os.environ
+    USER_LTHR_EXPLICIT = "USER_LTHR" in os.environ
     
     # Параметры модели Банистера по умолчанию
     BANISTER_K1 = 1.0

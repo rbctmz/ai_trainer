@@ -9,6 +9,126 @@ from utils.product_semantics import normalize_sport_key
 logger = logging.getLogger(__name__)
 
 
+def _manual_threshold_state(database, field, discipline):
+    """Active manual state via the Database facade, or None for duck-typed
+    databases without the journal (release-1 safety for test doubles)."""
+    getter = getattr(database, "get_manual_threshold_state", None)
+    if not callable(getter):
+        return None
+    return getter(field, discipline)
+
+
+def parse_proven_start_instant(value):
+    """Parse an activity start as a *proven* UTC instant, or None.
+
+    Proven means the raw value carries a time component. A date-only string
+    parses to midnight via ``parse_utc_instant`` but proves nothing about
+    when the activity started, so it is rejected here (#887 D7). Callers
+    must pass the raw provider value before any normalization that could
+    turn a date-only start into midnight.
+    """
+    if value is None or value is pd.NaT:
+        return None
+    if isinstance(value, datetime):
+        parsed = parse_utc_instant(value)
+        return None if parsed is None or parsed != parsed else parsed
+    raw = str(value).strip()
+    if not raw or ("T" not in raw and " " not in raw):
+        return None
+    return parse_utc_instant(raw)
+
+
+_PROFILE_UNSET = object()
+
+
+def _validate_threshold_key(field, discipline):
+    # Read-side key rules mirror the store (D2): FTP is bike-only, unknown
+    # fields must never fall into the legacy LTHR branch. Messages name the
+    # restriction only, never the submitted input.
+    if field not in ("ftp", "lthr"):
+        raise ValueError("unknown threshold field")
+    if field == "ftp" and discipline != "bike":
+        raise ValueError("ftp threshold is bike-only")
+    if discipline not in ("bike", "run", "swim"):
+        raise ValueError("unknown discipline")
+
+
+def resolve_threshold_contexts(database, field, discipline="bike", *, profile=_PROFILE_UNSET):
+    """Effective threshold values per context for one (field, discipline).
+
+    Returns manual/profile components plus the TSS and planning resolutions.
+    Priority: manual -> imported profile -> env -> builtin (TSS only);
+    planning never inherits env/builtin (#887 D5). Manual LTHR is reserved
+    by the schema but ignored in release 1 (legacy scalar behavior, #735
+    gate). Sources: 'manual' | 'profile' | 'env' | 'builtin_default' | None.
+    """
+    from config.settings import Settings as _Settings
+
+    _validate_threshold_key(field, discipline)
+
+    manual_state = (
+        _manual_threshold_state(database, field, discipline)
+        if field == "ftp"
+        else None
+    )
+    manual_value = manual_state["value"] if manual_state else None
+    manual_at = manual_state["effective_at"] if manual_state else None
+
+    # One snapshot per resolution: callers that already read the profile
+    # (e.g. the TSS resolver) pass it in so FTP/LTHR/CSS never mix versions.
+    snapshot = (
+        database.get_athlete_profile() if profile is _PROFILE_UNSET else profile
+    ) or {}
+    profile_value = snapshot.get(field) or None
+
+    env_value, env_explicit = (
+        (_Settings.USER_FTP, _Settings.USER_FTP_EXPLICIT)
+        if field == "ftp"
+        else (_Settings.USER_LTHR, _Settings.USER_LTHR_EXPLICIT)
+    )
+    env_source = "env" if env_explicit else "builtin_default"
+
+    if manual_value is not None:
+        tss_value, tss_source = manual_value, "manual"
+        planning_value, planning_source = manual_value, "manual"
+    elif profile_value is not None:
+        tss_value, tss_source = profile_value, "profile"
+        planning_value, planning_source = profile_value, "profile"
+    else:
+        tss_value, tss_source = env_value, env_source
+        planning_value, planning_source = None, None
+
+    return {
+        "manual_value": manual_value,
+        "manual_at": manual_at,
+        "profile_value": profile_value,
+        "tss_value": tss_value,
+        "tss_source": tss_source,
+        "planning_value": planning_value,
+        "planning_source": planning_source,
+    }
+
+
+def resolve_historical_manual_threshold(
+    database, field, discipline, *, started_at_raw
+):
+    """Manual layer for one historical activity start (#887 D7).
+
+    Proven start: the manual value in force at that instant (inclusive set,
+    exclusive reset), or None when no manual value was active — callers then
+    continue their existing dated/auto chain *without* the current manual
+    value. Unproven start (date-only, missing, unparseable): proven and
+    verified are both False and the manual layer never applies.
+    """
+    _validate_threshold_key(field, discipline)
+    instant = parse_proven_start_instant(started_at_raw)
+    if instant is None:
+        return {"manual_value": None, "proven": False, "verified": False}
+    getter = getattr(database, "get_manual_threshold_at", None)
+    value = getter(field, discipline, instant) if callable(getter) else None
+    return {"manual_value": value, "proven": True, "verified": True}
+
+
 def resolve_athlete_ftp_lthr(database):
     """Return (ftp, lthr) to use for TSS math: the athlete's Intervals.icu-synced
     profile when available, falling back to the static Settings.USER_FTP/USER_LTHR
@@ -28,8 +148,12 @@ def resolve_athlete_tss_profile(database):
     """
     profile = database.get_athlete_profile()
     if not profile:
-        return Settings.USER_FTP, Settings.USER_LTHR, None
-    ftp = profile.get('ftp') or Settings.USER_FTP
+        # #887: a manual FTP still wins over env/builtin with no profile at all.
+        ftp = resolve_threshold_contexts(database, "ftp", profile=profile)[
+            "tss_value"
+        ]
+        return ftp, Settings.USER_LTHR, None
+    ftp = resolve_threshold_contexts(database, "ftp", profile=profile)["tss_value"]
     lthr = profile.get('lthr') or Settings.USER_LTHR
     swim_css = profile.get('swim_threshold_pace_seconds_per_100m')
     return ftp, lthr, swim_css

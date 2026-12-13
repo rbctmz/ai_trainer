@@ -13,6 +13,10 @@ from data.athlete_profile_store import (
     create_athlete_profile_table,
     ensure_athlete_profile_columns,
 )
+from data.threshold_override_store import (
+    ThresholdOverrideStore,
+    create_manual_threshold_events_table,
+)
 from data.athlete_feedback_fact_store import (
     AthleteFeedbackFactStore,
     create_athlete_feedback_facts_table,
@@ -394,6 +398,9 @@ class Database:
         # get_athlete_profile() читает последнюю. DDL/миграция/CRUD вынесены в
         # data/athlete_profile_store.py (TD-006, #371).
         create_athlete_profile_table(conn)
+        # #887: журнал ручных порогов (append-only set/reset), отделен от
+        # импортированного снимка athlete_profile.
+        create_manual_threshold_events_table(conn)
         create_subjective_wellness_table(conn)
 
         # Таблица данных сна
@@ -5891,6 +5898,8 @@ class Database:
             'readiness_snapshots',
             'recovery_episodes',
             'athlete_profile',
+            # #887: ручные пороги — часть пользовательских данных, сброс чистит журнал.
+            'manual_threshold_events',
             # ADR-0008 (#269): provider-links must be cleared with activities, else
             # a reset leaves orphan links that double-count load on the next sync.
             'activity_provider_links',
@@ -5965,6 +5974,62 @@ class Database:
     def _get_athlete_profile(self, conn):
         """Read profile on an existing transaction, preserving public semantics."""
         return AthleteProfileStore(conn, self.clean_value).get()
+
+    # --- #887 manual threshold journal (thin facades over the store) ---
+
+    def record_manual_threshold(self, field, discipline, value):
+        """Append a set event unless the active manual value already matches."""
+        conn = self._connect()
+        try:
+            inserted = ThresholdOverrideStore(conn).record_set(
+                field, discipline, value
+            )
+            conn.commit()
+            return inserted
+        finally:
+            conn.close()
+
+    def reset_manual_threshold(self, field, discipline):
+        """Append a reset event unless no manual value is active."""
+        conn = self._connect()
+        try:
+            inserted = ThresholdOverrideStore(conn).record_reset(field, discipline)
+            conn.commit()
+            return inserted
+        finally:
+            conn.close()
+
+    def get_manual_threshold_state(self, field, discipline):
+        """Active manual value as {'value', 'effective_at'}, or None."""
+        conn = self._connect()
+        try:
+            event = ThresholdOverrideStore(conn).current(field, discipline)
+            if event is None or event["action"] != "set":
+                return None
+            return {
+                "value": float(event["value"]),
+                "effective_at": event["effective_at"],
+            }
+        finally:
+            conn.close()
+
+    def get_manual_threshold_at(self, field, discipline, instant):
+        """Manual value in force at an instant, or None when inactive."""
+        conn = self._connect()
+        try:
+            return ThresholdOverrideStore(conn).manual_value_at(
+                field, discipline, instant
+            )
+        finally:
+            conn.close()
+
+    def get_manual_threshold_history(self, field, discipline):
+        """All journal events for a key, oldest first."""
+        conn = self._connect()
+        try:
+            return ThresholdOverrideStore(conn).history(field, discipline)
+        finally:
+            conn.close()
 
     def get_athlete_pace_threshold_history(self, sport):
         """Return append-only pace-threshold snapshots for run or swim."""
