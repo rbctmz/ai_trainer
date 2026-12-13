@@ -84,6 +84,10 @@ def test_performance_metrics_anchor_is_athlete_day(tmp_path, monkeypatch):
     monkeypatch.setattr(Settings, "ATHLETE_TIMEZONE", "Europe/Moscow")
     monkeypatch.setattr(athlete_time, "datetime", PinnedAthleteInstant)
     monkeypatch.setattr(ai_tools, "date", HostDay)
+    # Database._cutoff_date режет окно по наивному now() раннера: без патча
+    # фикстура 2026-09-13 выпадает из 90-дневного окна при прогоне после
+    # 2026-12-12. Окно здесь не предмет проверки — фиксируем широкую границу.
+    monkeypatch.setattr(Database, "_cutoff_date", staticmethod(lambda days: "2026-01-01"))
 
     empty = AITools(Database(str(tmp_path / "athlete_empty.db"))).get_performance_metrics()
     assert empty["computed_for"] == "2026-09-14"
@@ -125,6 +129,9 @@ def test_performance_metrics_exclude_activities_after_athlete_day(tmp_path, monk
 
     monkeypatch.setattr(Settings, "ATHLETE_TIMEZONE", "America/Los_Angeles")
     monkeypatch.setattr(athlete_time, "datetime", PinnedLosAngelesInstant)
+    # Тот же детерминированный cutoff, что и в anchor-тесте выше: иначе
+    # активность 2026-09-14 просто не попадает в выборку по реальному now().
+    monkeypatch.setattr(Database, "_cutoff_date", staticmethod(lambda days: "2026-01-01"))
 
     db = Database(str(tmp_path / "future_activity.db"))
     db.save_activities(
