@@ -340,3 +340,47 @@ def test_drift_warns_for_env_or_builtin_source(tmp_path):
     warnings = detect_threshold_drift(db)
     assert len(warnings) == 1
     assert warnings[0]["source_value"] == float(Settings.USER_FTP)
+
+
+def test_legacy_pair_verified_flag_corrected_on_open(tmp_path):
+    """Review #889 delta R2: pairs written by older code with an invented
+    midnight keep ftp_verified=1 across reopen; opening the DB must fix the
+    flag (legacy rows have started_at_proven=NULL) without any re-sync."""
+    path = str(tmp_path / "legacy_pair.db")
+    db = Database(path)
+    _profile(db, ftp=240.0)
+    conn = db._connect()
+    conn.execute("UPDATE athlete_profile SET synced_at = '2026-07-01 08:00:00'")
+    conn.commit()
+    conn.close()
+
+    # Legacy midnight activity (flag NULL) with a stale verified pair.
+    _seed_bike_activity(
+        db, "legacy-midnight", started_at_utc="2026-07-10T00:00:00Z"
+    )
+    # Legacy proven-time activity (flag NULL, real time) keeps verified=1.
+    _seed_bike_activity(
+        db, "legacy-timed", started_at_utc="2026-07-10T08:30:00Z"
+    )
+    conn = db._connect()
+    try:
+        for activity_id in ("legacy-midnight", "legacy-timed"):
+            conn.execute(
+                "INSERT INTO bike_hr_quality_pairs "
+                "(activity_id, date, sport, moving_minutes, avg_hr, "
+                "normalized_power, ftp_on_date, ftp_verified) "
+                "VALUES (?, '2026-07-10', 'cycling', 60, 140, 200, 240, 1)",
+                (activity_id,),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+    del db
+
+    for _round in range(2):
+        reopened = Database(path)
+        pairs = {p["activity_id"]: p for p in reopened.get_bike_hr_pairs()}
+        assert pairs["legacy-midnight"]["ftp_verified"] == 0
+        assert pairs["legacy-midnight"]["ftp_on_date"] == 240.0
+        assert pairs["legacy-timed"]["ftp_verified"] == 1
+        assert pairs["legacy-timed"]["ftp_on_date"] == 240.0

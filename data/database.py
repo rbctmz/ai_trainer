@@ -1106,6 +1106,20 @@ class Database:
                 )
             return active
 
+        # #887 R2 остаток: pairs written by pre-provenance code may carry
+        # ftp_verified=1 from an invented midnight. Re-derive the flag (and
+        # ftp_on_date) for existing pairs during this same repair pass so
+        # the first read after upgrade is already correct — no re-sync.
+        existing_pairs = {}
+        try:
+            for pair_row in conn.execute(
+                "SELECT activity_id, ftp_on_date, ftp_verified "
+                "FROM bike_hr_quality_pairs"
+            ):
+                existing_pairs[pair_row[0]] = (pair_row[1], pair_row[2])
+        except sqlite3.OperationalError:
+            existing_pairs = {}
+
         for row in rows:
             activity = dict(row)
             row_ftp = ftp
@@ -1116,6 +1130,8 @@ class Database:
             manual_value = (
                 manual_at(proven_instant) if proven_instant is not None else None
             )
+            dated_ftp = None
+            dated_verified = False
             if manual_value is not None:
                 row_ftp = manual_value
             elif ftp_history:
@@ -1126,19 +1142,44 @@ class Database:
                 except (TypeError, ValueError):
                     activity_date = None
                 if activity_date is not None:
-                    row_ftp, _ftp_verified = resolve_ftp_for_activity(
+                    dated_ftp, dated_verified = resolve_ftp_for_activity(
                         ftp_history,
                         ftp_timeline,
                         activity_date,
                         activity_started_at_utc=proven_instant,
                     )
-                    row_ftp = row_ftp or ftp
+                    row_ftp = dated_ftp or ftp
             resolved = ActivityProcessor.resolve_tss(
                 activity,
                 ftp=row_ftp,
                 lthr=lthr,
                 swim_threshold_pace_seconds_per_100m=swim_css,
             )
+            # Pair provenance maintenance (independent of the TSS update
+            # below): only existing pairs, only when the derivation moved.
+            pair_key = activity.get("activity_id")
+            if pair_key in existing_pairs:
+                if manual_value is not None:
+                    expected_ftp, expected_verified = manual_value, 1
+                else:
+                    expected_ftp = dated_ftp
+                    expected_verified = 1 if dated_verified else 0
+                stored_ftp, stored_verified = existing_pairs[pair_key]
+                if not (
+                    self._numeric_equal(stored_ftp, expected_ftp)
+                    and int(stored_verified or 0) == expected_verified
+                ):
+                    cursor.execute(
+                        "UPDATE bike_hr_quality_pairs "
+                        "SET ftp_on_date = ?, ftp_verified = ? "
+                        "WHERE activity_id = ?",
+                        (
+                            self.clean_value(expected_ftp),
+                            expected_verified,
+                            pair_key,
+                        ),
+                    )
+                    existing_pairs[pair_key] = (expected_ftp, expected_verified)
             needs_update = (
                 not self._numeric_equal(activity.get('tss'), resolved['tss'])
                 or activity.get('tss_method') != resolved['tss_method']
