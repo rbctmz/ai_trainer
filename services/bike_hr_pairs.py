@@ -11,7 +11,10 @@ from datetime import datetime
 from typing import Optional
 
 from config.settings import Settings
-from data.data_processor import resolve_ftp_for_activity, resolve_stored_manual_threshold
+from data.data_processor import (
+    resolve_activity_proven_instant,
+    resolve_ftp_for_activity,
+)
 from utils.product_semantics import normalize_sport_key
 
 
@@ -103,20 +106,29 @@ def record_bike_hr_pair(database, row: dict) -> bool:
     timeline = get_timeline() if callable(get_timeline) else []
     ftp_on_date = None
     ftp_verified = False
-    # #887 D7: a manual value in force at a proven stored start wins over
-    # the dated profile history; otherwise the existing chain is unchanged.
-    manual_hist = resolve_stored_manual_threshold(
-        database, "ftp", "bike", started_at_stored=row.get("started_at_utc")
+    # #887 D7: a manual value in force at a proven start wins over the
+    # dated profile history; otherwise the existing chain is unchanged.
+    # Provenance comes from the write-time flag when present (genuine
+    # midnight counts); legacy NULL rows use stored heuristics.
+    proven_instant = resolve_activity_proven_instant(
+        row.get("started_at_utc"), row.get("started_at_proven")
     )
-    if manual_hist["manual_value"] is not None:
-        ftp_on_date = manual_hist["manual_value"]
+    manual_value = None
+    if proven_instant is not None:
+        getter = getattr(database, "get_manual_threshold_at", None)
+        if callable(getter):
+            manual_value = getter("ftp", "bike", proven_instant)
+    if manual_value is not None:
+        ftp_on_date = manual_value
         ftp_verified = True
     elif history and activity_day is not None:
+        # Only a proven instant may claim exact verification; unproven
+        # starts take the date path with verified=False.
         ftp_on_date, ftp_verified = resolve_ftp_for_activity(
             history,
             timeline,
             activity_day,
-            activity_started_at_utc=row.get("started_at_utc"),
+            activity_started_at_utc=proven_instant,
         )
 
     profile = database.get_athlete_profile() or {}

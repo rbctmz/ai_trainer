@@ -124,6 +124,7 @@ class Database:
         'tss': 'REAL',
         'tss_ftp_used': 'REAL',
         'tss_pace_used': 'REAL',
+        'started_at_proven': 'INTEGER',
     }
 
     _TRAINING_STATUS_COLUMN_ORDER = [
@@ -1057,9 +1058,10 @@ class Database:
         """
         from data.data_processor import (
             ActivityProcessor,
+            parse_utc_instant,
+            resolve_activity_proven_instant,
             resolve_auto_threshold,
             resolve_ftp_for_activity,
-            resolve_stored_manual_threshold,
         )
 
         conn.row_factory = sqlite3.Row
@@ -1086,17 +1088,36 @@ class Database:
         lthr = profile_snapshot.get("lthr") or Settings.USER_LTHR
         swim_css = profile_snapshot.get("swim_threshold_pace_seconds_per_100m")
 
+        # #887: fetch the manual journal once for the whole repair pass
+        # (per-row facade reads would open a connection per activity).
+        manual_events = []
+        for event in ThresholdOverrideStore(conn).history("ftp", "bike"):
+            effective = parse_utc_instant(event["effective_at"])
+            if effective is not None and effective == effective:
+                manual_events.append((effective, event))
+
+        def manual_at(instant):
+            active = None
+            for effective, event in manual_events:
+                if effective > instant:
+                    continue
+                active = (
+                    float(event["value"]) if event["action"] == "set" else None
+                )
+            return active
+
         for row in rows:
             activity = dict(row)
             row_ftp = ftp
-            manual_hist = resolve_stored_manual_threshold(
-                self,
-                "ftp",
-                "bike",
-                started_at_stored=activity.get("started_at_utc"),
+            proven_instant = resolve_activity_proven_instant(
+                activity.get("started_at_utc"),
+                activity.get("started_at_proven"),
             )
-            if manual_hist["manual_value"] is not None:
-                row_ftp = manual_hist["manual_value"]
+            manual_value = (
+                manual_at(proven_instant) if proven_instant is not None else None
+            )
+            if manual_value is not None:
+                row_ftp = manual_value
             elif ftp_history:
                 try:
                     activity_date = datetime.strptime(
@@ -1109,7 +1130,7 @@ class Database:
                         ftp_history,
                         ftp_timeline,
                         activity_date,
-                        activity_started_at_utc=activity.get("started_at_utc"),
+                        activity_started_at_utc=proven_instant,
                     )
                     row_ftp = row_ftp or ftp
             resolved = ActivityProcessor.resolve_tss(

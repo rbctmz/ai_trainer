@@ -168,11 +168,14 @@ def test_batch_ftp_raw_garmin_start_and_fallbacks(tmp_path):
     )
     assert date_only == 240.0
 
-    # No raw start: stored form applies, midnight-normalized stays unproven.
+    # No raw start in the dict: the batch value was normalized this run, so
+    # a stored-form midnight here is a genuine proven midnight (date-only
+    # starts became None in _started_at_utc). Stored semantics with the
+    # midnight guard apply to repair/pairs reading old rows, not the batch.
     stored_midnight = _resolve_batch_activity_ftp(
         db, {"started_at_utc": "2026-07-10T00:00:00Z"}, auto_ftp=240.0
     )
-    assert stored_midnight == 240.0
+    assert stored_midnight == 255.0
 
     after_reset = _resolve_batch_activity_ftp(
         db, {"startTimeGMT": "2026-07-13T10:00:00Z"}, auto_ftp=240.0
@@ -239,3 +242,101 @@ def test_drift_filter_intact_with_manual_without_profile(tmp_path):
     warnings = detect_threshold_drift(_drift_db(tmp_path, "d4.db", [300.0]))
     assert len(warnings) == 1 and warnings[0]["used_value"] == 300.0
     assert detect_threshold_drift(_drift_db(tmp_path, "d5.db", [])) == []
+
+
+# --- review #889 round 1 regressions ----------------------------------------
+
+
+def test_started_at_utc_preserves_time_presence():
+    from data.data_processor import ActivityProcessor
+
+    assert ActivityProcessor._started_at_utc({"startTimeGMT": "2026-07-10"}) is None
+    assert ActivityProcessor._started_at_utc(
+        {"startTimeGMT": "2026-07-10T00:00:00Z"}
+    ) == "2026-07-10T00:00:00Z"
+    assert ActivityProcessor._started_at_utc(
+        {"startTimeGMT": "2026-07-10T08:30:00Z"}
+    ) == "2026-07-10T08:30:00Z"
+
+
+def test_garmin_full_path_start_forms_through_reopens(tmp_path):
+    from services.sync import _sync_activities
+
+    cases = [
+        # (raw start, expected ftp, expected tss, pair ftp, pair verified)
+        ("2026-07-10T00:00:00Z", 255.0, 61.5, 255.0, 1),
+        ("2026-07-10", 240.0, 69.4, 240.0, 0),
+        ("2026-07-10T08:30:00Z", 255.0, 61.5, 255.0, 1),
+    ]
+    for index, (raw_start, exp_ftp, exp_tss, pair_ftp, pair_verified) in enumerate(cases):
+        path = str(tmp_path / f"full{index}.db")
+        db = Database(path)
+        _profile(db, ftp=240.0)
+        conn = db._connect()
+        conn.execute(
+            "UPDATE athlete_profile SET synced_at = '2026-07-01 08:00:00'"
+        )
+        conn.commit()
+        conn.close()
+        _insert_event(db, "set", 255, "2026-07-09 08:00:00")
+        _insert_event(db, "reset", None, "2026-07-12 08:00:00")
+
+        result = _sync_activities(
+            db,
+            [
+                {
+                    "activityId": f"full-{index}",
+                    "startTimeLocal": raw_start,
+                    "startTimeGMT": raw_start,
+                    "activityType": {"typeKey": "cycling"},
+                    "duration": 3600,
+                    "movingDuration": 3600,
+                    "distance": 30000,
+                    "averageHR": 140,
+                    "normPower": 200,
+                    "avgPower": 190,
+                }
+            ],
+        )
+        assert result["new"] == 1, raw_start
+
+        for _round in range(3):  # import + two reopens must agree
+            row = _activity_row(db, f"full-{index}")
+            assert row["tss_ftp_used"] == exp_ftp, (raw_start, _round)
+            assert row["tss"] == pytest.approx(exp_tss), (raw_start, _round)
+            conn = db._connect()
+            try:
+                pair = conn.execute(
+                    "SELECT ftp_on_date, ftp_verified FROM bike_hr_quality_pairs "
+                    "WHERE activity_id = ?",
+                    (f"full-{index}",),
+                ).fetchone()
+            finally:
+                conn.close()
+            assert pair == (pair_ftp, pair_verified), (raw_start, _round)
+            db = Database(path)
+
+
+def test_drift_warns_for_env_or_builtin_source(tmp_path):
+    from config.settings import Settings
+
+    db = Database(str(tmp_path / "drift_env.db"))
+    used = float(Settings.USER_FTP) * 1.2
+    from datetime import datetime, timedelta
+
+    recent = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+    db.save_activities(
+        [
+            {
+                "activity_id": "drift-env-1",
+                "date": recent,
+                "sport": "cycling",
+                "duration_minutes": 60,
+                "tss": 60.0,
+                "tss_ftp_used": used,
+            }
+        ]
+    )
+    warnings = detect_threshold_drift(db)
+    assert len(warnings) == 1
+    assert warnings[0]["source_value"] == float(Settings.USER_FTP)

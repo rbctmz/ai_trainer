@@ -14,7 +14,6 @@ from data.data_processor import (
     ActivityProcessor,
     resolve_auto_threshold,
     resolve_historical_manual_threshold,
-    resolve_stored_manual_threshold,
 )
 from data.data_processor_phase1 import Phase1DataProcessor
 from models.activity_intervals import normalize_garmin_splits_payload
@@ -63,11 +62,14 @@ def _resolve_batch_activity_ftp(database, activity, auto_ftp):
             database, "ftp", "bike", started_at_raw=raw_start
         )
     else:
-        hist = resolve_stored_manual_threshold(
+        # Batch rows were normalized this run (date-only starts became
+        # None), so a present started_at_utc proves its own time component
+        # — raw semantics apply, unlike legacy stored rows in repair/pairs.
+        hist = resolve_historical_manual_threshold(
             database,
             "ftp",
             "bike",
-            started_at_stored=activity.get("started_at_utc"),
+            started_at_raw=activity.get("started_at_utc"),
         )
     return hist["manual_value"] if hist["manual_value"] is not None else auto_ftp
 

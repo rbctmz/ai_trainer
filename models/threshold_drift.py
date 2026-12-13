@@ -38,8 +38,9 @@ def detect_threshold_drift(database: Any) -> list[dict[str, Any]]:
 
     #887 D15: the comparison source is the *effective* current FTP (manual
     layer included, manual without an imported snapshot counts), but the
-    historical filter is unchanged — an imported/manual source is required,
-    at least one activity within the last 30 days was scored with a positive
+    historical filter is unchanged — every source that feeds TSS math
+    (manual, profile, env, builtin default) participates, at least one
+    activity within the last 30 days was scored with a positive
     `tss_ftp_used` (the last usable one wins), and the values differ by at
     least `DRIFT_THRESHOLD_PCT` percent. The check is read-only and
     deterministic: no network, no plan data.
@@ -47,8 +48,6 @@ def detect_threshold_drift(database: Any) -> list[dict[str, Any]]:
     from data.data_processor import resolve_threshold_contexts
 
     contexts = resolve_threshold_contexts(database, "ftp")
-    if contexts["tss_source"] not in ("manual", "profile"):
-        return []
     profile_ftp = _to_float(contexts["tss_value"])
     if profile_ftp is None:
         return []
@@ -71,9 +70,12 @@ def detect_threshold_drift(database: Any) -> list[dict[str, Any]]:
     if pct < DRIFT_THRESHOLD_PCT:
         return []
 
-    source_label = (
-        "Ручной FTP" if contexts["tss_source"] == "manual" else "FTP источника"
-    )
+    source_label = {
+        "manual": "Ручной FTP",
+        "profile": "FTP источника",
+        "env": "FTP из окружения",
+        "builtin_default": "Встроенный FTP",
+    }.get(contexts["tss_source"], "FTP источника")
     return [
         {
             "kind": "ftp_drift",

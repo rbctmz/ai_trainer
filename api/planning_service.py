@@ -1420,6 +1420,11 @@ def _capture_plan_build_inputs(
     known_owners = {row["cycle_id"] for row in constraint_rows
                     if row.get("cycle_id") and PlanningCycleStore(conn).cycle(row["cycle_id"])} if lifecycle else set()
     activities = db._get_activities(conn, cutoff)
+    # #887: started_at_proven is write-time provenance metadata, not a build
+    # calculation input — excluding it keeps build-input digests (and hence
+    # pending-preview validity) stable across the additive column.
+    if "started_at_proven" in activities.columns:
+        activities = activities.drop(columns=["started_at_proven"])
     # SQL/pandas missing values are absent evidence. Infinity is not missing
     # and canonical serialization rejects it instead of publishing a bad plan.
     frame = activities.astype(object).where(pd.notna(activities), None)
