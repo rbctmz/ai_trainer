@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import useSWR from "swr";
 import { fetcher, postJSON } from "@/lib/api";
@@ -206,15 +207,11 @@ function knownStateLabel(state: string | undefined): string {
  * Full cards never render in the layout anymore.
  */
 export function BackupStatusStrip() {
+  const pathname = usePathname();
   const { local, localError, localLoading, cloud, cloudError, cloudLoading, pending } = useBackupStatuses();
 
-  if (pending) {
-    return (
-      <p className="mb-3 text-xs text-ink-faint" role="status" data-testid="backup-status-strip">
-        Проверяем резервную копию…
-      </p>
-    );
-  }
+  // На самой странице Настроек полные карточки уже видны — строка не дублирует их.
+  if (pathname?.startsWith("/settings")) return null;
 
   const causes = backupCauses(local, localError, cloud, cloudError);
   if (causes.length > 0) {
@@ -227,9 +224,20 @@ export function BackupStatusStrip() {
         className="mb-3 flex items-center gap-2 rounded-lg border border-tone-warning/40 bg-tone-warning/5 px-3 py-2 text-sm text-ink transition hover:bg-tone-warning/10 focus-visible:outline focus-visible:outline-accent"
       >
         <span aria-hidden="true">⚠</span>
-        <span>{summary}</span>
+        <span>
+          {summary}
+          {pending ? <span className="text-xs text-ink-faint"> · проверка локальной копии…</span> : null}
+        </span>
         <span aria-hidden="true" className="ml-auto whitespace-nowrap text-xs text-ink-soft">Настройки →</span>
       </Link>
+    );
+  }
+
+  if (pending) {
+    return (
+      <p className="mb-3 text-xs text-ink-faint" role="status" data-testid="backup-status-strip">
+        Проверяем резервную копию…
+      </p>
     );
   }
 

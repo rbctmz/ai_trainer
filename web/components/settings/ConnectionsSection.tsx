@@ -33,20 +33,23 @@ export function ConnectionsSection() {
       <p className="mt-1 text-sm text-ink-soft">
         Откуда поступают тренировки и восстановление. Синхронизация запускается на экранах «Сегодня» и «Обзор».
       </p>
-      {demo === true ? (
-        <p role="status" className="mt-3 rounded-xl border border-surface-border bg-surface p-3 text-sm text-ink-soft">
-          Демо-режим: конфигурация подключений относится к установке, и в демо-режиме запрос не выполняется — показаны только тестовые данные.
-        </p>
-      ) : error ? (
-        <p role="alert" className="mt-3 rounded-xl border border-surface-border bg-surface p-3 text-sm text-tone-warning">
-          Не удалось проверить настройки источников. Проверьте конфигурацию в локальном .env.
-        </p>
-      ) : !data ? (
-        <p role="status" className="mt-3 text-sm text-ink-faint">
-          Проверяем подключения…
-        </p>
-      ) : (
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+      {/* Reserve the cards' height while providers load (#873-1): expanding
+          content above an anchored section must not shift its heading. */}
+      <div className="mt-3 min-h-[7.5rem]">
+        {demo === true ? (
+          <p role="status" className="rounded-xl border border-surface-border bg-surface p-3 text-sm text-ink-soft">
+            Демо-режим: конфигурация подключений относится к установке, и в демо-режиме запрос не выполняется — показаны только тестовые данные.
+          </p>
+        ) : error ? (
+          <p role="alert" className="rounded-xl border border-surface-border bg-surface p-3 text-sm text-tone-warning">
+            Не удалось проверить настройки источников. Проверьте конфигурацию в локальном .env.
+          </p>
+        ) : !data ? (
+          <p role="status" className="text-sm text-ink-faint">
+            Проверяем подключения…
+          </p>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2">
           {data.providers.map((provider) => (
             <article
               key={provider.source}
@@ -68,8 +71,9 @@ export function ConnectionsSection() {
               ) : null}
             </article>
           ))}
-        </div>
-      )}
+          </div>
+        )}
+      </div>
     </section>
   );
 }

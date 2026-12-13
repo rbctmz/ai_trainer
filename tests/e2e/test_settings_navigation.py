@@ -15,7 +15,7 @@ pytestmark = pytest.mark.e2e
 
 def _open_settings(page, web_stack) -> None:
     page.goto(f"{web_stack.web_base}/today", wait_until="domcontentloaded")
-    page.get_by_role("link", name="Настройки").click()
+    page.get_by_role("link", name="Настройки", exact=True).click()
     expect(page.get_by_role("heading", name="Настройки", exact=True)).to_be_visible()
 
 
@@ -31,6 +31,8 @@ def test_settings_entry_demo_explanation_and_navigation(web_stack) -> None:
     # Регрессия #877: чтение localStorage во время рендера давало hydration mismatch.
     new_errors = web_stack.js_errors[errors_before:]
     assert not [e for e in new_errors if "hydrat" in e.lower()], new_errors
+    # Регрессия #875-3: глобальная строка не дублируется на самой странице Настроек.
+    expect(page.get_by_test_id("backup-status-strip")).to_have_count(0)
 
     # Прямой URL + обновление страницы.
     page.goto(f"{web_stack.web_base}/settings", wait_until="domcontentloaded")
@@ -65,7 +67,7 @@ def test_settings_connections_without_demo(web_stack) -> None:
     page.set_viewport_size({"width": 1280, "height": 900})
 
 
-@pytest.mark.parametrize("width", [320, 390, 1280])
+@pytest.mark.parametrize('width', [320, 390, 1280])
 def test_settings_gear_and_primary_links_fit_viewport(web_stack, width) -> None:
     """Регрессия #877: шестерёнка не должна уезжать за край на узких экранах,
     а навигация ниже 720 px — двухрядная (прототип #873), без overflow-x."""
