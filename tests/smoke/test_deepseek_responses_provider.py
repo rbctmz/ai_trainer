@@ -34,11 +34,12 @@ def _function_call_item(call_id: str, name: str, arguments: dict) -> SimpleNames
 class _StubResponsesClient:
     """Fake client: records responses.create kwargs and returns a canned output."""
 
-    def __init__(self, output=None, error=None, status=None, output_text=None) -> None:
+    def __init__(self, output=None, error=None, status=None, output_text=None, incomplete_details=None) -> None:
         self.output = output or []
         self.error = error
         self.status = status
         self.output_text = output_text
+        self.incomplete_details = incomplete_details
         self.last_kwargs = None
         self.calls = 0
         self.responses = self._Responses(self)
@@ -56,6 +57,7 @@ class _StubResponsesClient:
                 output=list(self.owner.output),
                 output_text=self.owner.output_text,
                 status=self.owner.status,
+                incomplete_details=self.owner.incomplete_details,
             )
 
 
@@ -104,6 +106,29 @@ def test_parser_function_call_normalizes_identity():
     assert result["tool_calls"] == [
         {"id": "call_1", "name": "get_weather", "arguments": {"city": "Москва"}}
     ]
+
+
+def test_parser_flags_truncated_and_non_object_string_arguments():
+    """Issue #890: a truncated Responses function call must not look like `{}`."""
+    from models.ai_providers import responses_output_to_result
+
+    truncated = responses_output_to_result(
+        [_function_call_item("call_1", "parse_swim_import", '{"content":{"workouts":[')]
+    )
+    assert truncated["tool_calls"] == [
+        {
+            "id": "call_1",
+            "name": "parse_swim_import",
+            "arguments": {},
+            "arguments_error": "invalid_json",
+        }
+    ]
+
+    non_object = responses_output_to_result(
+        [_function_call_item("call_2", "parse_swim_import", "[1, 2]")]
+    )
+    assert non_object["tool_calls"][0]["arguments_error"] == "non_object_arguments"
+    assert '{"content"' not in str(truncated)
 
 
 def test_parser_skips_reasoning_items():
@@ -222,6 +247,46 @@ def test_adapter_calls_responses_create_with_instructions_tools_input():
     assert result == {"text": "готово", "tool_calls": []}
 
 
+def test_adapter_preserves_incomplete_status_and_broken_arguments():
+    """Issue #890: explicit max-output-tokens incomplete maps to `length`."""
+    provider, _ = _stub_responses_provider(
+        output=[_function_call_item("call_7", "parse_swim_import", '{"content":{')],
+        status="incomplete",
+        incomplete_details=SimpleNamespace(reason="max_output_tokens"),
+    )
+
+    result = provider.generate_with_tools([{"role": "user", "content": "q"}], [])
+
+    assert result["finish_reason"] == "length"
+    assert result["tool_calls"][0]["arguments"] == {}
+    assert result["tool_calls"][0]["arguments_error"] == "invalid_json"
+
+
+def test_adapter_does_not_map_content_filter_incomplete_to_length():
+    """Codex review round 1: only an explicit max-output-tokens reason may
+    be reported as confirmed budget exhaustion downstream."""
+    provider, _ = _stub_responses_provider(
+        output=[_function_call_item("call_7", "parse_swim_import", '{"content":{')],
+        status="incomplete",
+        incomplete_details={"reason": "content_filter"},
+    )
+
+    result = provider.generate_with_tools([{"role": "user", "content": "q"}], [])
+
+    assert result["finish_reason"] == "incomplete"
+    assert result["tool_calls"][0]["arguments_error"] == "invalid_json"
+
+
+def test_adapter_max_tokens_override_raises_only_the_ceiling():
+    provider, client = _stub_responses_provider(output=[_message_item("готово")])
+
+    provider.generate_with_tools(
+        [{"role": "user", "content": "q"}], [], max_tokens_override=4096
+    )
+
+    assert client.last_kwargs["max_output_tokens"] == 4096
+
+
 def test_adapter_returns_normalized_tool_calls():
     from models.ai_providers import DeepSeekResponsesProvider
 
@@ -314,7 +379,10 @@ def test_responses_requests_keep_reasoning_when_explicitly_enabled():
 
 def test_responses_provider_reports_incomplete_status_instead_of_empty_answer():
     """Live probe: status=incomplete with all output tokens spent on reasoning."""
-    provider, _ = _stub_responses_provider(output=[], status="incomplete")
+    provider, _ = _stub_responses_provider(
+        output=[], status="incomplete",
+        incomplete_details={"reason": "max_output_tokens"},
+    )
 
     answer = provider.generate_response("Собери план на 6 недель")
 
@@ -323,7 +391,10 @@ def test_responses_provider_reports_incomplete_status_instead_of_empty_answer():
 
 
 def test_responses_adapter_reports_incomplete_tool_turn_without_tool_calls():
-    provider, _ = _stub_responses_provider(output=[], status="incomplete")
+    provider, _ = _stub_responses_provider(
+        output=[], status="incomplete",
+        incomplete_details={"reason": "max_output_tokens"},
+    )
 
     result = provider.generate_with_tools([{"role": "user", "content": "q"}], [])
 

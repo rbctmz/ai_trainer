@@ -3,6 +3,7 @@
 from typing import Any, Callable, Iterator
 
 from api.swim_coach_contract import SWIM_COACH_EVENT, SwimCoachTurnRequest
+from config.settings import Settings
 from data import swim_import_store as drafts
 from models.ai_coach_runtime import NativeToolProviderError, run_native_tool_loop
 from models.swim_coach_tools import (
@@ -26,6 +27,11 @@ LABELS = {
 }
 
 INITIAL_PARSE_TOOLS = frozenset({"parse_swim_import", "ask_swim_import_question"})
+# Recovery on an already-parsed draft must offer the patch tool, not a
+# re-parse the store would reject as already parsed (Codex review round 1).
+EXISTING_DRAFT_RECOVERY_TOOLS = frozenset(
+    {"patch_swim_import", "ask_swim_import_question"}
+)
 PARSE_CLARIFICATIONS = {
     SWIM_COACH_CONTEXT_REQUIRED: (
         "Где проходит тренировка: бассейн или открытая вода? Для бассейна укажите "
@@ -40,7 +46,79 @@ PARSE_CLARIFICATIONS = {
 PROVIDER_ERRORS = {
     "swim_coach_provider_payment_required": "На балансе провайдера ИИ недостаточно средств.",
     "swim_coach_provider_failed": "Провайдер ИИ не смог обработать запрос.",
+    # Issue #890: four distinguishable parse failures. The truncated text may
+    # claim an exhausted limit only because the classifier requires an
+    # explicit length-family finish reason from the provider.
+    "swim_coach_parse_truncated": (
+        "Ответ Коуча оборвался на формировании структуры программы: "
+        "подтверждённо исчерпан лимит длины ответа модели, черновик не изменён."
+    ),
+    "swim_coach_parse_invalid_json": (
+        "Коуч вернул структуру программы в повреждённом формате, "
+        "черновик не изменён."
+    ),
+    "swim_coach_parse_empty_arguments": (
+        "Коуч не вернул структуру программы, черновик не изменён."
+    ),
+    "swim_coach_parse_schema_error": (
+        "Коуч вернул структуру программы, которая не прошла проверку, "
+        "черновик не изменён."
+    ),
 }
+
+PARSE_MUTATION_TOOLS = frozenset({"parse_swim_import", "patch_swim_import"})
+_BROKEN_ARGUMENT_ERRORS = frozenset({"invalid_json", "non_object_arguments"})
+# Only explicit length tokens count as confirmed exhaustion; a bare
+# Responses `incomplete` without a max-output-tokens reason does not
+# (Codex review round 1, PR #891).
+_TRUNCATED_FINISH_REASONS = frozenset({"length", "max_tokens"})
+_RECOVERABLE_REASONS = frozenset({"truncated", "invalid_json"})
+PARSE_FAILURE_CODES = {
+    "truncated": "swim_coach_parse_truncated",
+    "invalid_json": "swim_coach_parse_invalid_json",
+    "empty_arguments": "swim_coach_parse_empty_arguments",
+    "schema_error": "swim_coach_parse_schema_error",
+}
+RECOVERY_MESSAGE = (
+    "Предыдущий ответ был повреждён или оборвался, черновик не изменён. "
+    "Вызови инструмент программы ещё раз "
+    "с полными, корректными аргументами по исходнику и диалогу, не сокращая "
+    "содержание: все тренировки, серии и виды отдыха должны быть на месте."
+)
+RECOVERY_NOTE = "Предыдущий ответ не был принят. Черновик не изменён."
+
+
+def _swim_output_token_cap() -> int:
+    """Swim-turn output ceiling: swim setting, never below the global cap."""
+    try:
+        return max(
+            int(Settings.AI_RESPONSE_MAX_TOKENS),
+            int(Settings.SWIM_COACH_RESPONSE_MAX_TOKENS),
+        )
+    except (AttributeError, TypeError, ValueError):
+        return 4096
+
+
+def _parse_round_failure(
+    calls: list[dict[str, Any]], finish_reason: str | None, *, expecting_parse: bool,
+) -> str | None:
+    """Reject the entire response before a valid prefix can write a partial draft."""
+    mutations = [call for call in calls if call.get("name") in PARSE_MUTATION_TOOLS]
+    if finish_reason in _TRUNCATED_FINISH_REASONS and (
+        mutations or (not calls and expecting_parse)
+    ):
+        return "truncated"
+    if mutations and any(call.get("arguments_error") in _BROKEN_ARGUMENT_ERRORS for call in calls):
+        return "invalid_json"
+    if any(not call.get("arguments") for call in mutations):
+        return "empty_arguments"
+    # Enforce the one-mutation limit before the first write. Identical
+    # requests with different provider call IDs remain idempotent.
+    if len(mutations) > 1:
+        commands = {(call["name"], canonical_json(call["arguments"])) for call in mutations}
+        if len(commands) > 1:
+            return "schema_error"
+    return None
 
 
 class SwimCoachTurnError(ValueError):
@@ -132,34 +210,98 @@ def _stream_turn(
         if request.intent == "parse" and getattr(provider, "supports_required_tool_choice", False) is True
         else None
     )
-    try:
+    token_cap = _swim_output_token_cap()
+    rounds_left = 2
+    round_failure = None
+    in_recovery = False
+
+    def accept_round(calls: list[dict[str, Any]], finish_reason: str | None) -> bool:
+        nonlocal rounds_left, round_failure
+        rounds_left -= 1
+        round_failure = _parse_round_failure(
+            calls, finish_reason,
+            expecting_parse=(
+                not tools.mutated and not tools.questions
+                and (tools.initial["document"] is None or in_recovery)
+            ),
+        )
+        return round_failure is None
+
+    def run_attempt(user_input, history_messages, required):
         # Free-form model text is deliberately not a completion/status receipt.
-        _untrusted_text, results = run_native_tool_loop(
+        return run_native_tool_loop(
             provider,
             tools,
-            request.message,
-            history,
+            user_input,
+            history_messages,
             lambda _name, data: canonical_json(data),
-            max_rounds=1 if required_tools is not None else 2,
-            required_first_tool_names=required_tools,
+            max_rounds=1 if required is not None else rounds_left,
+            accept_round=accept_round,
+            stop_on_tool_error=True,
+            required_first_tool_names=required,
             system_prompt_override=tools.system_prompt(),
             raise_provider_errors=True,
+            max_tokens_override=token_cap,
         )
-        failed_count = sum(not result["success"] for result in results)
-        rejected = [call["code"] for call in tools.calls if not call["success"]]
-        if not tools.mutated and failed_count == len(rejected) and len(set(rejected)) == 1:
-            clarification = PARSE_CLARIFICATIONS.get(rejected[0])
-        if failed_count and clarification is None:
-            code = (
-                "swim_coach_unverified_claim"
-                if any(
-                    call["code"] == "swim_coach_unverified_claim"
-                    for call in tools.calls
+
+    # Assessment always uses the latest attempt; `results` keeps every
+    # attempt chronologically for the tool-call events below.
+    try:
+        _untrusted_text, attempt_results = run_attempt(request.message, history, required_tools)
+        results.extend(attempt_results)
+        if rounds_left and round_failure in _RECOVERABLE_REASONS and not tools.mutated:
+            # Issue #890: exactly one recovery attempt, and only after a
+            # readback proves the draft revision is still the expected one —
+            # a destroyed-arguments call wrote nothing, and a moved revision
+            # means someone else wrote in the meantime.
+            try:
+                unchanged = (
+                    drafts.get_draft(db, str(request.import_id))["revision"]
+                    == request.expected_revision
                 )
-                else "swim_coach_tool_failed"
-            )
+            except Exception:
+                unchanged = False
+            if unchanged:
+                in_recovery = True
+                recovery_required = (
+                    (
+                        INITIAL_PARSE_TOOLS
+                        if tools.initial["document"] is None
+                        else EXISTING_DRAFT_RECOVERY_TOOLS
+                    )
+                    if getattr(provider, "supports_required_tool_choice", False) is True
+                    else None
+                )
+                _untrusted_text, attempt_results = run_attempt(
+                    RECOVERY_MESSAGE,
+                    [
+                        *history,
+                        {"role": "user", "content": request.message},
+                        {"role": "assistant", "content": RECOVERY_NOTE},
+                    ],
+                    recovery_required,
+                )
+                results.extend(attempt_results)
+        failed = [result for result in attempt_results if not result["success"]]
+        # Recovery is only possible after a rejected first round, so none
+        # of its calls reached the executor or entered tools.calls.
+        rejected = [call["code"] for call in tools.calls if not call["success"]]
+        if not tools.mutated and len(failed) == len(rejected) and len(set(rejected)) == 1:
+            clarification = PARSE_CLARIFICATIONS.get(rejected[0])
+        if (failed or round_failure) and clarification is None:
+            if "swim_coach_unverified_claim" in rejected:
+                code = "swim_coach_unverified_claim"
+            elif tools.mutated:
+                # Specific parse errors all say the draft is unchanged.
+                code = "swim_coach_tool_failed"
+            elif round_failure:
+                code = PARSE_FAILURE_CODES[round_failure]
+            elif any(result["tool_name"] in PARSE_MUTATION_TOOLS for result in failed):
+                code = PARSE_FAILURE_CODES["schema_error"]
+            else:
+                code = "swim_coach_tool_failed"
     except NativeToolProviderError as exc:
-        results = exc.tool_results
+        results.extend(exc.tool_results or [])
         code = (
             "swim_coach_provider_payment_required"
             if exc.code == "payment_required"
@@ -206,8 +348,19 @@ def _stream_turn(
                 if tools.mutated
                 else " Исходник сохранён."
             )
+            if code in PARSE_FAILURE_CODES.values() and not tools.mutated:
+                # Issue #890: name the concrete continuation from the same
+                # retained source instead of sending the user to an
+                # unchanged draft.
+                text += (
+                    " Нажмите «Разобрать с Коучем», чтобы продолжить из того же исходника."
+                    if request.intent == "parse"
+                    else " Напишите Коучу ещё раз в диалоге, чтобы продолжить из того же исходника."
+                )
         else:
             text = "Не удалось завершить ответ Коуча. Откройте актуальный черновик и проверьте результат."
+            if tools.mutated:
+                text += " Черновик уже обновился. Проверьте изменения перед повтором."
     elif tools.mutated:
         text = "Черновик обновлён. Проверьте программу и подтвердите сохранение."
     elif questions:

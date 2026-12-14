@@ -280,9 +280,16 @@ def test_openai_compatible_adapter_tolerates_missing_and_broken_arguments():
         messages=[{"role": "user", "content": "q"}], tools=[]
     )
     assert out["text"] == ""
+    # Issue #890: empty wire arguments stay a plain empty call, but broken JSON
+    # now carries a safe diagnostic instead of silently becoming `{}`.
     assert out["tool_calls"] == [
         {"id": "call_1", "name": "analyze_recovery_state", "arguments": {}},
-        {"id": "call_2", "name": "get_hrv_data", "arguments": {}},
+        {
+            "id": "call_2",
+            "name": "get_hrv_data",
+            "arguments": {},
+            "arguments_error": "invalid_json",
+        },
     ]
 
 
@@ -331,6 +338,45 @@ def test_anthropic_adapter_normalizes_tool_use_blocks():
     assert out["text"] == "смотрю данные"
     assert out["tool_calls"] == [
         {"id": "tu_1", "name": "get_performance_metrics", "arguments": {"days": 30}}
+    ]
+
+
+def test_anthropic_adapter_preserves_stop_reason_and_non_object_input():
+    """Issue #890: the Anthropic adapter keeps the same safe diagnostics."""
+    provider = AnthropicProvider(api_key="test-key")
+    recorded: dict = {}
+
+    def _create(**kwargs):
+        recorded.update(kwargs)
+        return SimpleNamespace(
+            content=[
+                SimpleNamespace(
+                    type="tool_use",
+                    id="tu_1",
+                    name="parse_swim_import",
+                    input=["truncated"],
+                ),
+            ],
+            stop_reason="max_tokens",
+        )
+
+    provider.client = SimpleNamespace(messages=SimpleNamespace(create=_create))
+
+    out = provider.generate_with_tools(
+        messages=[{"role": "user", "content": "форма?"}],
+        tools=[],
+        max_tokens_override=4096,
+    )
+
+    assert recorded["max_tokens"] == 4096
+    assert out["finish_reason"] == "max_tokens"
+    assert out["tool_calls"] == [
+        {
+            "id": "tu_1",
+            "name": "parse_swim_import",
+            "arguments": {},
+            "arguments_error": "non_object_arguments",
+        }
     ]
 
 
