@@ -25,6 +25,13 @@ def api_post(web_stack, path, payload):
         return json.loads(response.read())
 
 
+def _is_source_capture(response) -> bool:
+    """The capture POST, never a concurrent list/detail GET on the same path."""
+    return response.request.method == "POST" and re.search(
+        r"/api/swim-imports(?:\?|$)", response.url
+    ) is not None
+
+
 def seeded_draft(web_stack, document, references=None):
     source = api_post(
         web_stack,
@@ -56,7 +63,7 @@ def test_source_capture_and_reload_precede_any_ai_work(web_stack):
             page.get_by_role("heading", name="Программы плавания", exact=True)
         ).to_be_visible()
         page.get_by_label("Текст тренера", exact=True).fill(SOURCE)
-        with page.expect_response(re.compile(r"/api/swim-imports(?:\?|$)")) as response:
+        with page.expect_response(_is_source_capture) as response:
             page.get_by_role("button", name="Сохранить исходник", exact=True).click()
         assert response.value.status == 200, response.value.text()
         captured = response.value.json()
@@ -76,6 +83,39 @@ def test_source_capture_and_reload_precede_any_ai_work(web_stack):
         assert calls == []
     finally:
         page.unroute("**/api/coach/swim-import*", forbid_ai)
+
+
+def test_source_capture_wait_ignores_a_delayed_list_response(web_stack):
+    """A slower list GET must not satisfy the wait for the source-capture POST."""
+    page = web_stack.page
+    page.goto(web_stack.web_base + "/coach")
+    page.get_by_role("link", name="Программа тренера", exact=True).click()
+    expect(
+        page.get_by_role("heading", name="Программы плавания", exact=True)
+    ).to_be_visible()
+    page.get_by_label("Текст тренера", exact=True).fill(SOURCE)
+    client = page.context.new_cdp_session(page)
+    client.send("Network.enable")
+    client.send(
+        "Network.emulateNetworkConditions",
+        {"offline": False, "latency": 3000, "downloadThroughput": -1, "uploadThroughput": -1},
+    )
+    try:
+        page.evaluate(
+            "void fetch('/api/swim-imports?demo=1&probe=' + Date.now(), {cache: 'no-store'})"
+        )
+        with page.expect_response(_is_source_capture) as response:
+            page.get_by_role("button", name="Сохранить исходник", exact=True).click()
+        assert response.value.request.method == "POST"
+        assert response.value.status == 200, response.value.text()
+        captured = response.value.json()
+        assert captured["source_text"] == SOURCE and captured["revision"] == 0
+    finally:
+        client.send(
+            "Network.emulateNetworkConditions",
+            {"offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1},
+        )
+        client.detach()
 
 
 def test_program_summary_shows_all_workouts_from_server(web_stack):
