@@ -859,35 +859,50 @@ def _assert_three_workout_week(document):
 def test_dialogue_recovers_week_after_truncated_parse_arguments(setup, monkeypatch):
     client, db, _ = setup
     empty = capture(db)
-    # First loop: broken call, then an empty round. The service-level recovery
-    # attempt must consume the complete third response in the same turn.
-    provider = Provider(
-        [
-            broken_call(),
-            {"text": "", "tool_calls": []},
-            call("parse_swim_import", {"content": three_workout_content()}),
-        ]
-    )
+    week = three_workout_content()
+    missing_context = deepcopy(week)
+    missing_context["workouts"][0]["pool_length_meters"] = None
+    provider = Provider([call("parse_swim_import", {"content": missing_context})])
     monkeypatch.setattr(coach, "resolve_provider", lambda _: provider)
+    initial = events(client.post("/api/coach/swim-import", json=request(empty, intent="parse")))
+    assert len(provider.calls) == 1
+    assert "длину дорожки" in str(initial)
+    assert drafts.get_draft(db, empty["import_id"]) == empty
 
+    provider.calls.clear()
+    provider.rounds.extend([broken_call(), call("parse_swim_import", {"content": week})])
+    answer = "Бассейн, дорожка 25 метров."
     reply = client.post(
         "/api/coach/swim-import",
-        json=request(empty, message="Бассейн, дорожка 25 метров."),
+        json=request(empty, chat_id=initial[0]["chat_id"], message=answer),
     )
     out = events(reply)
     update = next(e for e in out if e["type"] == "swim_import")
 
     assert (update["status"], update["code"], update["revision"]) == ("draft", None, 1)
-    # Two first-loop rounds, then the recovery round consumed the complete
-    # response (a fourth provider call is the loop's trailing text round).
-    assert len(provider.calls) == 4
+    assert len(provider.calls) == 2
+    assert answer in [m["content"] for m in provider.calls[-1][0]]
+    assert [e["status"] for e in out if e["type"] == "tool_call"] == ["error", "done"]
     current = drafts.get_draft(db, empty["import_id"])
     assert current["revision"] == 1
     _assert_three_workout_week(current["document"])
     assert library.list_programs(db) == []
 
 
-def test_parse_button_recovers_from_truncated_deepseek_sdk_arguments(setup, monkeypatch):
+@pytest.mark.parametrize(
+    "first_calls, finish_reason",
+    [
+        (["broken"], "length"),
+        (["partial"], "length"),
+        (["partial"], "max_tokens"),
+        (["partial", "broken"], "length"),
+        (["partial", "broken"], "tool_calls"),
+        ([], "length"),
+    ],
+)
+def test_parse_button_recovers_from_truncated_deepseek_sdk_arguments(
+    setup, monkeypatch, first_calls, finish_reason
+):
     from config.settings import Settings
 
     monkeypatch.setattr(Settings, "SWIM_COACH_RESPONSE_MAX_TOKENS", 4096, raising=False)
@@ -905,22 +920,27 @@ def test_parse_button_recovers_from_truncated_deepseek_sdk_arguments(setup, monk
     )
     provider.api_key = "offline-only"
     outbound = []
-    complete = json.dumps({"content": three_workout_content()})
+    week = three_workout_content()
+    wire = {
+        "complete": json.dumps({"content": week}),
+        "partial": json.dumps({"content": {**week, "workouts": week["workouts"][:1]}}),
+        "broken": '{"content":{"workouts":[',
+    }
 
     def create(**kwargs):
         outbound.append(kwargs)
-        if len(outbound) == 1:
-            function = SimpleNamespace(
-                name="parse_swim_import",
-                arguments='{"content":{"workouts":[',
-            )
-            finish = "length"
-        else:
-            function = SimpleNamespace(name="parse_swim_import", arguments=complete)
-            finish = "tool_calls"
+        assert drafts.get_draft(db, empty["import_id"]) == empty
+        first = len(outbound) == 1
+        finish = finish_reason if first else "tool_calls"
         message = SimpleNamespace(
             content="",
-            tool_calls=[SimpleNamespace(id="call1", function=function)],
+            tool_calls=[
+                SimpleNamespace(
+                    id=f"call{i}",
+                    function=SimpleNamespace(name="parse_swim_import", arguments=wire[key]),
+                )
+                for i, key in enumerate(first_calls if first else ["complete"])
+            ],
         )
         return SimpleNamespace(
             choices=[SimpleNamespace(message=message, finish_reason=finish)]
@@ -965,9 +985,8 @@ def test_unrecovered_broken_parse_reports_specific_safe_reason(
     provider = Provider(
         [
             broken_call(finish_reason),
-            {"text": "", "tool_calls": []},
             broken_call(finish_reason),
-            {"text": "", "tool_calls": []},
+            call("parse_swim_import", {"content": three_workout_content()}),
         ]
     )
     monkeypatch.setattr(coach, "resolve_provider", lambda _: provider)
@@ -981,7 +1000,7 @@ def test_unrecovered_broken_parse_reports_specific_safe_reason(
     assert ("лимит длины ответа" in answer) is claims_limit
     assert "Исходник сохранён" in answer
     assert "в диалоге" in answer
-    assert len(provider.calls) == 4
+    assert len(provider.calls) == 2
     assert drafts.get_draft(db, empty["import_id"]) == empty
 
 
@@ -1003,12 +1022,15 @@ def test_empty_parse_arguments_are_reported_without_a_retry(setup, monkeypatch):
     assert "не вернул структуру программы" in answer
     assert "Исходник сохранён" in answer
     assert "Разобрать с Коучем" in answer
-    # The two loop rounds only — empty arguments never trigger a recovery call.
-    assert len(provider.calls) == 2
+    assert len(provider.calls) == 1
     assert drafts.get_draft(db, empty["import_id"]) == empty
 
 
-def test_failed_second_write_keeps_generic_code_after_a_mutation(setup, monkeypatch):
+@pytest.mark.parametrize("second", [
+    call("patch_swim_import", {"operation": {"op": "bogus_operation"}}),
+    broken_call(name="patch_swim_import"),
+])
+def test_failed_second_write_keeps_generic_code_after_a_mutation(setup, monkeypatch, second):
     """After a successful parse in the same turn, the truthful text is the
     generic failure plus the already-updated suffix — not "unchanged"."""
     client, db, _ = setup
@@ -1016,7 +1038,7 @@ def test_failed_second_write_keeps_generic_code_after_a_mutation(setup, monkeypa
     provider = Provider(
         [
             call("parse_swim_import", {"content": content()}),
-            call("patch_swim_import", {"operation": {"op": "bogus_operation"}}),
+            second,
         ]
     )
     monkeypatch.setattr(coach, "resolve_provider", lambda _: provider)
@@ -1027,6 +1049,7 @@ def test_failed_second_write_keeps_generic_code_after_a_mutation(setup, monkeypa
     answer = next(e["content"] for e in out if e["type"] == "token")
 
     assert update["code"] == "swim_coach_tool_failed"
+    assert len(provider.calls) == 2
     assert update["revision"] == 1
     assert "Черновик уже обновился" in answer
     assert "черновик не изменён" not in answer
@@ -1054,7 +1077,6 @@ def test_dialogue_recovers_broken_patch_on_an_existing_draft(setup, monkeypatch)
     provider = RequiredProvider(
         [
             broken_call(name="patch_swim_import"),
-            {"text": "", "tool_calls": []},
             call(
                 "patch_swim_import",
                 {
@@ -1077,7 +1099,7 @@ def test_dialogue_recovers_broken_patch_on_an_existing_draft(setup, monkeypatch)
     update = next(e for e in out if e["type"] == "swim_import")
 
     assert (update["status"], update["code"], update["revision"]) == ("draft", None, 2)
-    assert provider.required_flags == [False, False, True]
+    assert provider.required_flags == [False, True]
     current = drafts.get_draft(db, drafted["import_id"])
     assert current["revision"] == 2
     assert current["document"]["workouts"][0]["title"] == "Recovered title"
@@ -1090,7 +1112,7 @@ def test_recovery_is_skipped_when_the_revision_moved_externally(setup, monkeypat
     class BumpingProvider(Provider):
         def generate_with_tools(self, messages, tools, system_prompt=""):
             result = super().generate_with_tools(messages, tools, system_prompt)
-            if len(self.calls) == 2:
+            if len(self.calls) == 1:
                 parse(db, empty)
             return result
 
@@ -1101,7 +1123,79 @@ def test_recovery_is_skipped_when_the_revision_moved_externally(setup, monkeypat
     out = events(reply)
     update = next(e for e in out if e["type"] == "swim_import")
 
-    assert len(provider.calls) == 2
+    assert len(provider.calls) == 1
     assert update["code"] == "swim_import_stale"
     assert update["revision"] == 1
     assert drafts.get_draft(db, empty["import_id"])["revision"] == 1
+
+
+@pytest.mark.parametrize("first", [broken_call(), {"finish_reason": "length", "tool_calls": []}])
+def test_length_without_tool_calls_on_retry_keeps_source_and_specific_code(
+    setup, monkeypatch, first,
+):
+    client, db, _ = setup
+    empty = capture(db)
+    provider = Provider([first, {"finish_reason": "length", "tool_calls": []}])
+    monkeypatch.setattr(coach, "resolve_provider", lambda _: provider)
+    out = events(client.post("/api/coach/swim-import", json=request(empty, intent="parse")))
+    update = next(e for e in out if e["type"] == "swim_import")
+
+    assert (update["status"], update["code"], update["revision"]) == (
+        "error", "swim_coach_parse_truncated", 0,
+    )
+    assert "Разобрать с Коучем" in str(out)
+    assert len(provider.calls) == 2
+    assert len([e for e in out if e["type"] == "tool_call"]) == len(first["tool_calls"])
+    assert drafts.get_draft(db, empty["import_id"]) == empty
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_dialogue_read_consumes_one_of_two_rounds(setup, monkeypatch, broken):
+    client, db, _ = setup
+    empty = capture(db)
+    complete = call("parse_swim_import", {"content": three_workout_content()})
+    provider = Provider([call("get_swim_import", {}), broken_call() if broken else complete, complete])
+    monkeypatch.setattr(coach, "resolve_provider", lambda _: provider)
+    out = events(client.post("/api/coach/swim-import", json=request(empty)))
+    update = next(e for e in out if e["type"] == "swim_import")
+
+    assert len(provider.calls) == 2
+    assert provider.calls[1][0][-1]["role"] == "tool"
+    if broken:
+        assert update["code"] == "swim_coach_parse_truncated"
+        assert drafts.get_draft(db, empty["import_id"]) == empty
+    else:
+        assert (update["status"], update["code"], update["revision"]) == ("draft", None, 1)
+        _assert_three_workout_week(drafts.get_draft(db, empty["import_id"])["document"])
+
+
+@pytest.mark.parametrize("second", ["other_workouts", "invalid_schema", "duplicate"])
+def test_swim_batch_requires_one_distinct_mutation_before_any_write(setup, monkeypatch, second):
+    client, db, _ = setup
+    empty = capture(db)
+    week = three_workout_content()
+    first = {**week, "workouts": week["workouts"][:1]}
+    other = {
+        "other_workouts": {**week, "workouts": week["workouts"][1:]},
+        "invalid_schema": {"workouts": []},
+        "duplicate": deepcopy(first),
+    }[second]
+    batch = [
+        {"id": str(i), "name": "parse_swim_import", "arguments": {"content": payload}}
+        for i, payload in enumerate([first, other])
+    ]
+    provider = Provider([{"finish_reason": "tool_calls", "tool_calls": batch}])
+    monkeypatch.setattr(coach, "resolve_provider", lambda _: provider)
+    out = events(client.post("/api/coach/swim-import", json=request(empty, intent="parse")))
+    update = next(e for e in out if e["type"] == "swim_import")
+    current = drafts.get_draft(db, empty["import_id"])
+
+    if second == "duplicate":
+        assert (update["status"], update["code"], update["revision"]) == ("draft", None, 1)
+        assert current["revision"] == 1
+        assert [e["status"] for e in out if e["type"] == "tool_call"] == ["done", "done"]
+    else:
+        assert current == empty
+        assert (update["status"], update["code"]) == ("error", "swim_coach_parse_schema_error")
+        assert [e["status"] for e in out if e["type"] == "tool_call"] == ["error", "error"]
+        assert len(provider.calls) == 1

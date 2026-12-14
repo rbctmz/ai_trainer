@@ -604,7 +604,8 @@ def test_explicit_frozen_today_date_gets_today_action_context(today, user_input)
     ]
 
 
-def test_native_loop_propagates_parse_diagnostics_without_raw_arguments(caplog):
+@pytest.mark.parametrize("reject_round", [False, True])
+def test_native_loop_propagates_parse_diagnostics_without_raw_arguments(caplog, reject_round):
     """Issue #890: broken wire arguments reach tool results as safe codes only."""
 
     class Provider:
@@ -640,8 +641,10 @@ def test_native_loop_propagates_parse_diagnostics_without_raw_arguments(caplog):
         lambda name, data: f"{name}:{data}",
         max_rounds=1,
         max_tokens_override=4096,
+        accept_round=(lambda calls, finish: finish != "length") if reject_round else None,
     )
 
+    assert ai_tools.calls == ([] if reject_round else [("parse_swim_import", {})])
     assert provider.overrides == [4096]
     (entry,) = results
     assert entry["arguments_error"] == "invalid_json"

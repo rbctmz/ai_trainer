@@ -80,15 +80,12 @@ PARSE_FAILURE_CODES = {
     "schema_error": "swim_coach_parse_schema_error",
 }
 RECOVERY_MESSAGE = (
-    "Предыдущий вызов инструмента программы не был принят: его аргументы "
-    "оказались повреждены или оборвались, черновик не изменён. Повтори вызов "
+    "Предыдущий ответ был повреждён или оборвался, черновик не изменён. "
+    "Вызови инструмент программы ещё раз "
     "с полными, корректными аргументами по исходнику и диалогу, не сокращая "
     "содержание: все тренировки, серии и виды отдыха должны быть на месте."
 )
-RECOVERY_NOTE = (
-    "Предыдущий вызов инструмента программы не был принят из-за повреждённых "
-    "аргументов; черновик не изменён."
-)
+RECOVERY_NOTE = "Предыдущий ответ не был принят. Черновик не изменён."
 
 
 def _swim_output_token_cap() -> int:
@@ -102,26 +99,25 @@ def _swim_output_token_cap() -> int:
         return 4096
 
 
-def _parse_failure_reason(results: list) -> str | None:
-    """Classify the first failed parse/patch entry without raw arguments.
-
-    ``truncated`` requires both broken arguments and an explicit
-    length-family finish reason (or a length finish with no arguments at
-    all); everything else is reported without claiming a limit was hit.
-    """
-    for result in results or []:
-        if result.get("success") or result.get("tool_name") not in PARSE_MUTATION_TOOLS:
-            continue
-        params = result.get("params") or {}
-        if result.get("arguments_error") in _BROKEN_ARGUMENT_ERRORS:
-            if result.get("finish_reason") in _TRUNCATED_FINISH_REASONS:
-                return "truncated"
-            return "invalid_json"
-        if not params:
-            if result.get("finish_reason") in _TRUNCATED_FINISH_REASONS:
-                return "truncated"
-            return "empty_arguments"
-        return "schema_error"
+def _parse_round_failure(
+    calls: list[dict[str, Any]], finish_reason: str | None, *, expecting_parse: bool,
+) -> str | None:
+    """Reject the entire response before a valid prefix can write a partial draft."""
+    mutations = [call for call in calls if call.get("name") in PARSE_MUTATION_TOOLS]
+    if finish_reason in _TRUNCATED_FINISH_REASONS and (
+        mutations or (not calls and expecting_parse)
+    ):
+        return "truncated"
+    if mutations and any(call.get("arguments_error") in _BROKEN_ARGUMENT_ERRORS for call in calls):
+        return "invalid_json"
+    if any(not call.get("arguments") for call in mutations):
+        return "empty_arguments"
+    # Enforce the one-mutation limit before the first write. Identical
+    # requests with different provider call IDs remain idempotent.
+    if len(mutations) > 1:
+        commands = {(call["name"], canonical_json(call["arguments"])) for call in mutations}
+        if len(commands) > 1:
+            return "schema_error"
     return None
 
 
@@ -215,6 +211,21 @@ def _stream_turn(
         else None
     )
     token_cap = _swim_output_token_cap()
+    rounds_left = 2
+    round_failure = None
+    in_recovery = False
+
+    def accept_round(calls: list[dict[str, Any]], finish_reason: str | None) -> bool:
+        nonlocal rounds_left, round_failure
+        rounds_left -= 1
+        round_failure = _parse_round_failure(
+            calls, finish_reason,
+            expecting_parse=(
+                not tools.mutated and not tools.questions
+                and (tools.initial["document"] is None or in_recovery)
+            ),
+        )
+        return round_failure is None
 
     def run_attempt(user_input, history_messages, required):
         # Free-form model text is deliberately not a completion/status receipt.
@@ -224,7 +235,9 @@ def _stream_turn(
             user_input,
             history_messages,
             lambda _name, data: canonical_json(data),
-            max_rounds=1 if required is not None else 2,
+            max_rounds=1 if required is not None else rounds_left,
+            accept_round=accept_round,
+            stop_on_tool_error=True,
             required_first_tool_names=required,
             system_prompt_override=tools.system_prompt(),
             raise_provider_errors=True,
@@ -233,19 +246,10 @@ def _stream_turn(
 
     # Assessment always uses the latest attempt; `results` keeps every
     # attempt chronologically for the tool-call events below.
-    attempt_results: list = []
-    attempt_call_start = 0
-    in_recovery = False
     try:
-        _untrusted_text, first_results = run_attempt(
-            request.message, history, required_tools
-        )
-        results = list(first_results)
-        attempt_results = first_results
-        if (
-            _parse_failure_reason(first_results) in _RECOVERABLE_REASONS
-            and not tools.mutated
-        ):
+        _untrusted_text, attempt_results = run_attempt(request.message, history, required_tools)
+        results.extend(attempt_results)
+        if rounds_left and round_failure in _RECOVERABLE_REASONS and not tools.mutated:
             # Issue #890: exactly one recovery attempt, and only after a
             # readback proves the draft revision is still the expected one —
             # a destroyed-arguments call wrote nothing, and a moved revision
@@ -259,7 +263,6 @@ def _stream_turn(
                 unchanged = False
             if unchanged:
                 in_recovery = True
-                attempt_call_start = len(tools.calls)
                 recovery_required = (
                     (
                         INITIAL_PARSE_TOOLS
@@ -269,7 +272,7 @@ def _stream_turn(
                     if getattr(provider, "supports_required_tool_choice", False) is True
                     else None
                 )
-                _untrusted_text, retry_results = run_attempt(
+                _untrusted_text, attempt_results = run_attempt(
                     RECOVERY_MESSAGE,
                     [
                         *history,
@@ -278,35 +281,27 @@ def _stream_turn(
                     ],
                     recovery_required,
                 )
-                results.extend(retry_results)
-                attempt_results = retry_results
-        failed_count = sum(not result["success"] for result in attempt_results)
-        attempt_calls = tools.calls[attempt_call_start:]
-        rejected = [call["code"] for call in attempt_calls if not call["success"]]
-        if not tools.mutated and failed_count == len(rejected) and len(set(rejected)) == 1:
+                results.extend(attempt_results)
+        failed = [result for result in attempt_results if not result["success"]]
+        # Recovery is only possible after a rejected first round, so none
+        # of its calls reached the executor or entered tools.calls.
+        rejected = [call["code"] for call in tools.calls if not call["success"]]
+        if not tools.mutated and len(failed) == len(rejected) and len(set(rejected)) == 1:
             clarification = PARSE_CLARIFICATIONS.get(rejected[0])
-        if failed_count and clarification is None:
-            if any(
-                call["code"] == "swim_coach_unverified_claim"
-                for call in attempt_calls
-            ):
+        if (failed or round_failure) and clarification is None:
+            if "swim_coach_unverified_claim" in rejected:
                 code = "swim_coach_unverified_claim"
+            elif tools.mutated:
+                # Specific parse errors all say the draft is unchanged.
+                code = "swim_coach_tool_failed"
+            elif round_failure:
+                code = PARSE_FAILURE_CODES[round_failure]
+            elif any(result["tool_name"] in PARSE_MUTATION_TOOLS for result in failed):
+                code = PARSE_FAILURE_CODES["schema_error"]
             else:
-                # Specific parse texts say the draft is unchanged, so they
-                # apply only when this turn wrote nothing; after a mutation
-                # the generic code plus the "already updated" suffix is the
-                # truthful combination.
-                reason = None if tools.mutated else _parse_failure_reason(attempt_results)
-                code = (
-                    PARSE_FAILURE_CODES[reason]
-                    if reason is not None
-                    else "swim_coach_tool_failed"
-                )
+                code = "swim_coach_tool_failed"
     except NativeToolProviderError as exc:
-        if in_recovery:
-            results.extend(exc.tool_results or [])
-        else:
-            results = list(exc.tool_results or [])
+        results.extend(exc.tool_results or [])
         code = (
             "swim_coach_provider_payment_required"
             if exc.code == "payment_required"

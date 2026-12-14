@@ -489,6 +489,8 @@ def run_native_tool_loop(
     raise_provider_errors: bool = False,
     required_first_tool_names: frozenset[str] | None = None,
     max_tokens_override: int | None = None,
+    accept_round: Callable[[list[Dict[str, Any]], str | None], bool] | None = None,
+    stop_on_tool_error: bool = False,
 ) -> tuple[str, list[Dict[str, Any]]]:
     """Нативный цикл инструментов (Issue #190).
 
@@ -504,7 +506,9 @@ def run_native_tool_loop(
     аргументами получают в записи результата безопасные ``arguments_error`` и
     ``finish_reason`` провайдера, когда они есть (#890); сырые аргументы в
     записи не попадают. ``max_tokens_override`` передаётся только провайдерам,
-    чей метод его принимает.
+    чей метод его принимает. Опциональный accept_round проверяет весь
+    ответ до исполнения первого инструмента, включая ответы без вызовов.
+    Отклонённый раунд завершает цикл без исполнения его вызовов.
     """
     system_prompt = system_prompt_override if system_prompt_override is not None else create_native_chat_system_prompt(ai_tools)
     schemas = (
@@ -550,6 +554,7 @@ def run_native_tool_loop(
         calls = [call for call in list(outcome.get("tool_calls") or []) if call]
         if required is not None and any(call.get("name") not in required for call in calls):
             raise NativeToolProviderError("unexpected_tool", tool_results)
+        rejected = accept_round is not None and not accept_round(calls, finish_reason)
         if not calls:
             break
         messages.append(
@@ -561,8 +566,17 @@ def run_native_tool_loop(
         )
         for call in calls:
             tool_name = str(call.get("name") or "")
-            params = dict(call.get("arguments") or {})
-            entry = _execute_tool_to_result(ai_tools, tool_name, params, tool_result_formatter)
+            if rejected:
+                # Preserve diagnostics and the order of requested calls, never their payloads.
+                entry = {
+                    "tool_name": tool_name,
+                    "params": {},
+                    "formatted_result": "Ответ отклонён до исполнения инструментов.",
+                    "success": False,
+                }
+            else:
+                params = dict(call.get("arguments") or {})
+                entry = _execute_tool_to_result(ai_tools, tool_name, params, tool_result_formatter)
             arguments_error = call.get("arguments_error")
             if arguments_error in {"invalid_json", "non_object_arguments"}:
                 entry["arguments_error"] = arguments_error
@@ -583,6 +597,8 @@ def run_native_tool_loop(
                     "content": entry["formatted_result"],
                 }
             )
+        if rejected or (stop_on_tool_error and any(not entry["success"] for entry in tool_results)):
+            break
     return final_text, tool_results
 
 
