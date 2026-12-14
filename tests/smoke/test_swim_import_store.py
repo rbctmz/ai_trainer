@@ -544,3 +544,104 @@ def test_series_week_ignores_free_prose_without_structured_series(tmp_path):
     command = ParseDraft(request_id=request_id(), expected_revision=0, content=content())
     draft = store.parse(db, first["import_id"], command, actor="coach")
     assert draft["document"]["workouts"] == command.content.model_dump(mode="json")["workouts"]
+
+
+def _series_command(*sessions):
+    from tests.smoke._swim_import_fixtures import flat_series_week
+
+    raw = flat_series_week()
+    raw["workouts"] = [
+        {**raw["workouts"][i], "steps": steps} for i, steps in enumerate(sessions)
+    ]
+    return ParseDraft(request_id=request_id(), expected_revision=0, content=raw)
+
+
+def _repeat(key, count, *steps):
+    return {
+        "kind": "group", "id": key, "name": key, "steps": list(steps),
+        "repeat": {"kind": "count", "count": {"minimum": count, "maximum": count}},
+    }
+
+
+def _pause():
+    return {"id": "pause", "kind": "rest", "mode": "fixed", "seconds": {"minimum": 20, "maximum": 20}}
+
+
+@pytest.mark.parametrize("pace", ["1:55 на 100 м", "1:55/100м"])
+def test_series_week_distinguishes_pace_from_extra_dose(tmp_path, pace):
+    from tests.smoke._swim_import_fixtures import meters
+
+    db = Database(str(tmp_path / "pace.sqlite"))
+    source = f"## Неделя 9\n### ДЗ 1\n- 4х100м кроль, Темп {pace}, отдых 20 секунд"
+    command = _series_command([_repeat("group", 4, meters("lap", 100), _pause())])
+    draft = store.parse(db, capture(db, source)["import_id"], command, actor="coach")
+    assert draft["summary"]["distance_meters"] == 400
+    group = prepare(db, draft)["document"]["workouts"][0]["steps"][0]
+    assert group["instructions"].count(pace) == 1
+    assert group["steps"][1]["id"] == "pause"
+    with pytest.raises(store.SwimImportError, match="series_mismatch"):
+        store.parse(db, capture(db, source + " + 50 м")["import_id"],
+                    command.model_copy(update={"request_id": uuid4()}), actor="coach")
+
+
+@pytest.mark.parametrize("count", [3, 4])
+def test_series_week_preserves_inner_group_when_outer_rounds_are_flat(tmp_path, count):
+    from tests.smoke._swim_import_fixtures import meters
+
+    db = Database(str(tmp_path / "inner.sqlite"))
+    source = f"## Неделя 9\n### ДЗ 1\n4 круга:\n- {count}х50м\n- 50м\n- 100м купание"
+    command = _series_command([
+        _repeat("inner", count, meters("a", 50)), meters("b", 50), meters("c", 100),
+    ])
+    draft = store.parse(db, capture(db, source)["import_id"], command,
+                        actor="coach", series_answer="В каждом круге")
+    assert draft["summary"]["distance_meters"] == 4 * (count * 50 + 150)
+    outer, = prepare(db, draft)["document"]["workouts"][0]["steps"]
+    assert outer["steps"][0]["id"] == "inner"
+
+
+@pytest.mark.parametrize("explicit", [0, 1, None])
+def test_series_week_resolves_only_one_open_boundary(tmp_path, explicit):
+    from tests.smoke._swim_import_fixtures import meters
+
+    db = Database(str(tmp_path / "boundaries.sqlite"))
+    source = "## Неделя 9\n"
+    sessions = []
+    for i in range(2):
+        source += f"### ДЗ {i + 1}\n3 круга:\n- 50м\n- 100м купание"
+        source += " после всех кругов\n" if explicit == i else "\n"
+        sessions.append([meters(f"x{i}", 50), meters(f"y{i}", 100)])
+    command = _series_command(*sessions)
+    first = capture(db, source)
+    if explicit is None:
+        with pytest.raises(store.SwimImportError, match="round_scope_unclear|series_mismatch"):
+            store.parse(db, first["import_id"], command, actor="coach", series_answer="В каждом круге")
+        assert store.get_draft(db, first["import_id"]) == first
+        return
+    draft = store.parse(db, first["import_id"], command, actor="coach", series_answer="В каждом круге")
+    assert [w["distance_meters"] for w in draft["summary"]["workouts"]] == [
+        250 if i == explicit else 450 for i in range(2)
+    ]
+    assert prepare(db, draft)["document"] == draft["document"]
+
+
+@pytest.mark.parametrize("pause", [True, False])
+def test_series_week_aligns_standalone_rest(tmp_path, pause):
+    from tests.smoke._swim_import_fixtures import meters
+
+    db = Database(str(tmp_path / "rest.sqlite"))
+    source = "## Неделя 9\n### ДЗ 1\n- 400 м разминка, отдых 20 секунд\n- 2х50м кроль"
+    steps = [meters("warm", 400), *([_pause()] if pause else []), _repeat("laps", 2, meters("lap", 50))]
+    command = _series_command(steps)
+    draft = store.parse(db, capture(db, source)["import_id"], command, actor="coach")
+    assert draft["summary"]["distance_meters"] == 500
+    warm, rest, group = prepare(db, draft)["document"]["workouts"][0]["steps"]
+    assert (warm["id"], rest["kind"], group["id"]) == ("warm", "rest", "laps")
+    assert rest["seconds"] == {"minimum": 20, "maximum": 20}
+    span, = rest["source_spans"]
+    assert source[span["start"]:span["end"]] == "отдых 20 секунд"
+    if pause:
+        assert rest["id"] == "pause"
+        with pytest.raises(store.SwimImportError, match="series_mismatch"):
+            store.parse(db, capture(db, source.replace("20 секунд", "30 секунд"))["import_id"],
+                        command.model_copy(update={"request_id": uuid4()}), actor="coach")

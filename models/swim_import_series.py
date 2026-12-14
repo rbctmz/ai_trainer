@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import re
 
 from models.swim_import import InitialContent
+from models.swim_import_cues import PACE_RATE
 from models.swim_program_v2 import (
     CountRepeat, DistanceQuantity, IntegerRange, RestStepV2, SourceSpan, SwimGroupV2,
     SwimNodeV2, SwimStepV2, SwimWorkoutV2,
@@ -77,13 +78,56 @@ def _preserve(node: SwimStepV2 | SwimGroupV2, text: str) -> None:
         node.instructions = "\n".join(filter(None, (node.instructions, text)))
 
 
-def _series(line: _Line, match: re.Match[str], node: SwimNodeV2) -> SwimGroupV2 | SwimStepV2:
+def _with_rests(nodes: list[SwimNodeV2]) -> list[tuple[SwimNodeV2, RestStepV2 | None]]:
+    """Pair a standalone rest only with the immediately preceding swim."""
+    pairs: list[tuple[SwimNodeV2, RestStepV2 | None]] = []
+    for node in nodes:
+        if isinstance(node, RestStepV2):
+            if not pairs or pairs[-1][1] is not None or not isinstance(pairs[-1][0], SwimStepV2):
+                raise SeriesMismatch
+            pairs[-1] = (pairs[-1][0], node)
+        else:
+            pairs.append((node, None))
+    return pairs
+
+
+def _rest(line: _Line, start: int, pause: RestStepV2 | None) -> RestStepV2 | None:
+    text = line.text
+    rest = _REST.search(text, start)
+    if not rest:
+        if pause is not None or re.search(r"\bотдых\b", text, re.I):
+            raise SeriesMismatch
+        return None
+    if (
+        len(re.findall(r"\bотдых\b", text, re.I)) != 1
+        or re.search(r"\bили\b|\d+\s*(?:сек\w*|с|выдох\w*)\b", text[rest.end():], re.I)
+    ):
+        raise SeriesMismatch
+    offset = line.span.end - len(text)
+    span = SourceSpan(start=offset + rest.start(), end=offset + rest.end())
+    amount = _count(int(rest["amount"]))
+    breaths = rest["unit"].lower().startswith("выдох")
+    mode = "open" if breaths else "approximate" if rest["approx"] else "fixed"
+    if pause is not None:
+        if pause.mode != mode or (pause.breaths if breaths else pause.seconds) != amount:
+            raise SeriesMismatch
+        pause.source_spans = [span]
+        return pause
+    return RestStepV2(
+        id=f"rest.{span.start}", kind="rest", mode=mode, source_spans=[span],
+        breaths=amount if breaths else None, seconds=None if breaths else amount,
+    )
+
+
+def _series(
+    line: _Line, match: re.Match[str], node: SwimNodeV2, pause: RestStepV2 | None,
+) -> list[SwimNodeV2]:
     repeats, meters = match.groups()
     # Ignore a parenthesized breakdown within the declared metres, never
     # consume a second prescription by covering the whole source line.
     suffix = line.text[match.end():]
     outside = re.sub(r"\([^()]*\)", "", suffix)
-    if _DOSE.search(outside) or re.search(r"\d\s*[xх×]\s*\d", suffix, re.I):
+    if _DOSE.search(PACE_RATE.sub("", outside)) or re.search(r"\d\s*[xх×]\s*\d", suffix, re.I):
         raise SeriesMismatch
     if isinstance(node, SwimGroupV2):
         if not repeats or len(node.steps) > 2:
@@ -99,46 +143,27 @@ def _series(line: _Line, match: re.Match[str], node: SwimNodeV2) -> SwimGroupV2 
     if not repeats:
         swim.source_spans = [line.span]
         _preserve(swim, line.text[match.end():].strip(" ,—-"))
-        return swim
+        rest = _rest(line, match.end(), pause)
+        return [swim, rest] if rest is not None else [swim]
 
     group = _group(node, line, int(repeats), [swim])
     # The enclosing group owns the prescription. A narrower child link
     # keeps series-wide pace/effort cues from acquiring two equal targets.
     offset = line.span.end - len(line.text)
     swim.source_spans = [SourceSpan(start=offset + match.start(2), end=offset + match.end())]
-    rest = _REST.search(line.text, match.end())
-    if not rest:
-        if len(group.steps) != 1 or re.search(r"\bотдых\b", line.text, re.I):
+    if len(group.steps) == 2:
+        if not isinstance(group.steps[1], RestStepV2):
             raise SeriesMismatch
-    else:
-        if (
-            len(re.findall(r"\bотдых\b", line.text, re.I)) != 1
-            or re.search(r"\bили\b|\d+\s*(?:сек\w*|с|выдох\w*)\b", line.text[rest.end():], re.I)
-        ):
-            raise SeriesMismatch
-        span = SourceSpan(start=offset + rest.start(), end=offset + rest.end())
-        amount = _count(int(rest["amount"]))
-        breaths = rest["unit"].lower().startswith("выдох")
-        mode = "open" if breaths else "approximate" if rest["approx"] else "fixed"
-        if len(group.steps) == 2:
-            pause = group.steps[1]
-            if not isinstance(pause, RestStepV2) or pause.mode != mode or (
-                pause.breaths if breaths else pause.seconds
-            ) != amount:
-                raise SeriesMismatch
-            pause.source_spans = [span]
-        else:
-            group.steps.append(RestStepV2(
-                id=f"rest.{span.start}", kind="rest", mode=mode, source_spans=[span],
-                breaths=amount if breaths else None, seconds=None if breaths else amount,
-            ))
+        pause = group.steps[1]
+    rest = _rest(line, match.end(), pause)
+    group.steps = [swim, rest] if rest is not None else [swim]
     # Move verbatim copies of the series text to its owner before the
     # general pace/effort check. Keep any unrelated child instructions.
     for sentence in re.split(r"(?<=[.!?])\s+|\n", line.raw):
         for copy in (sentence, _MARKER.sub("", sentence)):
             swim.instructions = swim.instructions.replace(copy, "").strip()
     _preserve(group, line.raw)
-    return group
+    return [group]
 
 
 def _scope(text: str, rounds: int, meters: int) -> str | None:
@@ -162,7 +187,8 @@ def _scope(text: str, rounds: int, meters: int) -> str | None:
     return None
 
 
-def _align_workout(workout: SwimWorkoutV2, rows: list[_Line], answer: str) -> None:
+def _align_workout(workout: SwimWorkoutV2, rows: list[_Line], answer: str) -> bool:
+    """Return whether this workout needed the user's answer to resolve a boundary."""
     workout.source_spans = [rows[0].span]
     doses = []
     header = None
@@ -178,41 +204,55 @@ def _align_workout(workout: SwimWorkoutV2, rows: list[_Line], answer: str) -> No
         else:
             raise SeriesMismatch
 
-    nodes = list(workout.steps)
+    nodes = _with_rests(workout.steps)
     outer = None
     if header:
         index, line, count = header
-        if len(doses) - index < 2:
+        if len(doses) - index < 2 or index >= len(nodes):
             raise SeriesMismatch
-        if index < len(nodes) and isinstance(nodes[index], SwimGroupV2):
-            outer = nodes[index]
-            if len(outer.steps) < len(doses) - index - 1:
+        candidate, _ = nodes[index]
+        # With one node per dose the first group can already be the inner
+        # series, even when its repeat count equals the number of rounds.
+        inner_count = doses[index][1][1]
+        if isinstance(candidate, SwimGroupV2) and (
+            len(nodes) < len(doses) or not inner_count
+            or candidate.repeat != CountRepeat(kind="count", count=_count(int(inner_count)))
+            or isinstance(candidate.steps[0], SwimGroupV2)
+        ):
+            outer = candidate
+            children = _with_rests(outer.steps)
+            if len(children) < len(doses) - index - 1:
                 raise SeriesMismatch
-            nodes[index:index + 1] = outer.steps
+            nodes[index:index + 1] = children
     if len(nodes) != len(doses):
         raise SeriesMismatch
 
     aligned = []
-    for node, (line, dose, notes) in zip(nodes, doses):
-        step = _series(line, dose, node)
+    for (node, pause), (line, dose, notes) in zip(nodes, doses):
+        steps = _series(line, dose, node, pause)
         for note in notes:
-            _preserve(step, note.text)
-            step.source_spans.append(note.span)
-        aligned.append(step)
+            _preserve(steps[0], note.text)
+            steps[0].source_spans.append(note.span)
+        aligned.append(steps)
 
+    used_answer = False
     if header:
         index, line, count = header
         tail, dose, _ = doses[-1]
         meters = int(dose[2])
-        scope = _scope(tail.text, count, meters) or _scope(answer, count, meters)
+        scope = _scope(tail.text, count, meters)
+        if not scope:
+            used_answer = True
+            scope = _scope(answer, count, meters)
         if not scope:
             raise RoundScopeUnclear(meters)
         end = len(aligned) - int(scope == "after")
-        children = aligned[index:end]
+        children = [step for row in aligned[index:end] for step in row]
         group = _group(outer, line, count, children)
         group.steps = children
-        aligned[index:end] = [group]
-    workout.steps = aligned
+        aligned[index:end] = [[group]]
+    workout.steps = [step for row in aligned for step in row]
+    return used_answer
 
 
 def reconcile_series(source: str, content: InitialContent, *, answer: str = "") -> InitialContent:
@@ -230,8 +270,9 @@ def reconcile_series(source: str, content: InitialContent, *, answer: str = "") 
         raise SeriesMismatch
     result = content.model_copy(deep=True)
     result.source_spans = [rows[0].span]
-    if sum(bool(_ROUNDS.fullmatch(row.text)) for row in rows) > 1:
-        answer = ""  # One answer cannot resolve the boundaries of several blocks.
     for workout, start, end in zip(result.workouts, starts, [*starts[1:], len(rows)]):
-        _align_workout(workout, rows[start:end], answer)
+        if _align_workout(workout, rows[start:end], answer):
+            # One reply can clarify only one boundary. Explicit endings do
+            # not consume it. A second ambiguity discards the entire copy.
+            answer = ""
     return InitialContent.model_validate(result.model_dump(mode="json"))

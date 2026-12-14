@@ -14,7 +14,7 @@ from models.swim_program_v2 import (
 
 
 _CLAUSE_BREAK = re.compile(r"[;\r\n]+|(?<=[.!?])(?=\s)|\+(?=\s*\d+\s*(?:м|m)\b)|\Z", re.IGNORECASE)
-_PACE_RATE = re.compile(r"\b\d{1,2}[:.]\d{2}\s*(?:/|на)\s*\d+\s*(?:м|m)\b", re.IGNORECASE)
+PACE_RATE = re.compile(r"\b\d{1,2}[:.]\d{2}\s*(?:/|на)\s*\d+\s*(?:м|m)\b", re.IGNORECASE)
 _PACE_WORD = re.compile(r"\b(?:темп(?:а|у|е|ом)?|pace)\b", re.IGNORECASE)
 _PACE_PRESCRIPTION = re.compile(
     r"\b\d{1,2}[:.]\d{2}\b|\b(?:темп|pace)\s*[:=—]|"
@@ -79,7 +79,7 @@ def _is_prescription(clause: Clause) -> bool:
     text = clause.text
     return bool(
         _EFFORT_PRESCRIPTION.search(text)
-        or _PACE_RATE.search(text)
+        or PACE_RATE.search(text)
         or (_PACE_WORD.search(text) and _PACE_PRESCRIPTION.search(text))
         or (_REPEAT_SCOPE.search(text) and _RELATIVE_EFFORT.search(text))
     )
