@@ -230,6 +230,8 @@ class SwimCoachTools:
         self.initial = drafts.get_draft(database, self.import_id)
         if self.initial["revision"] != expected_revision:
             raise drafts.SwimImportError("stale")
+        self.series_answer = ""
+        self.round_question: str | None = None
         self.questions: list[str] = []
         self.calls: list[dict[str, Any]] = []
         self._read_count = 0
@@ -315,6 +317,11 @@ class SwimCoachTools:
                     else "swim_coach_invalid_arguments"
                 ),
             }
+        except drafts.SwimRoundQuestion as exc:
+            self.round_question = (
+                f"Последние {exc.meters} м плыть в каждом круге или один раз после всех кругов?"
+            )
+            envelope = {"success": False, "error": exc.code}
         except (
             SwimCoachToolError,
             drafts.SwimImportError,
@@ -360,7 +367,7 @@ class SwimCoachTools:
         if tool_name == "parse_swim_import":
             request = ParseDraft(**common, content=arguments.content)
             draft = swim_imports.parse_draft(
-                self.db, self.import_id, request, actor="coach"
+                self.db, self.import_id, request, actor="coach", series_answer=self.series_answer,
             )
         else:
             request = PatchDraft(**common, operation=arguments.operation)

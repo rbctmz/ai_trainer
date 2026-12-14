@@ -489,3 +489,58 @@ def test_confirm_snapshot_observes_complete_import_and_replay_does_not_repeat(
         assert confirm(db, preview["preview_id"]) == saved and calls == [(draft, saved)]
     finally:
         runtime.reset_for_tests()
+
+
+def test_series_week_replays_explicit_scope_and_preserves_structured_groups(tmp_path):
+    from tests.smoke._swim_import_fixtures import SERIES_WEEK, flat_series_week
+
+    db = Database(str(tmp_path / "week.sqlite"))
+    source = SERIES_WEEK.replace("купание", "купание после всех кругов")
+    first = capture(db, source)
+    command = ParseDraft(request_id=request_id(), expected_revision=0, content=flat_series_week())
+    draft = store.parse(db, first["import_id"], command, actor="coach")
+    assert draft["summary"]["distance_meters"] == 6800
+    assert store.parse(db, first["import_id"], command, actor="coach") == draft
+    assert store.get_draft(db, first["import_id"], revision=0) == first
+    with pytest.raises(store.SwimImportError, match="stale"):
+        retry = command.model_copy(update={"request_id": uuid4()})
+        store.parse(db, first["import_id"], retry, actor="coach")
+
+    raw = {key: deepcopy(draft["document"][key]) for key in ("title", "workouts", "source_spans")}
+    raw["workouts"][2]["steps"][1]["last_rest"] = "omit"
+    second = capture(db, source)
+    structured = ParseDraft(request_id=request_id(), expected_revision=0, content=raw)
+    checked = store.parse(db, second["import_id"], structured, actor="coach")
+    assert checked["document"]["workouts"] == raw["workouts"]
+    assert checked["summary"]["distance_meters"] == 6800
+
+
+def test_series_week_keeps_manual_draft_unchanged(tmp_path):
+    from tests.smoke._swim_import_fixtures import SERIES_WEEK, flat_series_week
+
+    db = Database(str(tmp_path / "manual.sqlite"))
+    manual = parse(db, capture(db, SERIES_WEEK), **flat_series_week())
+    assert manual["summary"]["distance_meters"] == 4150
+    assert store.get_draft(db, manual["import_id"]) == manual
+
+
+@pytest.mark.parametrize("line", [
+    "3х50м + 2х100м", "3х50м + 100м", "3х50м отдых 10 секунд или 20 секунд",
+])
+def test_series_week_rejects_an_extra_interval_on_the_same_line(tmp_path, line):
+    from tests.smoke._swim_import_fixtures import SERIES_WEEK, flat_series_week
+
+    db = Database(str(tmp_path / "multiple.sqlite"))
+    first = capture(db, SERIES_WEEK.replace("3х50м", line))
+    command = ParseDraft(request_id=request_id(), expected_revision=0, content=flat_series_week())
+    with pytest.raises(store.SwimImportError, match="series_mismatch"):
+        store.parse(db, first["import_id"], command, actor="coach", series_answer="В каждом круге")
+    assert store.get_draft(db, first["import_id"]) == first
+
+
+def test_series_week_ignores_free_prose_without_structured_series(tmp_path):
+    db = Database(str(tmp_path / "prose.sqlite"))
+    first = capture(db, "## Неделя 8\n### ДЗ 1\n" + SOURCE)
+    command = ParseDraft(request_id=request_id(), expected_revision=0, content=content())
+    draft = store.parse(db, first["import_id"], command, actor="coach")
+    assert draft["document"]["workouts"] == command.content.model_dump(mode="json")["workouts"]

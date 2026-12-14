@@ -10,9 +10,9 @@ def capture_source(db: Any, request: CaptureSource) -> dict[str, Any]:
 
 
 def parse_draft(
-    db: Any, import_id: str, request: ParseDraft, *, actor: store.Actor
+    db: Any, import_id: str, request: ParseDraft, *, actor: store.Actor, series_answer: str = "",
 ) -> dict[str, Any]:
-    return store.parse(db, import_id, request, actor=actor)
+    return store.parse(db, import_id, request, actor=actor, series_answer=series_answer)
 
 
 def patch_draft(

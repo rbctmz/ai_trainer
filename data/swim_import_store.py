@@ -23,6 +23,7 @@ from models.swim_import import (
     SourceAcknowledgement,
 )
 from models.swim_import_cues import CueScopeUnclear, preserve_trainer_cues
+from models.swim_import_series import RoundScopeUnclear, SeriesMismatch, reconcile_series
 from models.swim_program import canonical_json
 from models.swim_program_documents import fingerprint_program, summarize_document
 from models.swim_program_v2 import SwimProgramDocumentV2
@@ -35,6 +36,12 @@ class SwimImportError(ValueError):
     def __init__(self, code: str, status: int = 409):
         self.code, self.status = "swim_import_" + code, status
         super().__init__(self.code)
+
+
+class SwimRoundQuestion(SwimImportError):
+    def __init__(self, meters: int):
+        self.meters = meters
+        super().__init__("round_scope_unclear", 422)
 
 
 def initialize(conn: sqlite3.Connection) -> None:
@@ -334,7 +341,7 @@ def _binding(conn: sqlite3.Connection, reference: Any) -> dict[str, Any]:
 
 
 def parse(
-    db: Any, import_id: str, request: ParseDraft, *, actor: Actor
+    db: Any, import_id: str, request: ParseDraft, *, actor: Actor, series_answer: str = "",
 ) -> dict[str, Any]:
     with _connection(db, write=True) as conn:
         replay = _replay(conn, import_id, request, actor)
@@ -345,9 +352,15 @@ def parse(
             raise SwimImportError("stale")
         if current["document"] is not None:
             raise SwimImportError("already_parsed")
-        content = request.content.model_dump(
-            mode="json", exclude={"exercise_references"}
-        )
+        initial = request.content
+        if actor == "coach":
+            try:
+                initial = reconcile_series(current["source_text"], initial, answer=series_answer)
+            except RoundScopeUnclear as exc:
+                raise SwimRoundQuestion(exc.meters) from None
+            except (SeriesMismatch, ValidationError):
+                raise SwimImportError("series_mismatch", 422) from None
+        content = initial.model_dump(mode="json", exclude={"exercise_references"})
         document = {
             **content,
             "schema_version": 2,
