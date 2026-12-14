@@ -113,6 +113,19 @@ def test_api_planning_service_reexports_the_same_function_object():
     assert old_path is new_path
 
 
+def test_parse_as_of_none_uses_athlete_local_date(monkeypatch):
+    from datetime import date
+    from services import reconciliation as service
+
+    fixed = date(2001, 2, 3)
+    monkeypatch.setattr(
+        service, "athlete_local_date", lambda: fixed, raising=False
+    )
+
+    assert service._parse_as_of(None) == fixed
+    assert service._parse_as_of("2026-07-18") == date(2026, 7, 18)
+
+
 # ---------------------------------------------------------------------------
 # 2. Byte-equivalence with pre-refactor main across five scenarios.
 # ---------------------------------------------------------------------------
