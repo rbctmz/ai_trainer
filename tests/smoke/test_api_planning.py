@@ -1284,7 +1284,7 @@ def test_export_and_adjust_active_plan(tmp_path):
     fit = ps.export_workout(plan, days[0]["index"], "fit_csv")
     assert fit["filename"].endswith(".csv")
 
-    rec = ps.reconciliation(db, weeks=1)
+    rec = ps.reconciliation_at(db, weeks=1, as_of=athlete_today())
     assert rec["has_plan"] is True
     rows = rec["rows"]
     assert len(rows) >= 1
@@ -1329,7 +1329,7 @@ def test_apply_adjustment_preserves_active_coach_constraints(tmp_path):
         note="Болею",
     )
 
-    rec = ps.reconciliation(db, weeks=1)
+    rec = ps.reconciliation_at(db, weeks=1, as_of=athlete_today())
     adjusted = ps.apply_adjustment(db, rows=rec["rows"], weeks=1, persist=True, cycle_context=write_context(db))
 
     assert adjusted["constraint_application"]["applied_count"] == 1
