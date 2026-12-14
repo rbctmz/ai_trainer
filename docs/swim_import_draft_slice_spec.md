@@ -74,12 +74,15 @@ drafts remain readable after restart. A canonical V2 library version includes
 its own original source and exercise snapshots so reopening needs no AI.
 
 GET /api/swim-imports and /{id} return selected-store drafts/current revisions;
-GET /{id}/revisions/{revision} reads historical draft. POST /{id}/parse accepts
+GET /{id}/revisions/{revision} reads historical draft. See the
+[lifecycle contract](swim_import_lifecycle_slice_spec.md) for active vs archived
+listing and the access boundary for deleted drafts. POST /{id}/parse accepts
 expected_revision, request UUID, title/workouts/source spans and exercise references
 only. First parse is allowed when no document exists. Server injects original,
-source hash, program identity and exact catalog snapshots. No full-document
-regeneration update endpoint is exposed after initial parse. A new explicit
-reparse creates a separate draft; original/history are not overwritten.
+source hash, program identity and exact catalog snapshots. The initial parse
+route stays single-use. The explicit two-step reparse in #899 supersedes the
+old separate-draft requirement. Only human confirmation of a server-bound
+proposal appends a revision. The source and history remain unchanged.
 
 POST /{id}/patch accepts expected_revision/request UUID and one typed operation.
 Scalar operations target rest, quantity, instruction, repeat, title/context or an
