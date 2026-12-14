@@ -134,7 +134,7 @@ export function SwimWorkspace() {
         {notice}
         {listError ? <div role="alert" className="mt-2 text-sm border-l-2 border-tone-warning pl-3 text-ink">{swimError(listError)} <button type="button" className={button} onClick={() => void refreshList()}>Повторить чтение</button></div> : !list ? <p role="status" className="mt-2 text-sm text-ink-soft">Загружаем список…</p> : list.items.length ? <ul className="mt-3 divide-y divide-surface-border">{list.items.map(item => <li key={item.import_id} className="flex flex-wrap items-center justify-between gap-3 py-3">
           <div className="min-w-0 flex-auto">
-            <Link className="break-words font-medium text-accent underline underline-offset-4 focus:outline-none focus:ring-2 focus:ring-accent" href={"/coach/swim?draft=" + item.import_id}>{draftTitle(item)}</Link>
+            <Link className="break-words font-medium text-ink underline underline-offset-4 hover:decoration-2 focus:outline-none focus:ring-2 focus:ring-ink" href={"/coach/swim?draft=" + item.import_id}>{draftTitle(item)}</Link>
             <DraftMeta draft={item} />
           </div>
           <DraftActions draft={item} disabled={false} onChange={onChange} />
