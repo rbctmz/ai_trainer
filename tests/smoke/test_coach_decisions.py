@@ -4,12 +4,13 @@ from tests.planning_fixtures import build_plan as fixture_build_plan, write_cont
 
 import asyncio
 import json
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 import pytest
 
 from data.database import Database
 from tests.smoke._planning_build_confirmation import cycle_fields, declared_entry_limits
+from tests.athlete_clock import athlete_now, athlete_today
 
 
 def _events(streaming_response) -> list[dict]:
@@ -26,7 +27,7 @@ def _events(streaming_response) -> list[dict]:
 
 def _seeded_db(tmp_path, name: str = "coach.db") -> Database:
     db = Database(str(tmp_path / name))
-    base = datetime.now()
+    base = athlete_now()
     rows = []
     for i in range(35):
         rows.append(
@@ -44,7 +45,7 @@ def _seeded_db(tmp_path, name: str = "coach.db") -> Database:
 
 
 def _future_event_date(weeks: int = 8) -> str:
-    return (datetime.now() + timedelta(weeks=weeks)).strftime("%Y-%m-%d")
+    return (athlete_now() + timedelta(weeks=weeks)).strftime("%Y-%m-%d")
 
 
 def test_database_persists_coach_decisions(tmp_path):
@@ -532,7 +533,9 @@ def test_approve_adjust_plan_proposal_persists_adjusted_checkpoint(tmp_path):
         available_days=["mon", "wed", "sat", "sun"],
         persist=True,
     )
-    rows = planning_service.reconciliation(db, weeks=1)["rows"]
+    rows = planning_service.reconciliation_at(
+        db, weeks=1, as_of=athlete_today()
+    )["rows"]
     proposal = db.save_coach_proposal(
         action="adjust_plan",
         params={"rows": rows, "weeks": 1, "cycle_context": write_context(db)},
