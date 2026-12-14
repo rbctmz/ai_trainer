@@ -1199,3 +1199,121 @@ def test_swim_batch_requires_one_distinct_mutation_before_any_write(setup, monke
         assert (update["status"], update["code"]) == ("error", "swim_coach_parse_schema_error")
         assert [e["status"] for e in out if e["type"] == "tool_call"] == ["error", "error"]
         assert len(provider.calls) == 1
+
+
+@pytest.mark.parametrize("answer, first_distance", [
+    ("100 м купание один раз после всех четырёх кругов", 2300),
+    ("После всех 4 кругов", 2300),
+    ("В каждом круге", 2600),
+])
+def test_series_week_clarifies_before_write_and_restores_nested_series(
+    setup, monkeypatch, answer, first_distance,
+):
+    from tests.smoke._swim_import_fixtures import SERIES_WEEK, flat_series_week
+    from tests.smoke.test_swim_import_store import prepare
+
+    client, db, _ = setup
+    empty = capture(db, SERIES_WEEK)
+    wrong = call("parse_swim_import", {"content": flat_series_week()})
+    provider = Provider([wrong, wrong])
+    monkeypatch.setattr(coach, "resolve_provider", lambda _: provider)
+    url = "/api/coach/swim-import"
+    initial = events(client.post(url, json=request(empty, intent="parse")))
+    status = next(e for e in initial if e["type"] == "swim_import")
+    assert (status["status"], status["code"], status["revision"]) == ("unparsed", None, 0)
+    assert "100 м" in str(initial) and "в каждом круге" in str(initial)
+    assert "после всех кругов" in str(initial)
+    assert "подтвердите сохранение" not in str(initial)
+    assert drafts.get_draft(db, empty["import_id"]) == empty
+    assert len(provider.calls) == 1
+
+    reply = events(client.post(url, json=request(empty, chat_id=initial[0]["chat_id"], message=answer)))
+    updated = next(e for e in reply if e["type"] == "swim_import")
+    assert (updated["status"], updated["code"], updated["revision"]) == ("draft", None, 1)
+    draft = drafts.get_draft(db, empty["import_id"])
+    assert draft["revision"] == 1 and draft["source_text"] == SERIES_WEEK
+    assert not draft["acknowledgements"]
+    summary = draft["summary"]
+    assert summary["source_gaps"] == []
+    assert [w["distance_meters"] for w in summary["workouts"]] == [first_distance, 2100, 2400]
+    assert summary["distance_meters"] == first_distance + 4500
+    assert prepare(db, draft)["document"] == draft["document"]
+    assert library.list_programs(db) == []
+
+    def fragments(node):
+        return [SERIES_WEEK[s["start"]:s["end"]] for s in node["source_spans"]]
+
+    assert fragments(draft["document"]) == ["## Неделя 86"]
+    one, two, three = draft["document"]["workouts"]
+    assert [fragments(w) for w in [one, two, three]] == [["### ДЗ 1"], ["### ДЗ 2"], ["### ДЗ 3"]]
+    rounds = one["steps"][3]
+    assert len(rounds["steps"]) == (2 if first_distance == 2300 else 3)
+    nested = rounds["steps"][0]
+    assert nested["repeat"]["count"] == {"minimum": 3, "maximum": 3}
+    assert nested["steps"][0]["id"] == "n4"
+    assert nested["steps"][0]["equipment"] == ["fins"]
+    assert fragments(nested) == ["- 3х50м в ластах"]
+    breath, approx, fixed = two["steps"][2], three["steps"][1], three["steps"][2]
+    assert breath["steps"][0]["equipment"] == ["pull_buoy"]
+    for group, mode, amount, unit in [
+        (breath, "open", 3, "breaths"), (approx, "approximate", 60, "seconds"),
+        (fixed, "fixed", 140, "seconds"),
+    ]:
+        swim, pause = group["steps"]
+        assert swim["kind"] == "swim" and pause["kind"] == "rest" and pause["mode"] == mode
+        assert pause[unit] == {"minimum": amount, "maximum": amount}
+    assert breath["steps"][1]["seconds"] is None
+    assert "держать траекторию" in fixed["steps"][0]["instructions"]
+    assert "Нечётные 150м" in fixed["instructions"]
+    assert "Чётные 125м + 75м" in fixed["instructions"]
+    assert "В конце вытянуться." in breath["instructions"]
+    assert breath["instructions"].count("в ровном темпе") == 1
+    assert "в ровном темпе" not in breath["steps"][0]["instructions"]
+
+
+@pytest.mark.parametrize("damage", ["missing", "same_distance_other_workout", "ambiguous_answer"])
+def test_series_week_refuses_to_hide_missing_lines_or_guess_scope(setup, monkeypatch, damage):
+    from tests.smoke._swim_import_fixtures import SERIES_WEEK, flat_series_week
+
+    client, db, _ = setup
+    empty = capture(db, SERIES_WEEK)
+    raw = flat_series_week()
+    one, two, three = raw["workouts"]
+    answer = "Один раз после всех кругов"
+    if damage == "missing":
+        del two["steps"][2]
+    elif damage == "same_distance_other_workout":
+        one["steps"].insert(0, two["steps"].pop(0))
+    else:
+        answer = "Не знаю, в каждом круге или после всех кругов?"
+    provider = Provider([call("parse_swim_import", {"content": raw})])
+    monkeypatch.setattr(coach, "resolve_provider", lambda _: provider)
+    out = events(client.post("/api/coach/swim-import", json=request(empty, message=answer)))
+    assert drafts.get_draft(db, empty["import_id"]) == empty
+    assert "подтвердите сохранение" not in str(out)
+    assert len(provider.calls) == 1
+
+
+def test_series_week_does_not_infer_scope_from_unbound_chat_history(setup, monkeypatch):
+    from tests.smoke._swim_import_fixtures import SERIES_WEEK, flat_series_week
+
+    client, db, _ = setup
+    empty = capture(db, SERIES_WEEK)
+    valid = flat_series_week()
+    no_pool = deepcopy(valid)
+    no_pool["workouts"][0]["pool_length_meters"] = None
+    provider = Provider([
+        call("parse_swim_import", {"content": data}) for data in [valid, no_pool, valid]
+    ])
+    monkeypatch.setattr(coach, "resolve_provider", lambda _: provider)
+    url = "/api/coach/swim-import"
+    initial = events(client.post(url, json=request(empty, intent="parse")))
+    chat = initial[0]["chat_id"]
+    clarify = request(empty, chat_id=chat, message="После всех кругов")
+    assert "длину дорожки" in client.post(url, json=clarify).text
+    assert drafts.get_draft(db, empty["import_id"]) == empty
+    other = capture(db, SERIES_WEEK)
+    confirm = request(other, chat_id=chat, message="Бассейн, 25 м")
+    again = events(client.post(url, json=confirm))
+    assert "после всех кругов" in str(again)
+    assert drafts.get_draft(db, other["import_id"]) == other

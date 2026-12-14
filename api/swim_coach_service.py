@@ -37,6 +37,10 @@ PARSE_CLARIFICATIONS = {
         "Где проходит тренировка: бассейн или открытая вода? Для бассейна укажите "
         "длину дорожки в метрах. Ответьте в поле «Запрос Коучу»."
     ),
+    "swim_import_series_mismatch": (
+        "Не удалось сопоставить все задания и отдых со строками программы. "
+        "Уточните отрезки и повторы в поле «Запрос Коучу». Исходник сохранён."
+    ),
     "swim_import_cue_scope_unclear": (
         "К какой серии или отрезку относится указание тренера по темпу или усилию? "
         "Уточните в поле «Запрос Коучу» или внесите указание в структуру вручную."
@@ -181,6 +185,7 @@ def prepare_turn(
         if manager.load_chat(chat_id) is None:
             raise SwimCoachTurnError("swim_coach_chat_not_found", 404, request)
         history = manager.get_chat_messages(chat_id)
+        tools.series_answer = request.message
         if not manager.add_message(chat_id, "user", request.message):
             raise OSError("chat write unavailable")
     except SwimCoachTurnError:
@@ -287,7 +292,10 @@ def _stream_turn(
         # of its calls reached the executor or entered tools.calls.
         rejected = [call["code"] for call in tools.calls if not call["success"]]
         if not tools.mutated and len(failed) == len(rejected) and len(set(rejected)) == 1:
-            clarification = PARSE_CLARIFICATIONS.get(rejected[0])
+            clarification = (
+                tools.round_question if rejected[0] == "swim_import_round_scope_unclear"
+                else PARSE_CLARIFICATIONS.get(rejected[0])
+            )
         if (failed or round_failure) and clarification is None:
             if "swim_coach_unverified_claim" in rejected:
                 code = "swim_coach_unverified_claim"

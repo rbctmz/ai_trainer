@@ -130,3 +130,78 @@ def coach_cue_content():
             }],
         }],
     }
+
+
+SERIES_WEEK = """## Неделя 86
+
+### ДЗ 1
+- 400 м разминка 🏊
+- 900м кроль
+- 100 м на спине (50м кроль + 50м 2+1)
+4 круга:
+- 3х50м в ластах
+- 50 м без ласт
+- 100 м купание
+
+### ДЗ 2
+
+• 400 м разминка
+▪️ 100м ноги
+• 12 x 100 м в ровном темпе с колобашкой, отдых 3 выдоха в воду. В конце вытянуться.
+• 300 м на спине
+• 100м легко
+
+### ДЗ 3
+- 500 м разминка
+- 6 × 50 м кроль, отдых \\~60 секунд, затем продолжить.
+- 4х400м ровно, отдых 140 секунд, следить за дыханием.
+
+Нечётные 150м дыхание 2\\2 + 50м дыхание 4\\4.
+Чётные 125м + 75м.
+"""
+
+
+def flat_series_week():
+    """Valid tool arguments with lost series, an uncertain tail and shifted spans."""
+    def swim(index, distance, **extra):
+        return meters(f"n{index}", distance, source_spans=[{"start": 29, "end": 45}], **extra)
+
+    def workout(index, steps):
+        return {
+            "id": f"w{index}", "title": f"ДЗ {index}", "steps": steps,
+            "environment": "pool", "pool_length_meters": 25,
+        }
+
+    return {
+        "title": "Синтетическая неделя",
+        "source_spans": [{"start": 0, "end": len(SERIES_WEEK)}],
+        "workouts": [
+            workout(1, [
+                swim(1, 400), swim(2, 900), swim(3, 100),
+                {
+                    "kind": "group", "id": "rounds", "name": "Круги",
+                    "repeat": {"kind": "count", "count": {"minimum": 4, "maximum": 4}},
+                    "steps": [
+                        swim(4, 50, equipment=["fins"], instructions="3х50м в ластах"),
+                        swim(5, 50), swim(6, 100),
+                    ],
+                },
+            ]),
+            workout(2, [
+                swim(7, 400), swim(8, 100),
+                swim(
+                    9, 100, equipment=["pull_buoy"],
+                    instructions=(
+                        "• 12 x 100 м в ровном темпе с колобашкой, отдых 3 выдоха в воду.\n"
+                        "12 x 100 м в ровном темпе с колобашкой, отдых 3 выдоха в воду. "
+                        "В конце вытянуться."
+                    ),
+                ),
+                swim(10, 300), swim(11, 100),
+            ]),
+            workout(3, [
+                swim(12, 500), swim(13, 50, instructions="6 × 50 м"),
+                swim(14, 400, instructions="4х400м, держать траекторию"),
+            ]),
+        ],
+    }
