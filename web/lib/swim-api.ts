@@ -5,6 +5,14 @@ export function swimError(error: unknown): string {
   const nested = error instanceof ApiError ? error.data?.detail : undefined;
   const code = nested && typeof nested === "object" && "code" in nested ? String(nested.code) : error instanceof ApiError ? error.code : undefined;
   const messages: Record<string, string> = {
+    swim_import_deleted: "Черновик удалён. Вернитесь к списку программ.",
+    swim_import_archived: "Черновик находится в архиве. Восстановите его для правок.",
+    swim_import_invalid_transition: "Состояние черновика изменилось. Обновите список программ.",
+    swim_import_reparse_expired: "Срок предложения истёк. Запустите повторный разбор ещё раз.",
+    swim_import_stale_candidate: "Черновик изменился. Запустите повторный разбор актуальной версии.",
+    swim_import_not_parsed: "Сначала разберите исходник с Коучем или вручную.",
+    swim_coach_provider_payment_required: "На балансе провайдера ИИ недостаточно средств.",
+    swim_coach_provider_failed: "Коуч не завершил разбор. Попробуйте ещё раз позже.",
     swim_import_stale: "Черновик изменился. Обновите его и проверьте изменения.",
     swim_program_stale: "В библиотеке появилась новая версия. Подготовьте новый предпросмотр.",
     swim_program_preview_expired: "Срок предпросмотра истёк. Подготовьте его заново.",

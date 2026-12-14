@@ -426,3 +426,96 @@ def test_background_read_error_retains_ambiguous_reviewed_preview(web_stack):
     finally:
         page.unroute("**/api/swim-programs/confirm*", lose_once)
         page.unroute(current_path, unavailable)
+
+
+def test_draft_archive_restore_and_delete_do_not_affect_saved_program(web_stack):
+    from tests.smoke._swim_import_fixtures import exact_program_v2
+
+    page = web_stack.page
+    page.set_viewport_size({"width": 390, "height": 844})
+    document = exact_program_v2()
+    draft = seeded_draft(web_stack, document)
+    other = seeded_draft(web_stack, document)
+    base = web_stack.web_base + "/coach/swim"
+    path = "/coach/swim?draft=" + draft["import_id"]
+    other_path = "/coach/swim?draft=" + other["import_id"]
+    page.goto(web_stack.web_base + path)
+    page.get_by_role("button", name="Подготовить предпросмотр").click()
+    page.get_by_role("button", name="Подтвердить сохранение программы").click()
+    expect(page.get_by_role("status").filter(has_text="Сохранённая версия 1")).to_be_visible()
+    saved_url = page.url
+
+    page.get_by_role("link", name="Все программы").click()
+    drafts = page.get_by_role("region", name="Черновики программ")
+    row = drafts.get_by_role("listitem").filter(has=page.locator(f'a[href="{path}"]'))
+    sibling = drafts.locator(f'a[href="{other_path}"]')
+    expect(sibling).to_be_visible()
+    expect(row.get_by_role("button", name="Разобрать заново")).to_be_visible()
+    trigger = row.get_by_role("button", name="Удалить черновик")
+    trigger.focus()
+    page.keyboard.press("Enter")
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_contain_text(document["title"])
+    expect(dialog).to_contain_text("библиотек")
+    page.keyboard.press("Escape")
+    expect(trigger).to_be_focused()
+    row.get_by_role("button", name="Архивировать").click()
+    dialog.get_by_role("button", name="Архивировать", exact=True).click()
+    expect(row).to_have_count(0)
+    expect(sibling).to_be_visible()
+    drafts.get_by_role("link", name="Архив", exact=True).click()
+    expect(row).to_be_visible()
+    page.reload()
+    expect(row).to_be_visible()
+    expect(sibling).to_have_count(0)
+    row.get_by_role("link").click()
+    expect(page).to_have_url(web_stack.web_base + path)
+    expect(page.get_by_role("button", name="Подготовить предпросмотр")).to_have_count(0)
+    expect(page.get_by_role("button", name="Разобрать заново")).to_have_count(0)
+    page.get_by_role("button", name="Восстановить", exact=True).click()
+    dialog.get_by_role("button", name="Восстановить", exact=True).click()
+    expect(page.get_by_role("button", name="Подготовить предпросмотр")).to_be_enabled()
+    page.get_by_text("Исходник тренера", exact=True).click()
+    expect(page.get_by_label("Исходный текст", exact=True)).to_have_value(document["source_text"])
+    page.get_by_role("button", name="Удалить черновик", exact=True).click()
+    expect(dialog).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    assert dialog.evaluate("node => node.scrollWidth <= node.clientWidth")
+    dialog.get_by_role("button", name="Удалить черновик", exact=True).click()
+    expect(page.get_by_role("heading", name="Черновик удалён")).to_be_visible()
+    page.reload()
+    expect(page.get_by_role("heading", name="Черновик удалён")).to_be_visible()
+    expect(page.get_by_role("region", name="Структура программы")).to_have_count(0)
+    page.get_by_role("link", name="Все программы").click()
+    expect(page).to_have_url(base)
+    expect(sibling).to_be_visible()
+    expect(row).to_have_count(0)
+    drafts.get_by_role("link", name="Архив", exact=True).click()
+    expect(drafts.get_by_text("Архив пуст.", exact=True)).to_be_visible()
+    page.goto(saved_url)
+    expect(page.get_by_role("status").filter(has_text="Сохранённая версия 1")).to_be_visible()
+    expect(page.get_by_role("link", name="Открыть текущий черновик")).to_have_count(0)
+
+
+def test_delete_unparsed_draft_and_stale_dialog(web_stack):
+    draft = api_post(web_stack, "/api/swim-imports", {
+        "source_text": SOURCE, "source_label": "Новое задание", "request_id": str(uuid4()),
+    })
+    page = web_stack.page
+    page.goto(web_stack.web_base + "/coach/swim?draft=" + draft["import_id"])
+    trigger = page.get_by_role("button", name="Удалить черновик", exact=True)
+    trigger.click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_contain_text("Новое задание")
+    api_post(web_stack, f"/api/swim-imports/{draft['import_id']}/lifecycle", {
+        "action": "archive", "expected_revision": draft["revision"], "request_id": str(uuid4()),
+    })
+    dialog.get_by_role("button", name="Удалить черновик").click()
+    expect(page.get_by_role("button", name="Восстановить", exact=True)).to_be_visible()
+    expect(page.get_by_role("alert").filter(
+        has_text=re.compile("Черновик изменился|Черновик находится в архиве|Состояние черновика изменилось")
+    )).to_be_visible()
+    trigger.click()
+    dialog.get_by_role("button", name="Удалить черновик").click()
+    expect(page.get_by_role("heading", name="Черновик удалён")).to_be_visible()
+    expect(page.get_by_label("Исходный текст", exact=True)).to_have_count(0)

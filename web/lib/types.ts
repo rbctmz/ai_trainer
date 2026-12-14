@@ -3310,6 +3310,7 @@ export interface SwimImportCaptureRequest {
   source_week_label?: string | null;
 }
 export interface SwimImportDraftResponse {
+  archived: boolean;
   import_id: string;
   program_id: string;
   source_text: string;
@@ -3325,6 +3326,36 @@ export interface SwimImportDraftResponse {
   updated_at: string;
 }
 export interface SwimImportListResponse { items: SwimImportDraftResponse[] }
+export interface SwimImportLifecycleRequest {
+  expected_revision: number;
+  request_id: string;
+  action: "archive" | "restore" | "delete";
+}
+export interface SwimImportLifecycleResponse {
+  import_id: string;
+  revision: number;
+  state: "active" | "archived" | "deleted";
+}
+export interface SwimImportReparseRequest {
+  expected_revision: number;
+  request_id: string;
+  message: string;
+  chat_id?: string | null;
+}
+export interface SwimImportReparseResponse {
+  import_id: string;
+  revision: number;
+  chat_id: string;
+  message: string;
+  candidate_id: string | null;
+  document: SwimProgramDocumentV2 | null;
+  summary: SwimProgramSummaryV2 | null;
+}
+export interface SwimImportReparseConfirmRequest {
+  expected_revision: number;
+  request_id: string;
+  candidate_id: string;
+}
 export interface SwimImportParseRequest {
   expected_revision: number;
   request_id: string;

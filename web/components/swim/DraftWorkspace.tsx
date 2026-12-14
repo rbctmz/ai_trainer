@@ -8,6 +8,7 @@ import { ProgramStructure, ProgramSummary } from "./ProgramStructure";
 import { SourceView } from "./SourceView";
 import { SwimDialogue } from "./SwimDialogue";
 import { ManualStructure } from "./ManualStructure";
+import { DraftActions, draftTitle, type OnDraftChange } from "./DraftActions";
 import { DraftEditor } from "./DraftEditor";
 import type { EditTarget } from "./DraftEditor";
 import { SourceCoverage } from "./SourceCoverage";
@@ -15,8 +16,9 @@ import { button, panel, primary } from "./styles";
 
 const secondaryAction = "min-h-11 rounded-lg px-2 text-sm font-medium text-ink-soft underline-offset-4 hover:text-ink hover:underline focus:outline-none focus:ring-2 focus:ring-accent disabled:opacity-50";
 
-export function DraftWorkspace({ draft, reload, onSaved, readError = false, focusLastRest, onLastRestOpened }: {
+export function DraftWorkspace({ draft, reload, onSaved, onChange, readError = false, focusLastRest, onLastRestOpened }: {
   draft: SwimImportDraftResponse; reload: () => Promise<void>;
+  onChange: OnDraftChange;
   onSaved: (version: SwimProgramAnyVersionResponse) => void;
   readError?: boolean;
   focusLastRest?: string;
@@ -117,7 +119,7 @@ export function DraftWorkspace({ draft, reload, onSaved, readError = false, focu
   }
   return <>
     <section className={panel} aria-label="Программа тренера">
-      <h2 className="break-words text-xl font-semibold text-ink">{draft.document?.title || draft.source_week_label || draft.source_label || "Исходник тренера"}</h2>
+      <h2 className="break-words text-xl font-semibold text-ink">{draftTitle(draft)}</h2>
       <p role="status" className="mt-1 text-sm text-ink-soft">Источник сохранён · {draft.document ? "Черновик программы" : "Структура ещё не разобрана"}</p>
       {!preview && draft.document && draft.summary ? <ProgramSummary document={draft.document} summary={draft.summary} inline /> : null}
       <div className="mt-3 flex flex-wrap gap-2">
@@ -126,6 +128,9 @@ export function DraftWorkspace({ draft, reload, onSaved, readError = false, focu
         <button type="button" className={needsRead ? button : secondaryAction} aria-label="Обновить черновик" disabled={busy} onClick={() => void refresh()}>{needsRead ? "Обновить черновик" : "Обновить"}</button>
         {draft.document && !preview ? <button type="button" className={secondaryAction} aria-label="Переименовать программу" disabled={busy || needsRead || editing !== null} onClick={() => edit({ kind: "title" })}>Переименовать</button> : null}
       </div>
+      {!preview ? <div className="mt-3 border-t border-surface-border pt-3">
+        <DraftActions draft={draft} disabled={!editorReady || busy || needsRead || editing !== null || manualOpen} onChange={onChange} />
+      </div> : null}
       {busy ? <p role="status" className="mt-3 text-sm text-ink-soft">Ожидаем подтверждение сервера…</p> : null}
       {error ? <p role="alert" className="mt-3 text-sm border-l-2 border-tone-warning pl-3 text-ink">{error}</p> : null}
     </section>
