@@ -220,7 +220,8 @@ class SwimCoachTools:
     """The API, never model arguments, selects source, revision and write identity."""
 
     def __init__(
-        self, database: Any, *, import_id: str, expected_revision: int, request_id: str
+        self, database: Any, *, import_id: str, expected_revision: int, request_id: str,
+        propose_only: bool = False,
     ):
         if type(expected_revision) is not int or expected_revision < 0:
             raise ValueError("nonnegative integer expected revision required")
@@ -230,6 +231,13 @@ class SwimCoachTools:
         self.initial = drafts.get_draft(database, self.import_id)
         if self.initial["revision"] != expected_revision:
             raise drafts.SwimImportError("stale")
+        if self.initial["archived"]:
+            raise drafts.SwimImportError("archived")
+        self.propose_only = propose_only
+        self.proposal: dict[str, Any] | None = None
+        if propose_only:
+            # Give the model the retained source, not a broken prior parse.
+            self.initial = {**self.initial, "document": None, "summary": None, "acknowledgements": []}
         self.series_answer = ""
         self.round_question: str | None = None
         self.questions: list[str] = []
@@ -276,6 +284,7 @@ class SwimCoachTools:
                 "parameters": model.model_json_schema(),
             }
             for name, (model, description) in TOOL_SPECS.items()
+            if not self.propose_only or name in ("parse_swim_import", "ask_swim_import_question")
         ]
 
     def get_available_tools(self) -> dict[str, str]:
@@ -283,7 +292,9 @@ class SwimCoachTools:
 
     def execute_tool(self, tool_name: str, **kwargs: Any) -> dict[str, Any]:
         try:
-            if tool_name not in TOOL_SPECS:
+            if tool_name not in TOOL_SPECS or (
+                self.propose_only and tool_name not in ("parse_swim_import", "ask_swim_import_question")
+            ):
                 return {"success": False, "error": "swim_coach_tool_unavailable"}
             model = TOOL_SPECS[tool_name][0]
             arguments = model.model_validate(kwargs)
@@ -366,9 +377,15 @@ class SwimCoachTools:
         }
         if tool_name == "parse_swim_import":
             request = ParseDraft(**common, content=arguments.content)
-            draft = swim_imports.parse_draft(
-                self.db, self.import_id, request, actor="coach", series_answer=self.series_answer,
-            )
+            if self.propose_only:
+                draft = drafts.propose(
+                    self.db, self.import_id, request, series_answer=self.series_answer,
+                )
+                self.proposal = draft
+            else:
+                draft = swim_imports.parse_draft(
+                    self.db, self.import_id, request, actor="coach", series_answer=self.series_answer,
+                )
         else:
             request = PatchDraft(**common, operation=arguments.operation)
             draft = swim_imports.patch_draft(

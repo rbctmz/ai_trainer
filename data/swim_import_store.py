@@ -21,6 +21,8 @@ from models.swim_import import (
     PatchDraft,
     PrepareDraft,
     SourceAcknowledgement,
+    SwimImportLifecycleRequest,
+    SwimImportReparseConfirmRequest,
 )
 from models.swim_import_cues import CueScopeUnclear, preserve_trainer_cues
 from models.swim_import_series import RoundScopeUnclear, SeriesMismatch, reconcile_series
@@ -58,6 +60,14 @@ def initialize(conn: sqlite3.Connection) -> None:
         acknowledgements_json TEXT NOT NULL, fingerprint TEXT NOT NULL, created_at TEXT NOT NULL,
         PRIMARY KEY(import_id,revision)
     )""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS swim_import_reparses (
+        request_id TEXT PRIMARY KEY NOT NULL, command_hash TEXT NOT NULL,
+        import_id TEXT NOT NULL, draft_revision INTEGER NOT NULL,
+        chat_id TEXT NOT NULL, candidate_id TEXT UNIQUE,
+        user_message TEXT NOT NULL, result_json TEXT, result_hash TEXT, expires_at TEXT NOT NULL
+    )""")
+    conn.execute("""CREATE INDEX IF NOT EXISTS swim_import_reparse_chat
+        ON swim_import_reparses(import_id, draft_revision, chat_id)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS swim_import_previews (
         preview_id TEXT PRIMARY KEY NOT NULL, import_id TEXT NOT NULL,
         draft_revision INTEGER NOT NULL CHECK(draft_revision>=1),
@@ -124,7 +134,8 @@ def _meta(conn: sqlite3.Connection, import_id: str) -> dict[str, Any]:
 
 
 def _state(
-    conn: sqlite3.Connection, import_id: str, revision: int | None = None
+    conn: sqlite3.Connection, import_id: str, revision: int | None = None,
+    *, allow_deleted: bool = False,
 ) -> dict[str, Any]:
     meta = _meta(conn, import_id)
     if revision is None:
@@ -158,26 +169,39 @@ def _state(
             or command["actor"] != row["actor"]
         ):
             raise ValueError("invalid command receipt")
-        request_model = (
-            CaptureSource
-            if row["revision"] == 0
-            else (ParseDraft if row["revision"] == 1 else PatchDraft)
-        )
+        # After restore the initial parse can occur later than revision 1.
+        # Derive the operation from the validated receipt, including older rows.
+        payload = command["request"]
+        if row["revision"] == 0:
+            request_model = CaptureSource
+        elif "action" in payload:
+            request_model = SwimImportLifecycleRequest
+        elif "candidate_id" in payload:
+            request_model = SwimImportReparseConfirmRequest
+        elif "content" in payload:
+            request_model = ParseDraft
+        else:
+            request_model = PatchDraft
         retained_request = request_model.model_validate(command["request"])
         if str(retained_request.request_id) != row["request_id"] or (
             row["revision"] > 0
             and retained_request.expected_revision != row["revision"] - 1
         ):
             raise ValueError("invalid command identity")
+        action = None
+        if isinstance(retained_request, SwimImportLifecycleRequest):
+            action = retained_request.action
+        if (action or isinstance(retained_request, SwimImportReparseConfirmRequest)) and row["actor"] != "user":
+            raise ValueError("only a person can confirm a draft transition")
         library._parse_time(row["created_at"])
-        if row["revision"] == 0:
+        if row["revision"] == 0 or (action and row["document_json"] is None):
             if (
                 row["document_json"] is not None
                 or row["summary_json"] is not None
                 or acknowledgements
                 or row["actor"] != "user"
-                or retained_request.model_dump(mode="json")
-                != json.loads(meta["command_json"])
+                or (row["revision"] == 0 and retained_request.model_dump(mode="json")
+                    != json.loads(meta["command_json"]))
             ):
                 raise ValueError("invalid unparsed revision")
             document, summary = None, None
@@ -202,7 +226,10 @@ def _state(
             != row["fingerprint"]
         ):
             raise ValueError("draft fingerprint mismatch")
+        if action == "delete" and not allow_deleted:
+            raise SwimImportError("deleted", 410)
         return {
+            "archived": action == "archive",
             "import_id": import_id,
             "program_id": meta["program_id"],
             "source_text": meta["source_text"],
@@ -217,6 +244,8 @@ def _state(
             "actor": row["actor"],
             "updated_at": row["created_at"],
         }
+    except SwimImportError:
+        raise
     except (ValueError, TypeError, KeyError, IndexError) as exc:
         raise SwimImportError("corrupt", 503) from exc
 
@@ -236,12 +265,24 @@ def _replay(
     ).fetchone()
     if row is None:
         return None
-    result = _state(conn, row["import_id"], row["revision"])
     if row["import_id"] != import_id or _command(request, actor) != json.loads(
         row["command_json"]
     ):
         raise SwimImportError("request_conflict")
-    return result
+    deleting = isinstance(request, SwimImportLifecycleRequest) and request.action == "delete"
+    if not deleting:
+        # Even an old capture/parse receipt must not reveal a deleted source.
+        _state(conn, import_id)
+    return _state(conn, import_id, row["revision"], allow_deleted=deleting)
+
+
+def _active(conn: sqlite3.Connection, import_id: str, expected: int) -> dict[str, Any]:
+    current = _state(conn, import_id)
+    if current["revision"] != expected:
+        raise SwimImportError("stale")
+    if current["archived"]:
+        raise SwimImportError("archived")
+    return current
 
 
 def _append(
@@ -257,11 +298,6 @@ def _append(
     model = (
         SwimProgramDocumentV2.model_validate(document) if document is not None else None
     )
-    if model is not None and actor == "coach" and isinstance(request, ParseDraft):
-        try:
-            preserve_trainer_cues(model)
-        except CueScopeUnclear:
-            raise SwimImportError("cue_scope_unclear", 422) from None
     canonical = model.model_dump(mode="json") if model is not None else None
     summary = summarize_document(model) if model is not None else None
     if len(acknowledgements) > 1000:
@@ -284,7 +320,32 @@ def _append(
             library._instant(None).isoformat(),
         ),
     )
-    return _state(conn, import_id, revision)
+    # A proposal or pending turn belongs to exactly one unchanged revision.
+    conn.execute("DELETE FROM swim_import_reparses WHERE import_id=?", (import_id,))
+    return _state(conn, import_id, revision, allow_deleted=True)
+
+
+def transition(
+    db: Any, import_id: str, request: SwimImportLifecycleRequest,
+) -> dict[str, Any]:
+    """Append a user action so archive/restore never reuses a stale revision."""
+    with _connection(db, write=True) as conn:
+        result = _replay(conn, import_id, request, "user")
+        if result is None:
+            current = _state(conn, import_id)
+            if current["revision"] != request.expected_revision:
+                raise SwimImportError("stale")
+            if request.action != "delete" and current["archived"] != (request.action == "restore"):
+                raise SwimImportError("invalid_transition")
+            result = _append(
+                conn, import_id, current["revision"] + 1, request, "user",
+                current["document"], current["acknowledgements"],
+            )
+        return {
+            "import_id": import_id,
+            "revision": result["revision"],
+            "state": {"archive": "archived", "restore": "active", "delete": "deleted"}[request.action],
+        }
 
 
 def capture(db: Any, request: CaptureSource) -> dict[str, Any]:
@@ -347,45 +408,73 @@ def parse(
         replay = _replay(conn, import_id, request, actor)
         if replay is not None:
             return replay
-        current = _state(conn, import_id)
-        if current["revision"] != request.expected_revision:
-            raise SwimImportError("stale")
+        current = _active(conn, import_id, request.expected_revision)
         if current["document"] is not None:
             raise SwimImportError("already_parsed")
-        initial = request.content
-        if actor == "coach":
-            try:
-                initial = reconcile_series(current["source_text"], initial, answer=series_answer)
-            except RoundScopeUnclear as exc:
-                raise SwimRoundQuestion(exc.meters) from None
-            except (SeriesMismatch, ValidationError):
-                raise SwimImportError("series_mismatch", 422) from None
-        content = initial.model_dump(mode="json", exclude={"exercise_references"})
-        document = {
-            **content,
-            "schema_version": 2,
-            "origin": "trainer_authored",
-            "id": current["program_id"],
-            "source_id": import_id,
-            **{
-                key: current[key]
-                for key in (
-                    "source_text",
-                    "source_sha256",
-                    "source_label",
-                    "source_week_label",
-                )
-            },
-            "exercise_bindings": [
-                _binding(conn, ref) for ref in request.content.exercise_references
-            ],
-        }
+        document = _parse_document(conn, current, request, actor, series_answer)
+        return _append(
+            conn, import_id, current["revision"] + 1, request, actor, document, []
+        )
+
+
+def _parse_document(
+    conn: sqlite3.Connection, current: dict[str, Any], request: ParseDraft,
+    actor: Actor, series_answer: str,
+) -> dict[str, Any]:
+    """Canonical source binding and cue checks shared by parse and reparse."""
+    initial = request.content
+    if actor == "coach":
         try:
-            return _append(
-                conn, import_id, current["revision"] + 1, request, actor, document, []
+            initial = reconcile_series(current["source_text"], initial, answer=series_answer)
+        except RoundScopeUnclear as exc:
+            raise SwimRoundQuestion(exc.meters) from None
+        except (SeriesMismatch, ValidationError):
+            raise SwimImportError("series_mismatch", 422) from None
+    content = initial.model_dump(mode="json", exclude={"exercise_references"})
+    document = {
+        **content,
+        "schema_version": 2,
+        "origin": "trainer_authored",
+        "id": current["program_id"],
+        "source_id": current["import_id"],
+        **{
+            key: current[key]
+            for key in (
+                "source_text",
+                "source_sha256",
+                "source_label",
+                "source_week_label",
             )
-        except ValidationError as exc:
-            raise SwimImportError("invalid_document", 422) from exc
+        },
+        "exercise_bindings": [
+            _binding(conn, ref) for ref in request.content.exercise_references
+        ],
+    }
+    try:
+        model = SwimProgramDocumentV2.model_validate(document)
+        if actor == "coach":
+            preserve_trainer_cues(model)
+        return model.model_dump(mode="json")
+    except CueScopeUnclear:
+        raise SwimImportError("cue_scope_unclear", 422) from None
+    except ValidationError as exc:
+        raise SwimImportError("invalid_document", 422) from exc
+
+
+def propose(
+    db: Any, import_id: str, request: ParseDraft, *, series_answer: str,
+) -> dict[str, Any]:
+    """Build a proposal under a read snapshot without appending a revision."""
+    with _connection(db) as conn:
+        current = _active(conn, import_id, request.expected_revision)
+        if current["document"] is None:
+            raise SwimImportError("not_parsed")
+        document = _parse_document(conn, current, request, "coach", series_answer)
+        return {
+            "revision": current["revision"],
+            "document": document,
+            "summary": summarize_document(SwimProgramDocumentV2.model_validate(document)),
+        }
 
 
 def _nodes(
@@ -519,9 +608,7 @@ def patch(
         replay = _replay(conn, import_id, request, actor)
         if replay is not None:
             return replay
-        current = _state(conn, import_id)
-        if current["revision"] != request.expected_revision:
-            raise SwimImportError("stale")
+        current = _active(conn, import_id, request.expected_revision)
         document, acknowledgements = _edit(conn, current, request.operation, actor)
         try:
             return _append(
@@ -601,6 +688,9 @@ def prepare(
     db: Any, import_id: str, request: PrepareDraft, *, now: datetime | None = None
 ) -> dict[str, Any]:
     with _connection(db, write=True) as conn:
+        current = _state(conn, import_id)
+        if current["archived"]:
+            raise SwimImportError("archived")
         receipt = conn.execute(
             "SELECT * FROM swim_import_previews WHERE request_id=?",
             (str(request.request_id),),
@@ -612,7 +702,6 @@ def prepare(
             ) != json.loads(receipt["command_json"]):
                 raise SwimImportError("request_conflict")
             return result
-        current = _state(conn, import_id)
         if current["revision"] != request.draft_revision:
             raise SwimImportError("stale")
         _ready(current)
@@ -669,7 +758,7 @@ def validate_confirmation_binding(
             raise SwimImportError("corrupt", 503)
         if (
             preview["applied_revision"] is None
-            and _state(conn, binding["import_id"])["revision"]
+            and _state(conn, binding["import_id"], allow_deleted=True)["revision"]
             != binding["draft_revision"]
         ):
             raise SwimImportError("stale")
@@ -689,14 +778,22 @@ def get_draft(
     db: Any, import_id: str, *, revision: int | None = None
 ) -> dict[str, Any]:
     with _connection(db) as conn:
-        return _state(conn, import_id, revision)
+        current = _state(conn, import_id)
+        return current if revision is None else _state(conn, import_id, revision)
 
 
-def list_drafts(db: Any) -> list[dict[str, Any]]:
+def list_drafts(db: Any, *, archived: bool = False) -> list[dict[str, Any]]:
     with _connection(db) as conn:
-        return [
-            _state(conn, row[0])
-            for row in conn.execute(
-                "SELECT import_id FROM swim_import_sources ORDER BY created_at DESC,import_id"
-            ).fetchall()
-        ]
+        result = []
+        for row in conn.execute(
+            "SELECT import_id FROM swim_import_sources ORDER BY created_at DESC,import_id"
+        ):
+            try:
+                draft = _state(conn, row[0])
+            except SwimImportError as exc:
+                if exc.code != "swim_import_deleted":
+                    raise
+                continue
+            if draft["archived"] == archived:
+                result.append(draft)
+        return result
