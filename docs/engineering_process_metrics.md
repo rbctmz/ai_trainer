@@ -1567,3 +1567,30 @@ Docker API, contract, secret scan, link).
 
 Escaped defects: none observed as of 2026-12-12; the observation remains open.
 The parent #873 remains open for the integrative acceptance pass.
+
+## Class A Post-Merge Record — PR #889 / issue #887 (2026-12-16)
+
+[PR #889](https://github.com/rbctmz/ai_trainer/pull/889) merged as `9e80450` at
+20:00:04 UTC. PR cycle time was 75h 21m 32s. The parent issue remains open
+for planning, the API and settings. Issue lead time is still open. Active work
+and agent wait times were not captured.
+
+The working-session review found one P1 (the Garmin pipeline lost evidence of
+a genuine midnight start) and two blocking P2s (incorrect FTP verification
+and missing drift warnings for environment and built-in sources).
+`0c76ae6` fixed the import path and drift. Scoped checks of persisted pairs
+required `d0eb0c2` and `37a2ec5` for pre-existing rows and integer activity
+IDs. Six upgrade cases passed on the final revision. No P0 or outstanding P2
+was recorded. Both native reviews were clean, on
+[`0c76ae6`](https://github.com/rbctmz/ai_trainer/pull/889#issuecomment-7680202000)
+and [`37a2ec5`](https://github.com/rbctmz/ai_trainer/pull/889#issuecomment-7783864885).
+
+**Observed** — two planning tests failed on `d0eb0c2` and on its CI rerun.
+**Inferred** — the failures depended on the host and athlete calendar dates.
+**Verified by** — reproduced on the base in UTC, then passed in UTC after
+integrating #895 and #897. [Final CI](https://github.com/rbctmz/ai_trainer/actions/runs/49887661352)
+passed on its first attempt with 4941 contributor-safe tests and 195 web E2E
+tests. The label-triggered readiness job had a startup failure. The
+[manual readiness refresh](https://github.com/rbctmz/ai_trainer/actions/runs/49891227629)
+confirmed two native rounds and zero open threads before merge.
+No escaped defect was observed at merge. Observation remains open.
