@@ -866,3 +866,10 @@ def test_preserved_legacy_duplicates_and_invalid_instructions_are_not_reassessed
     result = assess(candidate)
     assert result["status"] == "ready", result
     assert candidate[2:] == before
+
+
+@pytest.mark.parametrize("source", [[], {}])
+def test_invalid_unhashable_ftp_source_is_blocked(candidate, source):
+    single(candidate[2], "bike")["target_provenance"]["source"] = source
+    result = assess(candidate)
+    assert any(b["code"] == "target_semantics_unverified" for b in result["blockers"])

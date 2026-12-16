@@ -54,7 +54,9 @@ def _validate_threshold_key(field, discipline):
         raise ValueError("unknown discipline")
 
 
-def resolve_threshold_contexts(database, field, discipline="bike", *, profile=_PROFILE_UNSET):
+def resolve_threshold_contexts(
+    database, field, discipline="bike", *, profile=_PROFILE_UNSET, manual_state=_PROFILE_UNSET
+):
     """Effective threshold values per context for one (field, discipline).
 
     Returns manual/profile components plus the TSS and planning resolutions.
@@ -67,11 +69,10 @@ def resolve_threshold_contexts(database, field, discipline="bike", *, profile=_P
 
     _validate_threshold_key(field, discipline)
 
-    manual_state = (
-        _manual_threshold_state(database, field, discipline)
-        if field == "ftp"
-        else None
-    )
+    if field != "ftp":
+        manual_state = None
+    elif manual_state is _PROFILE_UNSET:
+        manual_state = _manual_threshold_state(database, field, discipline)
     manual_value = manual_state["value"] if manual_state else None
     manual_at = manual_state["effective_at"] if manual_state else None
 
