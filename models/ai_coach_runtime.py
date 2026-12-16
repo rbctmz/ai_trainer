@@ -1,6 +1,8 @@
 """Runtime helpers for the AI coaching execution pipeline."""
 from __future__ import annotations
 
+import inspect
+import logging
 import re
 import json
 from datetime import date, datetime, timedelta, timezone
@@ -18,6 +20,9 @@ from models.coach_narrative_evidence import (
     validate_coach_narrative,
 )
 from utils.product_semantics import format_date_label
+
+
+logger = logging.getLogger(__name__)
 
 
 def _today_context_line(today: Any = None) -> str:
@@ -434,6 +439,44 @@ class NativeToolProviderError(RuntimeError):
         self.tool_results = tool_results
 
 
+def _accepts_max_tokens_override(method: Any) -> bool:
+    """Whether a provider method accepts the per-call output-budget override.
+
+    Older providers and test doubles without the keyword must keep working
+    unchanged, so the loop forwards the override only on an explicit match
+    (issue #890).
+    """
+    try:
+        parameters = inspect.signature(method).parameters
+    except (TypeError, ValueError):
+        return False
+    if "max_tokens_override" in parameters:
+        return True
+    return any(
+        parameter.kind is inspect.Parameter.VAR_KEYWORD
+        for parameter in parameters.values()
+    )
+
+
+def _call_generate_with_tools(
+    provider: Any,
+    messages: list[Dict[str, Any]],
+    schemas: list[Dict[str, Any]],
+    system_prompt: str,
+    *,
+    require_tool: bool = False,
+    max_tokens_override: int | None = None,
+) -> Dict[str, Any]:
+    kwargs: Dict[str, Any] = {"system_prompt": system_prompt}
+    if require_tool:
+        kwargs["require_tool"] = True
+    if max_tokens_override is not None and _accepts_max_tokens_override(
+        provider.generate_with_tools
+    ):
+        kwargs["max_tokens_override"] = max_tokens_override
+    return provider.generate_with_tools(messages, schemas, **kwargs) or {}
+
+
 def run_native_tool_loop(
     provider: Any,
     ai_tools: Any,
@@ -445,6 +488,9 @@ def run_native_tool_loop(
     system_prompt_override: str | None = None,
     raise_provider_errors: bool = False,
     required_first_tool_names: frozenset[str] | None = None,
+    max_tokens_override: int | None = None,
+    accept_round: Callable[[list[Dict[str, Any]], str | None], bool] | None = None,
+    stop_on_tool_error: bool = False,
 ) -> tuple[str, list[Dict[str, Any]]]:
     """Нативный цикл инструментов (Issue #190).
 
@@ -456,7 +502,13 @@ def run_native_tool_loop(
     proposals и grounding-fallback (#189) остаются общим кодом. Ноль вызовов —
     пустой список: grounding срабатывает на существующих call sites.
     При ``raise_provider_errors`` ошибка SDK передаётся безопасным кодом
-    вместе с результатами уже выполненных инструментов.
+    вместе с результатами уже выполненных инструментов. Вызовы с непарсящимися
+    аргументами получают в записи результата безопасные ``arguments_error`` и
+    ``finish_reason`` провайдера, когда они есть (#890); сырые аргументы в
+    записи не попадают. ``max_tokens_override`` передаётся только провайдерам,
+    чей метод его принимает. Опциональный accept_round проверяет весь
+    ответ до исполнения первого инструмента, включая ответы без вызовов.
+    Отклонённый раунд завершает цикл без исполнения его вызовов.
     """
     system_prompt = system_prompt_override if system_prompt_override is not None else create_native_chat_system_prompt(ai_tools)
     schemas = (
@@ -479,17 +531,30 @@ def run_native_tool_loop(
         required = required_first_tool_names if _round == 0 else None
         if required is not None:
             offered = [schema for schema in schemas if schema["name"] in required]
-            outcome = provider.generate_with_tools(
-                messages, offered, system_prompt=system_prompt, require_tool=True,
-            ) or {}
+            outcome = _call_generate_with_tools(
+                provider, messages, offered, system_prompt,
+                require_tool=True, max_tokens_override=max_tokens_override,
+            )
         else:
-            outcome = provider.generate_with_tools(messages, schemas, system_prompt=system_prompt) or {}
+            outcome = _call_generate_with_tools(
+                provider, messages, schemas, system_prompt,
+                max_tokens_override=max_tokens_override,
+            )
+        finish_reason = outcome.get("finish_reason")
+        if (
+            not isinstance(finish_reason, str)
+            or not finish_reason
+            or len(finish_reason) > 32
+            or not all(ch.isalnum() or ch in "_-" for ch in finish_reason)
+        ):
+            finish_reason = None
         if raise_provider_errors and outcome.get("provider_error"):
             raise NativeToolProviderError(outcome["provider_error"], tool_results)
         final_text = str(outcome.get("text") or "")
         calls = [call for call in list(outcome.get("tool_calls") or []) if call]
         if required is not None and any(call.get("name") not in required for call in calls):
             raise NativeToolProviderError("unexpected_tool", tool_results)
+        rejected = accept_round is not None and not accept_round(calls, finish_reason)
         if not calls:
             break
         messages.append(
@@ -501,8 +566,28 @@ def run_native_tool_loop(
         )
         for call in calls:
             tool_name = str(call.get("name") or "")
-            params = dict(call.get("arguments") or {})
-            entry = _execute_tool_to_result(ai_tools, tool_name, params, tool_result_formatter)
+            if rejected:
+                # Preserve diagnostics and the order of requested calls, never their payloads.
+                entry = {
+                    "tool_name": tool_name,
+                    "params": {},
+                    "formatted_result": "Ответ отклонён до исполнения инструментов.",
+                    "success": False,
+                }
+            else:
+                params = dict(call.get("arguments") or {})
+                entry = _execute_tool_to_result(ai_tools, tool_name, params, tool_result_formatter)
+            arguments_error = call.get("arguments_error")
+            if arguments_error in {"invalid_json", "non_object_arguments"}:
+                entry["arguments_error"] = arguments_error
+                logger.warning(
+                    "Native tool arguments rejected tool=%s arguments_error=%s finish_reason=%s",
+                    tool_name,
+                    arguments_error,
+                    finish_reason,
+                )
+            if finish_reason is not None:
+                entry["finish_reason"] = finish_reason
             tool_results.append(entry)
             messages.append(
                 {
@@ -512,6 +597,8 @@ def run_native_tool_loop(
                     "content": entry["formatted_result"],
                 }
             )
+        if rejected or (stop_on_tool_error and any(not entry["success"] for entry in tool_results)):
+            break
     return final_text, tool_results
 
 

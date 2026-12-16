@@ -4,11 +4,12 @@ from tests.planning_fixtures import write_context
 from tests.planning_fixtures import build_plan as fixture_build_plan
 
 import importlib
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 import pytest
 
 from data.database import Database
+from tests.athlete_clock import athlete_now, athlete_today
 
 
 pytestmark = pytest.mark.smoke
@@ -16,7 +17,7 @@ pytestmark = pytest.mark.smoke
 
 def _seeded_db(tmp_path) -> Database:
     db = Database(str(tmp_path / "planning_target.db"))
-    today = datetime.now().date()
+    today = athlete_today()
     weekly_totals = [80, 120, 160, 200, 240, 280]
     rows = []
     for week_index, weekly_tss in enumerate(weekly_totals):
@@ -74,7 +75,7 @@ def test_demand_setting_roundtrips_and_build_uses_multiplier(tmp_path):
     from api import planning_service as ps
 
     db = _seeded_db(tmp_path)
-    event = (datetime.now() + timedelta(weeks=9)).strftime("%Y-%m-%d")
+    event = (athlete_now() + timedelta(weeks=9)).strftime("%Y-%m-%d")
 
     saved = ps.set_demand(db, "aggressive")
     assert saved["demand"]["level"] == "aggressive"
@@ -111,7 +112,7 @@ def test_planning_history_lists_adjustment_checkpoints(tmp_path):
     from api import planning_service as ps
 
     db = _seeded_db(tmp_path)
-    event = (datetime.now() + timedelta(weeks=9)).strftime("%Y-%m-%d")
+    event = (athlete_now() + timedelta(weeks=9)).strftime("%Y-%m-%d")
     fixture_build_plan(
         db,
         goal_type="triathlon",
@@ -122,7 +123,7 @@ def test_planning_history_lists_adjustment_checkpoints(tmp_path):
         persist=True,
     )
 
-    rec = ps.reconciliation(db, weeks=1)
+    rec = ps.reconciliation_at(db, weeks=1, as_of=athlete_today())
     rows = rec["rows"]
     assert rows
     rows[0]["outcome"] = "skipped"

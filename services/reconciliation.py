@@ -11,7 +11,7 @@ keeps working unchanged.
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from typing import Any, Dict
 
 from data.database import Database
@@ -22,6 +22,7 @@ from models.session_identity import ensure_session_identities
 from models.swim_calendar import SwimCalendarAssignment, calendar_assignments
 from models.planning_build_confirmation import PlanningBuildPreviewError, fingerprint
 from services.swim_workout_fact import read_authored_swim_matches
+from utils.athlete_time import athlete_local_date
 from utils.product_semantics import normalize_sport_key
 
 
@@ -31,6 +32,7 @@ _MAX_PROVIDER_RECONCILIATION_WEEKS = 12
 
 
 def _parse_as_of(value: date | str | None) -> date:
+    """Resolve an explicit as_of, defaulting to the athlete's calendar day."""
     if isinstance(value, date):
         return value
     if value:
@@ -38,7 +40,7 @@ def _parse_as_of(value: date | str | None) -> date:
             return date.fromisoformat(str(value)[:10])
         except ValueError as exc:
             raise ValueError("as_of must be YYYY-MM-DD") from exc
-    return datetime.now().date()
+    return athlete_local_date()
 
 
 def _provider_reconciliation_evidence(

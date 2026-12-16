@@ -197,6 +197,67 @@ def test_deepseek_chat_keeps_empty_text_on_a_tool_turn():
     assert result["tool_calls"] == [{"id": "call_1", "name": "get_ftp", "arguments": {}}]
 
 
+def test_deepseek_chat_preserves_truncated_tool_arguments_diagnostic():
+    """Issue #890: truncated JSON must not collapse into a plain empty call."""
+    truncated = SimpleNamespace(
+        id="call_1",
+        function=SimpleNamespace(
+            name="parse_swim_import", arguments='{"content":{"workouts":['
+        ),
+    )
+    provider, _ = _stub_chat_provider(
+        content="", finish_reason="length", tool_calls=[truncated]
+    )
+
+    result = provider.generate_with_tools([{"role": "user", "content": "q"}], [])
+
+    assert result["finish_reason"] == "length"
+    assert result["tool_calls"] == [
+        {
+            "id": "call_1",
+            "name": "parse_swim_import",
+            "arguments": {},
+            "arguments_error": "invalid_json",
+        }
+    ]
+    assert '{"content"' not in str(result)
+
+
+def test_deepseek_chat_empty_and_non_object_arguments_keep_their_own_shape():
+    """Issue #890: `{}` is a well-formed empty call; a JSON array is not an object."""
+    empty_braces, _ = _stub_chat_provider(
+        content="", finish_reason="tool_calls", tool_calls=[_tool_call()]
+    )
+    result = empty_braces.generate_with_tools([{"role": "user", "content": "q"}], [])
+    assert result["finish_reason"] == "tool_calls"
+    assert result["tool_calls"] == [{"id": "call_1", "name": "get_ftp", "arguments": {}}]
+
+    non_object = SimpleNamespace(
+        id="call_2",
+        function=SimpleNamespace(name="parse_swim_import", arguments="[1, 2]"),
+    )
+    provider, _ = _stub_chat_provider(
+        content="", finish_reason="tool_calls", tool_calls=[non_object]
+    )
+    result = provider.generate_with_tools([{"role": "user", "content": "q"}], [])
+    assert result["tool_calls"][0]["arguments"] == {}
+    assert result["tool_calls"][0]["arguments_error"] == "non_object_arguments"
+
+
+def test_deepseek_chat_max_tokens_override_never_lowers_the_global_cap():
+    provider, recorded = _stub_chat_provider(content="ok")
+
+    provider.generate_with_tools([{"role": "user", "content": "q"}], [])
+    provider.generate_with_tools(
+        [{"role": "user", "content": "q"}], [], max_tokens_override=4096
+    )
+    provider.generate_with_tools(
+        [{"role": "user", "content": "q"}], [], max_tokens_override=100
+    )
+
+    assert [kwargs["max_tokens"] for kwargs in recorded] == [1800, 4096, 1800]
+
+
 def test_deepseek_chat_reports_empty_tool_turn_without_tool_calls():
     provider, _ = _stub_chat_provider(content=None, finish_reason="length")
 

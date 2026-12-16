@@ -46,6 +46,7 @@ from api.routers.planning import (
 )
 from data.database import Database
 from models.planning_targets import demand_profile
+from tests.athlete_clock import athlete_now, athlete_today
 
 # Reuse the seed/fixture helpers already vetted by the sibling suite instead of
 # duplicating them (same convention as test_api_planning.py importing _goal_plan).
@@ -58,10 +59,10 @@ def _empty_db(tmp_path) -> Database:
 
 def _active_plan_db(tmp_path) -> Database:
     """A DB whose active checkpoint is a real, persisted olympic-triathlon plan."""
-    from datetime import datetime, timedelta
+    from datetime import timedelta
 
     db = _seeded_db(tmp_path)
-    event = (datetime.now() + timedelta(weeks=9)).strftime("%Y-%m-%d")
+    event = (athlete_now() + timedelta(weeks=9)).strftime("%Y-%m-%d")
     fixture_build_plan(
         db,
         goal_type="triathlon",
@@ -157,7 +158,7 @@ def test_export_and_plan_routes_expose_active_plan_contract(tmp_path):
     assert '.tcx"' in workout.headers["content-disposition"]
 
     # /adjust with real reconciliation rows exercises the router's happy path.
-    rows = ps.reconciliation(db, weeks=1)["rows"]
+    rows = ps.reconciliation_at(db, weeks=1, as_of=athlete_today())["rows"]
     from tests.planning_fixtures import restore_fields
     adjusted = planning_adjust(AdjustRequest(**restore_fields(db), base_checkpoint_id=db.get_current_planning_checkpoint()["id"], rows=rows, weeks=1, persist=False), db=db)
     assert "status" in adjusted["adjustment"]
@@ -196,6 +197,39 @@ def test_reconciliation_route_returns_rows_with_provider_offline(tmp_path, monke
     assert out["has_plan"] is True
     assert out["rows"]
     assert out["provider"]["status"] == "unavailable"
+
+
+def test_reconciliation_without_as_of_uses_athlete_day(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta
+    from services import reconciliation as service
+    from tests.athlete_clock import athlete_today
+
+    db = _active_plan_db(tmp_path)
+    athlete_day = athlete_today()
+
+    class HostClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            host = datetime.combine(athlete_day, datetime.min.time()) - timedelta(hours=3)
+            return host.replace(tzinfo=tz) if tz else host
+
+    # Simulate a host date one day behind the athlete's calendar day.
+    monkeypatch.setattr(service, "datetime", HostClock, raising=False)
+
+    routed = planning_reconciliation(
+        weeks=1, as_of=None, include_provider=False, db=db
+    )
+    assert routed["has_plan"] is True
+    assert routed["rows"]
+
+    monkeypatch.setattr(
+        service,
+        "_provider_reconciliation_evidence",
+        lambda *_args, **_kwargs: ([], [], {"status": "disabled"}),
+    )
+    wrapped = ps.reconciliation(db, weeks=1)
+    assert wrapped["has_plan"] is True
+    assert wrapped["rows"]
 
 
 def test_rebalance_preview_route_returns_proposal_with_provider_offline(tmp_path, monkeypatch):

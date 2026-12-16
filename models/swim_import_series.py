@@ -1,0 +1,278 @@
+"""Verify the bounded Markdown week format before accepting an initial Coach parse."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import re
+
+from models.swim_import import InitialContent
+from models.swim_import_cues import PACE_RATE
+from models.swim_program_v2 import (
+    CountRepeat, DistanceQuantity, IntegerRange, RestStepV2, SourceSpan, SwimGroupV2,
+    SwimNodeV2, SwimStepV2, SwimWorkoutV2,
+)
+
+_WEEK = re.compile(r"##\s*Неделя\s*№?\s*\d+\s*:?", re.I)
+_WORKOUT = re.compile(r"###\s*ДЗ\s*№?\s*(\d+)\s*:?", re.I)
+_ROUNDS = re.compile(r"(\d{1,3})\s+круг(?:а|ов)?\s*:", re.I)
+_DOSE = re.compile(r"(?:(\d{1,3})\s*[xх×]\s*)?(\d{1,6})\s*[мm]\b", re.I)
+_REST = re.compile(
+    r"\bотдых\s*[:—-]?\s*(?P<approx>\\?~|≈|около\s+)?\s*"
+    r"(?P<amount>\d{1,5})\s*(?P<unit>выдох(?:а|ов)?|секунд(?:а|ы|у)?|сек|с)\b", re.I,
+)
+_BREATH_NOTE = re.compile(r"(?:(?:не)?ч[её]тн(?:ые|ых)|дыхани[ея]|чередовать дыхание)\b", re.I)
+_NUMBER_WORDS = ("одного", "двух", "трех", "четырех", "пяти", "шести", "семи", "восьми", "девяти", "десяти")
+_MARKER = re.compile(r"^(?:[-*•–—]|▪️?)\s*")
+
+
+class SeriesMismatch(ValueError):
+    """A dose, a rest or a whole source line cannot be accounted for."""
+
+
+class RoundScopeUnclear(ValueError):
+    def __init__(self, meters: int):
+        self.meters = meters
+        super().__init__("round scope unclear")
+
+
+@dataclass(frozen=True)
+class _Line:
+    raw: str
+    span: SourceSpan
+
+    @property
+    def text(self) -> str:
+        return _MARKER.sub("", self.raw)
+
+
+def _lines(source: str) -> list[_Line]:
+    rows = []
+    for match in re.finditer(r"[^\r\n]+", source):
+        raw = match.group()
+        if raw.strip():
+            start = match.start() + len(raw) - len(raw.lstrip())
+            text = raw.strip()
+            rows.append(_Line(text, SourceSpan(start=start, end=start + len(text))))
+    return rows
+
+
+def _count(n: int) -> IntegerRange:
+    return IntegerRange(minimum=n, maximum=n)
+
+
+def _group(node: SwimNodeV2 | None, line: _Line, count: int, steps: list[SwimNodeV2]) -> SwimGroupV2:
+    repeat = CountRepeat(kind="count", count=_count(count))
+    if isinstance(node, SwimGroupV2):
+        if node.repeat != repeat:
+            raise SeriesMismatch
+        node.source_spans = [line.span]
+        return node
+    return SwimGroupV2(
+        kind="group", id=f"series.{line.span.start}", name=f"{count} повторов",
+        repeat=repeat, steps=steps, source_spans=[line.span],
+    )
+
+
+def _preserve(node: SwimStepV2 | SwimGroupV2, text: str) -> None:
+    if text and text not in node.instructions:
+        node.instructions = "\n".join(filter(None, (node.instructions, text)))
+
+
+def _with_rests(nodes: list[SwimNodeV2]) -> list[tuple[SwimNodeV2, RestStepV2 | None]]:
+    """Pair a standalone rest only with the immediately preceding swim."""
+    pairs: list[tuple[SwimNodeV2, RestStepV2 | None]] = []
+    for node in nodes:
+        if isinstance(node, RestStepV2):
+            if not pairs or pairs[-1][1] is not None or not isinstance(pairs[-1][0], SwimStepV2):
+                raise SeriesMismatch
+            pairs[-1] = (pairs[-1][0], node)
+        else:
+            pairs.append((node, None))
+    return pairs
+
+
+def _rest(line: _Line, start: int, pause: RestStepV2 | None) -> RestStepV2 | None:
+    text = line.text
+    rest = _REST.search(text, start)
+    if not rest:
+        if pause is not None or re.search(r"\bотдых\b", text, re.I):
+            raise SeriesMismatch
+        return None
+    if (
+        len(re.findall(r"\bотдых\b", text, re.I)) != 1
+        or re.search(r"\bили\b|\d+\s*(?:сек\w*|с|выдох\w*)\b", text[rest.end():], re.I)
+    ):
+        raise SeriesMismatch
+    offset = line.span.end - len(text)
+    span = SourceSpan(start=offset + rest.start(), end=offset + rest.end())
+    amount = _count(int(rest["amount"]))
+    breaths = rest["unit"].lower().startswith("выдох")
+    mode = "open" if breaths else "approximate" if rest["approx"] else "fixed"
+    if pause is not None:
+        if pause.mode != mode or (pause.breaths if breaths else pause.seconds) != amount:
+            raise SeriesMismatch
+        pause.source_spans = [span]
+        return pause
+    return RestStepV2(
+        id=f"rest.{span.start}", kind="rest", mode=mode, source_spans=[span],
+        breaths=amount if breaths else None, seconds=None if breaths else amount,
+    )
+
+
+def _series(
+    line: _Line, match: re.Match[str], node: SwimNodeV2, pause: RestStepV2 | None,
+) -> list[SwimNodeV2]:
+    repeats, meters = match.groups()
+    # Ignore a parenthesized breakdown within the declared metres, never
+    # consume a second prescription by covering the whole source line.
+    suffix = line.text[match.end():]
+    outside = re.sub(r"\([^()]*\)", "", suffix)
+    if _DOSE.search(PACE_RATE.sub("", outside)) or re.search(r"\d\s*[xх×]\s*\d", suffix, re.I):
+        raise SeriesMismatch
+    if isinstance(node, SwimGroupV2):
+        if not repeats or len(node.steps) > 2:
+            raise SeriesMismatch
+        swim = node.steps[0]
+    else:
+        swim = node
+    if not (
+        isinstance(swim, SwimStepV2) and isinstance(swim.quantity, DistanceQuantity)
+        and swim.quantity.meters == int(meters)
+    ):
+        raise SeriesMismatch
+    if not repeats:
+        swim.source_spans = [line.span]
+        _preserve(swim, line.text[match.end():].strip(" ,—-"))
+        rest = _rest(line, match.end(), pause)
+        return [swim, rest] if rest is not None else [swim]
+
+    group = _group(node, line, int(repeats), [swim])
+    # The enclosing group owns the prescription. A narrower child link
+    # keeps series-wide pace/effort cues from acquiring two equal targets.
+    offset = line.span.end - len(line.text)
+    swim.source_spans = [SourceSpan(start=offset + match.start(2), end=offset + match.end())]
+    if len(group.steps) == 2:
+        if not isinstance(group.steps[1], RestStepV2):
+            raise SeriesMismatch
+        pause = group.steps[1]
+    rest = _rest(line, match.end(), pause)
+    group.steps = [swim, rest] if rest is not None else [swim]
+    # Move verbatim copies of the series text to its owner before the
+    # general pace/effort check. Keep any unrelated child instructions.
+    for sentence in re.split(r"(?<=[.!?])\s+|\n", line.raw):
+        for copy in (sentence, _MARKER.sub("", sentence)):
+            swim.instructions = swim.instructions.replace(copy, "").strip()
+    _preserve(group, line.raw)
+    return [group]
+
+
+def _scope(text: str, rounds: int, meters: int) -> str | None:
+    """Only explicit declarations about the tail count as evidence."""
+    text = " ".join(text.lower().replace("ё", "е").split()).strip(" .!")
+    text = re.sub(r"\s*[,—–:-]\s*", " ", text)
+    for n, word in enumerate(_NUMBER_WORDS, 1):
+        text = re.sub(rf"\b{word}\b", str(n), text)
+    prefix = (
+        rf"(?:(?:последние |завершающее )?(?:купание )?"
+        rf"{meters}\s*(?:м(?:етров)?|m) (?:купание |купания |заминка )?|купание )?"
+        r"(?:плыть |плывем |делать )?"
+    )
+    if re.fullmatch(prefix + r"(?:в каждом круге|в каждом кругу|после каждого круга|каждый круг)", text):
+        return "each"
+    if re.fullmatch(
+        prefix + rf"(?:только )?(?:один раз )?после (?:последнего круга|(?:всех )?(?:{rounds} )?кругов)(?: один раз)?",
+        text,
+    ):
+        return "after"
+    return None
+
+
+def _align_workout(workout: SwimWorkoutV2, rows: list[_Line], answer: str) -> bool:
+    """Return whether this workout needed the user's answer to resolve a boundary."""
+    workout.source_spans = [rows[0].span]
+    doses = []
+    header = None
+    for line in rows[1:]:
+        if count := _ROUNDS.fullmatch(line.text):
+            if header:
+                raise SeriesMismatch
+            header = (len(doses), line, int(count[1]))
+        elif dose := _DOSE.match(line.text):
+            doses.append((line, dose, []))
+        elif doses and doses[-1][1][1] and _BREATH_NOTE.match(line.text):
+            doses[-1][2].append(line)
+        else:
+            raise SeriesMismatch
+
+    nodes = _with_rests(workout.steps)
+    outer = None
+    if header:
+        index, line, count = header
+        if len(doses) - index < 2 or index >= len(nodes):
+            raise SeriesMismatch
+        candidate, _ = nodes[index]
+        # With one node per dose the first group can already be the inner
+        # series, even when its repeat count equals the number of rounds.
+        inner_count = doses[index][1][1]
+        if isinstance(candidate, SwimGroupV2) and (
+            len(nodes) < len(doses) or not inner_count
+            or candidate.repeat != CountRepeat(kind="count", count=_count(int(inner_count)))
+            or isinstance(candidate.steps[0], SwimGroupV2)
+        ):
+            outer = candidate
+            children = _with_rests(outer.steps)
+            if len(children) < len(doses) - index - 1:
+                raise SeriesMismatch
+            nodes[index:index + 1] = children
+    if len(nodes) != len(doses):
+        raise SeriesMismatch
+
+    aligned = []
+    for (node, pause), (line, dose, notes) in zip(nodes, doses):
+        steps = _series(line, dose, node, pause)
+        for note in notes:
+            _preserve(steps[0], note.text)
+            steps[0].source_spans.append(note.span)
+        aligned.append(steps)
+
+    used_answer = False
+    if header:
+        index, line, count = header
+        tail, dose, _ = doses[-1]
+        meters = int(dose[2])
+        scope = _scope(tail.text, count, meters)
+        if not scope:
+            used_answer = True
+            scope = _scope(answer, count, meters)
+        if not scope:
+            raise RoundScopeUnclear(meters)
+        end = len(aligned) - int(scope == "after")
+        children = [step for row in aligned[index:end] for step in row]
+        group = _group(outer, line, count, children)
+        group.steps = children
+        aligned[index:end] = [[group]]
+    workout.steps = [step for row in aligned for step in row]
+    return used_answer
+
+
+def reconcile_series(source: str, content: InitialContent, *, answer: str = "") -> InitialContent:
+    """Match only numbered Markdown homework weeks. No source or model inputs are mutated."""
+    rows = _lines(source)
+    if not rows or not _WEEK.fullmatch(rows[0].text):
+        return content
+    starts = [i for i, row in enumerate(rows) if _WORKOUT.fullmatch(row.text)]
+    if not starts or not any(
+        _ROUNDS.fullmatch(row.text) or (match := _DOSE.match(row.text)) and match[1]
+        for row in rows
+    ):
+        return content
+    if starts[0] != 1 or len(starts) != len(content.workouts):
+        raise SeriesMismatch
+    result = content.model_copy(deep=True)
+    result.source_spans = [rows[0].span]
+    for workout, start, end in zip(result.workouts, starts, [*starts[1:], len(rows)]):
+        if _align_workout(workout, rows[start:end], answer):
+            # One reply can clarify only one boundary. Explicit endings do
+            # not consume it. A second ambiguity discards the entire copy.
+            answer = ""
+    return InitialContent.model_validate(result.model_dump(mode="json"))
