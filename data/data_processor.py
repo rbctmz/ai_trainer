@@ -1,4 +1,5 @@
 import pandas as pd
+import re
 from datetime import date, datetime, timezone
 import logging
 from typing import Optional
@@ -127,6 +128,89 @@ def resolve_historical_manual_threshold(
     getter = getattr(database, "get_manual_threshold_at", None)
     value = getter(field, discipline, instant) if callable(getter) else None
     return {"manual_value": value, "proven": True, "verified": True}
+
+
+def parse_stored_proven_start_instant(value):
+    """Proven instant for a *stored* ``started_at_utc`` value (#887 D7).
+
+    Stored values may already have passed normalization that turned a
+    date-only raw start into midnight UTC; that information is gone, so an
+    exact-midnight stored instant does not prove the start time. Genuine
+    midnight starts lose historical manual resolution and fall back to the
+    dated auto chain — the conservative direction.
+    """
+    instant = parse_proven_start_instant(value)
+    if instant is None:
+        return None
+    if (instant.hour, instant.minute, instant.second, instant.microsecond) == (
+        0,
+        0,
+        0,
+        0,
+    ):
+        return None
+    return instant
+
+
+def _manual_at(database, field, discipline, instant):
+    getter = getattr(database, "get_manual_threshold_at", None)
+    return getter(field, discipline, instant) if callable(getter) else None
+
+
+def resolve_activity_proven_instant(started_at_utc, started_at_proven):
+    """Proven start instant for a stored activity row (#887 D7).
+
+    Write-time provenance wins: flag 1 -> the stored instant is proven
+    (genuine midnight included); flag 0 -> unproven. Legacy rows (NULL
+    flag) fall back to stored heuristics: a non-midnight time component
+    proves itself, exact midnight does not.
+    """
+    if started_at_proven == 1:
+        return parse_proven_start_instant(started_at_utc)
+    if started_at_proven == 0:
+        return None
+    return parse_stored_proven_start_instant(started_at_utc)
+
+
+def resolve_stored_manual_threshold(
+    database, field, discipline, *, started_at_stored
+):
+    """Historical manual layer for stored starts (repair/pairs, #887 D7)."""
+    _validate_threshold_key(field, discipline)
+    instant = parse_stored_proven_start_instant(started_at_stored)
+    if instant is None:
+        return {"manual_value": None, "proven": False, "verified": False}
+    return {
+        "manual_value": _manual_at(database, field, discipline, instant),
+        "proven": True,
+        "verified": True,
+    }
+
+
+def resolve_auto_threshold(database, field, discipline="bike", *, profile=_PROFILE_UNSET):
+    """Automatic-layer resolution with the manual layer excluded.
+
+    Profile -> env/builtin. Used as the fallback base for historical rows
+    whose start proves no manual value was in force (#887 D7): today's
+    manual value must never backfill into those rows.
+    """
+    from config.settings import Settings as _Settings
+
+    _validate_threshold_key(field, discipline)
+    snapshot = (
+        database.get_athlete_profile() if profile is _PROFILE_UNSET else profile
+    ) or {}
+    profile_value = snapshot.get(field) or None
+    if profile_value is not None:
+        return {"value": profile_value, "source": "profile"}
+    if field == "ftp":
+        env_value, env_explicit = _Settings.USER_FTP, _Settings.USER_FTP_EXPLICIT
+    else:
+        env_value, env_explicit = _Settings.USER_LTHR, _Settings.USER_LTHR_EXPLICIT
+    return {
+        "value": env_value,
+        "source": "env" if env_explicit else "builtin_default",
+    }
 
 
 def resolve_athlete_ftp_lthr(database):
@@ -319,9 +403,16 @@ class ActivityProcessor:
 
     @staticmethod
     def _started_at_utc(activity):
-        """Preserve Garmin's source GMT instant; never guess from local time."""
+        """Preserve Garmin's source GMT instant; never guess from local time.
+
+        #887: a date-only raw start carries no time evidence, so it stays
+        missing (None) instead of becoming an invented midnight UTC — the
+        distinction matters for proven-start threshold resolution.
+        """
         raw = str(activity.get('startTimeGMT') or '').strip()
         if not raw:
+            return None
+        if not re.match(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:", raw):
             return None
         try:
             parsed = datetime.fromisoformat(raw.replace('Z', '+00:00'))
@@ -477,6 +568,12 @@ class ActivityProcessor:
                     'activity_id': activity_id,
                     'date': date,
                     'started_at_utc': ActivityProcessor._started_at_utc(activity),
+                    # #887: written provenance of time-presence at ingest;
+                    # distinguishes genuine midnight from date-only starts
+                    # that share the same stored instant after normalization.
+                    'started_at_proven': (
+                        1 if ActivityProcessor._started_at_utc(activity) else 0
+                    ),
                     'sport': sport,
                     'duration_minutes': ActivityProcessor._duration_minutes(activity.get('duration')),
                     'moving_duration_minutes': ActivityProcessor._duration_minutes(activity.get('movingDuration')),

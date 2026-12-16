@@ -14,7 +14,7 @@ This document is maintained in accordance with `.agent/PLANS.md` in the reposito
 - [x] (2026-12-13) Редакция 2 по R1–R7; раунд 2: R1/R2/R4/R5/R7 закрыты, R3/R6 P2 закрыты редакцией 2.1 в обоих документах. Бюджет ревью 2/2; M0 и M1 делегируемы сейчас, M2 — после этих уточнений (внесены).
 - [x] M0: baseline characterization 198 passed на `e0c6a95` (выполнено владельцем 2026-12-13 до делегирования M1).
 - [x] M1: журнал + резолвер с режимами current/historical/unknown_start + `Settings.*_EXPLICIT` (write-API нет). Draft PR #888: RED — коллекция падала на отсутствующем API, затем 6 поведенческих падений по ревью раунда 1; GREEN — 22 passed в `test_threshold_overrides.py`, baseline + новые = 220 passed одним прогоном.
-- [ ] M2: исторические потребители FTP (Garmin-batch, repair, bike HR pairs), characterization repair на provider-fallback строках, drift на эффективное FTP.
+- [x] (2026-12-16) M2 в #889. Garmin, repair и пары Bike HR учитывают FTP на доказанное время старта. Проверены оба инварианта R6 и drift по D15. После интеграции с `2363175` прошли 231 тест M0–M2 и отдельно два теста планирования в UTC.
 - [ ] M3: planning FTP (snapshot + источники каталога).
 - [ ] M4: API чтения `effective_thresholds` с `after_reset`-preview; типы и контракт по направлению D13.
 - [ ] M5: write-API FTP (PUT/reset) с валидацией D10, идемпотентностью D11 и логом без чисел D14.
@@ -68,7 +68,9 @@ This document is maintained in accordance with `.agent/PLANS.md` in the reposito
 
 ## Outcomes & Retrospective
 
-Заполняется на завершении milestone. Редакция 2.1: уточнения раунда 2 (R3-фильтр дрейфа, R6 два инварианта) внесены в оба документа; реализация не начата.
+M1 вошла в main через #888. В M2 проверка полного импорта выявила потерю времени старта при нормализации даты. Новые строки сохраняют признак `started_at_proven`. Для старых строк без этого признака ровно полночь остаётся неподтверждённой.
+
+При проверке обновления с `914ff5a` две из шести проверок падали из-за разных типов ID у активности и пары. После приведения ключей к строкам прошли все шесть сценариев для TEXT и INTEGER. Проверены дата без времени, полночь и точное время при первом открытии и повторном открытии. Вызов синхронизации не нужен. Регрессия со старой схемой входит в `tests/smoke/test_threshold_manual_consumers.py`.
 
 ## Context and Orientation
 

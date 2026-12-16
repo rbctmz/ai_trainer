@@ -48,6 +48,10 @@ ACTIVITY_COLUMN_ORDER = [
     'tss',
     'tss_ftp_used',
     'tss_pace_used',
+    # #887: 1 when the raw start carried a time component at write time,
+    # 0 when date-only/missing, NULL on legacy rows written before the
+    # column existed (provenance then falls back to stored heuristics).
+    'started_at_proven',
 ]
 
 
