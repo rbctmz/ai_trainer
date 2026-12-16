@@ -825,6 +825,10 @@ def _resolve_provenance(
                 ),
                 "css": "athlete_profile.css",
             }[kind]
+            if kind == "ftp":
+                sources = zone_snapshot.get("zone_snapshot_sources") or {}
+                if sources.get("ftp") == "manual.ftp":
+                    source = "manual.ftp"
             return {
                 "kind": kind,
                 "source": source,
@@ -2015,9 +2019,9 @@ def rescale_materialized_session(
     return updated
 
 
-def extract_zone_snapshot(templates: Sequence[Mapping[str, Any]]) -> dict[str, float]:
+def extract_zone_snapshot(templates: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """Recover explicit immutable zone values from persisted prescriptions."""
-    zones: dict[str, float] = {}
+    zones: dict[str, Any] = {}
     for template in templates:
         candidates = [template.get("target_provenance")]
         candidates += [
@@ -2036,7 +2040,10 @@ def extract_zone_snapshot(templates: Sequence[Mapping[str, Any]]) -> dict[str, f
             except (TypeError, ValueError):
                 continue
             if value > 0:
-                zones.setdefault(kind, value)
+                if kind not in zones:
+                    zones[kind] = value
+                    if kind == "ftp" and raw.get("source") == "manual.ftp":
+                        zones["zone_snapshot_sources"] = {"ftp": "manual.ftp"}
     return zones
 
 

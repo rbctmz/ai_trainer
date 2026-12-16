@@ -6082,15 +6082,16 @@ class Database:
         """Active manual value as {'value', 'effective_at'}, or None."""
         conn = self._connect()
         try:
-            event = ThresholdOverrideStore(conn).current(field, discipline)
-            if event is None or event["action"] != "set":
-                return None
-            return {
-                "value": float(event["value"]),
-                "effective_at": event["effective_at"],
-            }
+            return self._get_manual_threshold_state(conn, field, discipline)
         finally:
             conn.close()
+
+    def _get_manual_threshold_state(self, conn, field, discipline):
+        """Read the active override within the caller's transaction."""
+        event = ThresholdOverrideStore(conn).current(field, discipline)
+        if event is None or event["action"] != "set":
+            return None
+        return {"value": float(event["value"]), "effective_at": event["effective_at"]}
 
     def get_manual_threshold_at(self, field, discipline, instant):
         """Manual value in force at an instant, or None when inactive."""

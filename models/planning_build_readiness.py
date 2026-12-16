@@ -323,12 +323,12 @@ def assess_plan_build_readiness(
                 and reference is not None
                 and reference > 0
                 and provenance.get("source")
-                == {
-                    "ftp": "athlete_profile.ftp",
-                    "lthr": "athlete_profile.lthr",
-                    "threshold_pace": "athlete_profile.threshold_pace_seconds_per_km",
-                    "css": "athlete_profile.css",
-                }.get(kind)
+                in {
+                    "ftp": ("athlete_profile.ftp", "manual.ftp"),
+                    "lthr": ("athlete_profile.lthr",),
+                    "threshold_pace": ("athlete_profile.threshold_pace_seconds_per_km",),
+                    "css": ("athlete_profile.css",),
+                }.get(kind, ())
             )
         if kind != "relative_rpe" and valid:
             a, b = _num(value.get("relative_low")), _num(value.get("relative_high"))
