@@ -1116,7 +1116,8 @@ class Database:
                 "SELECT activity_id, ftp_on_date, ftp_verified "
                 "FROM bike_hr_quality_pairs"
             ):
-                existing_pairs[pair_row[0]] = (pair_row[1], pair_row[2])
+                if pair_row[0] is not None:
+                    existing_pairs[str(pair_row[0])] = (pair_row[1], pair_row[2])
         except sqlite3.OperationalError:
             existing_pairs = {}
 
@@ -1157,8 +1158,9 @@ class Database:
             )
             # Pair provenance maintenance (independent of the TSS update
             # below): only existing pairs, only when the derivation moved.
-            pair_key = activity.get("activity_id")
-            if pair_key in existing_pairs:
+            activity_id = activity.get("activity_id")
+            pair_key = str(activity_id) if activity_id is not None else None
+            if pair_key is not None and pair_key in existing_pairs:
                 if manual_value is not None:
                     expected_ftp, expected_verified = manual_value, 1
                 else:

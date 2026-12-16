@@ -384,3 +384,40 @@ def test_legacy_pair_verified_flag_corrected_on_open(tmp_path):
         assert pairs["legacy-midnight"]["ftp_on_date"] == 240.0
         assert pairs["legacy-timed"]["ftp_verified"] == 1
         assert pairs["legacy-timed"]["ftp_on_date"] == 240.0
+
+
+def test_legacy_integer_activity_ids_repair_pairs_on_open(tmp_path):
+    import sqlite3
+
+    path = str(tmp_path / "legacy_integer_pairs.db")
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "CREATE TABLE activities(activity_id INTEGER, date TEXT, sport TEXT, tss REAL)"
+        )
+    db = Database(path)
+    _profile(db, ftp=240.0)
+    with db._connect() as conn:
+        conn.execute("UPDATE athlete_profile SET synced_at = '2026-07-01 08:00:00'")
+    for activity_id, start in ((0, "2026-07-10T00:00:00Z"),
+                               (222, "2026-07-10T08:30:00Z")):
+        _seed_bike_activity(db, activity_id, started_at_utc=start, provider_tss=None)
+    # First repair establishes the expected TSS before simulating legacy pairs.
+    db = Database(path)
+    before = {activity_id: _activity_row(db, activity_id) for activity_id in (0, 222)}
+    with db._connect() as conn:
+        for activity_id in ("0", "222"):
+            conn.execute(
+                "INSERT INTO bike_hr_quality_pairs "
+                "(activity_id, date, sport, moving_minutes, avg_hr, "
+                "normalized_power, ftp_on_date, ftp_verified) "
+                "VALUES (?, '2026-07-10', 'cycling', 60, 140, 200, 240, 1)",
+                (activity_id,),
+            )
+    for _ in range(2):
+        db = Database(path)
+        pairs = {p["activity_id"]: p for p in db.get_bike_hr_pairs()}
+        assert (pairs["0"]["ftp_on_date"], pairs["0"]["ftp_verified"]) == (240, 0)
+        assert (pairs["222"]["ftp_on_date"], pairs["222"]["ftp_verified"]) == (240, 1)
+        assert {activity_id: _activity_row(db, activity_id) for activity_id in (0, 222)} == before
+        assert before[0]["tss_ftp_used"] == 240
+        assert before[0]["tss"] == pytest.approx(69.4)
