@@ -1594,3 +1594,25 @@ tests. The label-triggered readiness job had a startup failure. The
 [manual readiness refresh](https://github.com/rbctmz/ai_trainer/actions/runs/49891227629)
 confirmed two native rounds and zero open threads before merge.
 No escaped defect was observed at merge. Observation remains open.
+
+## Class A Post-Merge Record — PR #903 / issue #887 (2026-12-16)
+
+[PR #903](https://github.com/rbctmz/ai_trainer/pull/903) merged as `dc8165e` at
+20:47:47 UTC. PR cycle time was 40m 56s. Issue lead time remains open.
+Active work and agent wait times were not captured.
+
+Seven independent scenarios failed before the change and passed afterwards.
+The focused suite passed 596 tests. [PR CI](https://github.com/rbctmz/ai_trainer/actions/runs/49892808475)
+passed on the first attempt with 4949 contributor-safe tests and 195 web E2E
+tests. [One native review](https://github.com/rbctmz/ai_trainer/pull/903#issuecomment-7784612102)
+on `79b777f` reported no findings. No P0, P1 or blocking P2 remained.
+After a readiness workflow startup failure, the
+[manual refresh](https://github.com/rbctmz/ai_trainer/actions/runs/49901085311)
+confirmed readiness before merge.
+
+**Observed** — the [post-merge Docker job](https://github.com/rbctmz/ai_trainer/actions/runs/49901179445/job/153788310506)
+received HTTP 429 from Docker Hub during token acquisition. The other jobs passed.
+**Inferred** — the rate limit interrupted the build before the SQLite check.
+**Verified by** — rerunning only the [Docker job](https://github.com/rbctmz/ai_trainer/actions/runs/49901179445/job/154094877422)
+on the same commit passed. No escaped product defect was observed through
+this check on 2026-12-17. Observation remains open.
