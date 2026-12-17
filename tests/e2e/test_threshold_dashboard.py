@@ -9,7 +9,7 @@ pytestmark = pytest.mark.e2e
 @pytest.mark.parametrize("width", [320, 390, 1280])
 @pytest.mark.parametrize("theme", ["light", "dark"])
 def test_manual_ftp_without_import_is_visible(web_stack, width, theme):
-    page = web_stack.page
+    page = web_stack.page.context.new_page()
     page.set_viewport_size({"width": width, "height": 844})
     page.add_init_script(f"localStorage.setItem('theme', '{theme}');")
     page.route("**/api/athlete-profile*", lambda route: route.fulfill(json={
@@ -26,6 +26,8 @@ def test_manual_ftp_without_import_is_visible(web_stack, width, theme):
                      "planning": {"value": None, "source": None}},
         },
     }))
+    if theme == "dark":
+        page.route("**/api/dashboard/summary*", lambda route: route.fulfill(json={"has_data": False, "summary": None}))
     try:
         page.goto(f"{web_stack.web_base}/dashboard", wait_until="domcontentloaded")
         expect(page.get_by_text("255 Вт", exact=True)).to_be_visible(timeout=15000)
@@ -33,7 +35,7 @@ def test_manual_ftp_without_import_is_visible(web_stack, width, theme):
         expect(page.get_by_text("Проверьте порог", exact=True)).to_be_visible()
         link = page.get_by_role("link", name="Настроить пороги")
         expect(link).to_have_attribute("href", "/settings#thresholds")
+        assert page.evaluate("document.documentElement.classList.contains('dark')") == (theme == "dark")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     finally:
-        page.unroute("**/api/athlete-profile*")
-        page.set_viewport_size({"width": 1280, "height": 900})
+        page.close()

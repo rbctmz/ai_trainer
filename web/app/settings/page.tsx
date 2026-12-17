@@ -9,8 +9,8 @@ export default function SettingsPage() {
       <h1 className="text-2xl font-bold text-ink">Настройки</h1>
       <ConnectionsSection />
       <BackupsSection />
-      <CoverageSection />
       <ThresholdsSection />
+      <CoverageSection />
     </main>
   );
 }

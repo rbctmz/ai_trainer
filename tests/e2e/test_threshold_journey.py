@@ -59,3 +59,46 @@ def test_manual_ftp_survives_import_then_resets_from_dashboard(web_stack):
     assert not writes[1][2]
     assert not web_stack.js_errors
     assert not web_stack.http_errors
+
+
+@pytest.fixture
+def anchor_page(web_stack):
+    page = web_stack.page.context.new_page()
+    page.set_viewport_size({"width": 320, "height": 700})
+    try:
+        yield page
+    finally:
+        page.close()
+
+
+def test_heading_stays_in_view_when_coverage_arrives_late(web_stack, anchor_page):
+    page = anchor_page
+    pending = []
+    page.route("**/api/sync/coverage*", lambda route: pending.append(route))
+    page.goto(web_stack.web_base + "/dashboard", wait_until="domcontentloaded")
+    with page.expect_request("**/api/sync/coverage*"):
+        page.locator('a[href="/settings#thresholds"]').click()
+    heading = page.locator("#thresholds-heading")
+    expect(heading).to_be_focused()
+    expect(page.get_by_label("FTP, Вт")).to_be_visible()
+    expect(heading).to_be_in_viewport()
+    pending[0].continue_()
+    expect(page.get_by_text("Покрытие ежедневных сигналов", exact=True)).to_be_visible(timeout=15000)
+    expect(heading).to_be_focused()
+    expect(heading).to_be_in_viewport()
+
+
+def test_coverage_heading_stays_in_view_when_ftp_arrives_late(web_stack, anchor_page):
+    page = anchor_page
+    pending = []
+    page.route("**/api/athlete-profile*", lambda route: pending.append(route))
+    with page.expect_request("**/api/athlete-profile*"):
+        page.goto(web_stack.web_base + "/settings#coverage", wait_until="domcontentloaded")
+    heading = page.locator("#coverage-heading")
+    expect(heading).to_be_focused()
+    expect(page.get_by_text("Покрытие ежедневных сигналов", exact=True)).to_be_visible(timeout=15000)
+    expect(heading).to_be_in_viewport()
+    pending[0].continue_()
+    expect(page.get_by_label("FTP, Вт")).to_be_visible()
+    expect(heading).to_be_focused()
+    expect(heading).to_be_in_viewport()
