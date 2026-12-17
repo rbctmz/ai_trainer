@@ -515,3 +515,29 @@ def test_delayed_ready_never_hides_newer_unpersisted_failure(tmp_path, monkeypat
     copy = next((tmp_path / 'backups').glob(f"*/snapshots/{retried['last_snapshot_id']}/snapshot.db"))
     with sqlite3.connect(copy) as conn:
         assert conn.execute("SELECT value FROM user_settings WHERE key='later_generation'").fetchone()[0] == 'not protected yet'
+
+
+def test_timer_recovers_slow_retention_without_another_source_copy(tmp_path, monkeypatch):
+    import time
+
+    import pytest
+    from services import automatic_snapshots as core
+
+    db = enabled(tmp_path, monkeypatch)
+    root = tmp_path / 'backups'
+    runner = runtime.BackupRuntime(db)
+    first = runner.check_due(startup=True)
+    with sqlite3.connect(db.db_path) as conn:
+        conn.execute("INSERT INTO user_settings(key,value) VALUES ('synthetic','changed')")
+    conn.close()
+    with monkeypatch.context() as patch:
+        patch.setattr(core, 'INLINE_RETENTION_SECONDS', 0)
+        patch.setattr(runtime, 'check_snapshot', lambda source, root, reason:
+                      core._run(source, root, deadline=time.monotonic() + 10))
+        pending = runner.check('test')
+    assert pending['state'] == 'ready' and pending['reason_code'] == 'backup_retention_failed'
+    assert first['last_snapshot_id'] != pending['last_snapshot_id']
+    assert len(list(root.glob('*/snapshots/*/snapshot.db'))) == 2
+    monkeypatch.setattr(runtime, 'check_snapshot', lambda *a: pytest.fail('must not repeat snapshot'))
+    assert runner.check_due() == {**pending, 'reason_code': None}
+    assert [p.parent.name for p in root.glob('*/snapshots/*/snapshot.db')] == [pending['last_snapshot_id']]

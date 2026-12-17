@@ -483,7 +483,8 @@ def _drill_once(config_path: str | Path, *, transport_factory: Callable | None =
 
 
 def _run_once(config_path: str | Path, *, selection: CloudSelection | None = None,
-              transport_factory: Callable | None = None, work_parent: Path | None = None) -> dict:
+              transport_factory: Callable | None = None, work_parent: Path | None = None,
+              maintenance_deadline: float | None = None) -> dict:
     if cloud_context_disabled(acceptance=bool(selection and selection.acceptance)):
         return _public('disabled')
     config = None
@@ -555,7 +556,13 @@ def _run_once(config_path: str | Path, *, selection: CloudSelection | None = Non
                         _perform_drill(config, verified, work, deadline, transport_factory)
                     except CloudError as exc:
                         return _public('degraded', str(exc), {**verified, 'drill_failed': True})
-            return read_cloud_status(config.path, selection=selection)
+            result = read_cloud_status(config.path, selection=selection)
+        # Only the scheduled worker owns a watchdog budget. Complete upload
+        # and release its lock before spending unused time on local history.
+        if maintenance_deadline is not None and checked['reason_code'] == 'backup_retention_failed':
+            snapshots.retry_retention(config.database_path, config.backup_root,
+                                      timeout=maintenance_deadline - time.monotonic())
+        return result
     except CloudError as exc:
         reason = str(exc)
     except snapshots.SnapshotError:
@@ -653,8 +660,12 @@ def _main() -> None:
             info = work.lstat()
             if config is None or work.parent != config.path.parent or (info.st_dev, info.st_ino) != (int(sys.argv[4]), int(sys.argv[5])):
                 raise CloudError('cloud_identity_unknown')
-            operation = _drill_once if sys.argv[1] == '--drill' else _run_once
-            print(json.dumps(operation(config.path, work_parent=work)))
+            if sys.argv[1] == '--drill':
+                result = _drill_once(config.path, work_parent=work)
+            else:
+                result = _run_once(config.path, work_parent=work,
+                                   maintenance_deadline=time.monotonic() + ATTEMPT_SECONDS - 15)
+            print(json.dumps(result))
         else:
             raise SystemExit(2)
     except CloudError as exc:

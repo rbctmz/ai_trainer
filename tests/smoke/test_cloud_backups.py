@@ -595,3 +595,24 @@ def test_status_rejects_foreign_or_corrupt_local_manifest_metadata(tmp_path, cha
     manifest.update(change)
     path.write_text(json.dumps(manifest))
     assert cloud.read_cloud_status(config, selection=selection(source, root))['state'] != 'ready'
+
+
+@pytest.mark.parametrize('budget', [0, 20])
+def test_scheduled_upload_spends_only_remaining_time_on_retention(tmp_path, monkeypatch, budget):
+    import time
+
+    cloud = module()
+    config, _, source, root = fixture_config(tmp_path)
+    fake = FakeTransport(tmp_path / 'fake-remote')
+    cloud.snapshots._run(source, root)
+    with sqlite3.connect(source) as conn:
+        conn.execute('UPDATE activities SET duration_minutes=52')
+    conn.close()
+    monkeypatch.setattr(cloud.snapshots, '_retain', lambda *a, **k: ({}, 'backup_retention_failed'))
+    monkeypatch.setattr(cloud.snapshots, 'check_snapshot', lambda s, r, _: cloud.snapshots._run(s, r))
+    result = run(config, source, root, fake, maintenance_deadline=time.monotonic() + budget)
+    assert result['state'] == 'ready' and fake.calls.count('backup') == 1
+    local = cloud.snapshots.read_snapshot_status(source, root)
+    assert local['last_checked_at'] == result['last_covered_check_at']
+    assert local['reason_code'] == (None if budget else 'backup_retention_failed')
+    assert len(list(root.glob('*/snapshots/*/snapshot.db'))) == (1 if budget else 2)
