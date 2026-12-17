@@ -1,5 +1,21 @@
 {
   "endpoints": {
+    "/api/settings/thresholds/ftp": {
+      "interface": "EffectiveFtpThreshold",
+      "method": "PUT",
+      "scenarios": [
+        {"state": "empty", "expect": 200, "json": {"value": 255}},
+        {"state": "empty", "expect": 200, "json": {"value": 255}, "threshold_fixture": "profile"}
+      ]
+    },
+    "/api/settings/thresholds/ftp/reset": {
+      "interface": "EffectiveFtpThreshold",
+      "method": "POST",
+      "scenarios": [
+        {"state": "empty", "expect": 200},
+        {"state": "empty", "expect": 200, "threshold_fixture": "profile", "after_reset": {"tss": {"value": 245, "source": "profile"}, "planning": {"value": 245, "source": "profile"}}}
+      ]
+    },
     "/api/activities/{id}": {
       "interface": "ActivityDetailResponse",
       "scenarios": [

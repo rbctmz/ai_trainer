@@ -280,7 +280,8 @@ def test_endpoint_scenario(path: str, interface: str, scenario: dict, network_gu
         db = _build_state(scenario["state"], suffix=f"-{threshold_fixture}-{uuid4()}")
         if threshold_fixture == "profile":
             db.save_athlete_profile({"ftp": 245, "source": "intervals_icu"})
-        db.record_manual_threshold("ftp", "bike", 255)
+        manual_value = 250 if method == "PUT" else 255
+        db.record_manual_threshold("ftp", "bike", manual_value)
         client = TestClient(app)
     elif method != "GET":
         # A contract write must not turn the cached "empty" read fixture into a plan.
@@ -332,7 +333,14 @@ def test_endpoint_scenario(path: str, interface: str, scenario: dict, network_gu
     )
 
     payload = response.json()
-    if threshold_fixture:
+    if path == "/api/settings/thresholds/ftp":
+        assert payload["manual_value"] == 255
+        assert payload["tss"] == payload["planning"] == {"value": 255, "source": "manual"}
+    elif path == "/api/settings/thresholds/ftp/reset":
+        assert payload["manual_value"] is None
+        if threshold_fixture:
+            assert {"tss": payload["tss"], "planning": payload["planning"]} == scenario["after_reset"]
+    elif threshold_fixture:
         ftp = payload["effective_thresholds"]["ftp"]
         assert ftp["tss"] == ftp["planning"] == {"value": 255, "source": "manual"}
         assert ftp["after_reset"] == scenario["after_reset"]

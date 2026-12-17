@@ -7,8 +7,8 @@ from fastapi import APIRouter, Depends
 
 from api.deps import get_database
 from api.operational_state import build_operational_state
+from api.thresholds import read_thresholds
 from data.database import Database
-from data.data_processor import resolve_threshold_contexts
 from models.threshold_drift import detect_threshold_drift
 
 router = APIRouter(prefix="/api/athlete-profile", tags=["athlete-profile"])
@@ -19,32 +19,11 @@ def athlete_profile(demo: bool = False, db: Database = Depends(get_database)) ->
     conn = db._connect()
     try:
         conn.execute("BEGIN")
-        profile = db._get_athlete_profile(conn)
-        manual = db._get_manual_threshold_state(conn, "ftp", "bike")
-        ftp = resolve_threshold_contexts(db, "ftp", profile=profile, manual_state=manual)
-        auto = resolve_threshold_contexts(db, "ftp", profile=profile, manual_state=None)
-        lthr = resolve_threshold_contexts(db, "lthr", profile=profile, manual_state=None)
+        profile, ftp, thresholds = read_thresholds(db, conn)
     finally:
         conn.rollback()
         conn.close()
 
-    def pair(context):
-        return {
-            key: {"value": context[f"{key}_value"], "source": context[f"{key}_source"]}
-            for key in ("tss", "planning")
-        }
-
-    thresholds = {
-        "ftp": {
-            "manual_value": ftp["manual_value"],
-            "manual_at": ftp["manual_at"],
-            "profile_value": ftp["profile_value"],
-            "profile_synced_at": (profile or {}).get("synced_at"),
-            **pair(ftp),
-            "after_reset": pair(auto),
-        },
-        "lthr": pair(lthr),
-    }
     if not profile:
         return {
             "has_data": False,

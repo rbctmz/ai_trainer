@@ -2150,6 +2150,8 @@ class Database:
         outcome=None,
         revisit_at=None,
         revisit_reason=None,
+        *,
+        transaction: sqlite3.Connection | None = None,
     ):
         """Сохраняет решение коуча для audit trail (Agent Log v2, issue #501).
 
@@ -2158,7 +2160,8 @@ class Database:
         ``None`` означает «не зафиксировано» (legacy-строка). Метод
         идемпотентен по ``decision_event_id``: повторная запись события
         (replay/retry) возвращает уже существующую строку, не создавая
-        дубль логического решения.
+        дубль логического решения. При передаче transaction вызывающий
+        код владеет BEGIN IMMEDIATE, commit/rollback и границей бэкапа.
         """
         from models.coach_decisions import (
             DECISION_OUTCOMES,
@@ -2196,7 +2199,9 @@ class Database:
         gate_reason_codes = [str(code) for code in gate.get("reason_codes") or []]
 
         decision_event_id = self.clean_value(decision_event_id)
-        conn = self._connect()
+        if transaction is not None and not transaction.in_transaction:
+            raise ValueError("An active write transaction is required")
+        conn = self._connect() if transaction is None else transaction
         cursor = conn.cursor()
         if decision_event_id:
             # Claim the single SQLite writer before checking the event key.
@@ -2204,7 +2209,8 @@ class Database:
             # "missing" and then insert duplicate logical decisions (#501).
             # BEGIN IMMEDIATE preserves legacy duplicate rows while making all
             # new writes through this boundary atomic.
-            cursor.execute("BEGIN IMMEDIATE")
+            if transaction is None:
+                cursor.execute("BEGIN IMMEDIATE")
             cursor.execute(
                 '''
                 SELECT id
@@ -2231,8 +2237,9 @@ class Database:
                     (existing[0],),
                 )
                 row = cursor.fetchone()
-                conn.commit()
-                conn.close()
+                if transaction is None:
+                    conn.commit()
+                    conn.close()
                 return self._deserialize_coach_decision_row(row)
         cursor.execute(
             '''
@@ -2283,8 +2290,9 @@ class Database:
             (decision_id,),
         )
         row = cursor.fetchone()
-        conn.commit()
-        conn.close()
+        if transaction is None:
+            conn.commit()
+            conn.close()
         return self._deserialize_coach_decision_row(row)
 
     def get_coach_decisions(self, days=30, limit=100):
