@@ -1,3 +1,4 @@
+import { ThresholdsSection } from "@/components/settings/ThresholdsSection";
 import { BackupsSection } from "@/components/settings/BackupsSection";
 import { ConnectionsSection } from "@/components/settings/ConnectionsSection";
 import { CoverageSection } from "@/components/settings/CoverageSection";
@@ -9,6 +10,7 @@ export default function SettingsPage() {
       <ConnectionsSection />
       <BackupsSection />
       <CoverageSection />
+      <ThresholdsSection />
     </main>
   );
 }
