@@ -75,6 +75,7 @@ export default function DashboardPage() {
       ) : null}
 
       {data && !data.has_data ? <Onboarding /> : null}
+      {data && !data.has_data ? <AthleteProfileCard /> : null}
 
       {data?.summary ? (
         <>
