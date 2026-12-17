@@ -15,8 +15,8 @@ This document is maintained in accordance with `.agent/PLANS.md` in the reposito
 - [x] M0: baseline characterization 198 passed на `e0c6a95` (выполнено владельцем 2026-12-13 до делегирования M1).
 - [x] M1: журнал + резолвер с режимами current/historical/unknown_start + `Settings.*_EXPLICIT` (write-API нет). Draft PR #888: RED — коллекция падала на отсутствующем API, затем 6 поведенческих падений по ревью раунда 1; GREEN — 22 passed в `test_threshold_overrides.py`, baseline + новые = 220 passed одним прогоном.
 - [x] (2026-12-16) M2 в #889. Garmin, repair и пары Bike HR учитывают FTP на доказанное время старта. Проверены оба инварианта R6 и drift по D15. После интеграции с `2363175` прошли 231 тест M0–M2 и отдельно два теста планирования в UTC.
-- [x] (2026-12-16) M3. Новые планы учитывают ручной FTP и его источник. Реализация на базе `9e80450` прошла 596 тестов и семь независимых сценариев. Ожидается приёмка отдельного PR перед M4.
-- [ ] M4: API чтения `effective_thresholds` с `after_reset`-preview; типы и контракт по направлению D13.
+- [x] (2026-12-16) M3. Новые планы учитывают ручной FTP и его источник. Реализация на базе `9e80450` прошла 596 тестов и семь независимых сценариев. PR #903 вошёл в main как `dc8165e`.
+- [x] (2026-12-17) M4. Ветка на базе `dc8165e` реализует чтение `effective_thresholds` и предпросмотр сброса. Прошли 377 тестов и четыре независимые HTTP-проверки. До M5 нужна приёмка M4.
 - [ ] M5: write-API FTP (PUT/reset) с валидацией D10, идемпотентностью D11 и логом без чисел D14.
 - [ ] M6: UI FTP (секция Настроек + карточка «Обзора») — релиз 1 завершён.
 - [ ] M7 (релиз 2, гейт #735): LTHR вручную по дисциплинам по отдельной переходной матрице.
@@ -76,6 +76,10 @@ M1 вошла в main через #888. В M2 проверка полного и�
 
 Для проверки M3 к команде M0 из Concrete Steps добавлены `tests/smoke/test_threshold_overrides.py`, `tests/smoke/test_threshold_manual_consumers.py`, `tests/smoke/test_threshold_planning.py`, `tests/smoke/test_planning_build*.py`, `tests/smoke/test_planning_entry_capture_m4b.py` и `tests/smoke/test_issue_554_review_*.py`. В отдельной синтетической проверке семь сценариев падали до M3 и прошли после него. В частности, при ручных 255 Вт и новом снимке 245 Вт велосипедные этапы связок и одиночные сессии строятся по 255 Вт, после сброса новый план использует 245 Вт. В отсутствие профиля после сброса используется RPE.
 
+В M4 пять сценариев контракта GET падали до реализации из-за отсутствия `effective_thresholds`. На собранной ветке прошли M0, тесты `test_threshold_{overrides,manual_consumers,planning}.py`, сверка HTTP с контрактом, тесты экстрактора, валидатора и инвентаризации API. Проверены `contract:extract -- --check`, `contract:inventory`, Ruff, lint и build.
+
+Профиль и ручной FTP читаются из одного снимка SQLite. Тест в `test_api_athlete_profile_contract.py` меняет оба значения между чтениями. Первый ответ и предупреждение показывают исходные 255 Вт, следующий запрос видит 280 Вт. В отдельных HTTP-проверках на временных базах подтверждены изоляция демо, различение явных и встроенных 250 Вт, сохранение дробного FTP и совпадение предпросмотра с результатом сброса через хранилище. Запись через API остаётся задачей M5.
+
 ## Context and Orientation
 
 Репозиторий: FastAPI в `api/`, Next.js в `web/`, доменная логика в общем Python. Streamlit удалён (ADR-0011).
@@ -93,7 +97,7 @@ M1 вошла в main через #888. В M2 проверка полного и�
 - `api/planning_service.py:1429,1752` — сырой профиль и `build_zone_snapshot` без env.
 - `models/workout_catalog.py:~802` — `_resolve_provenance` жёстко подписывает `athlete_profile.*`.
 - `models/threshold_drift.py` — дрейф FTP; сегодня ранний выход без профиля (D15 меняет источник сравнения).
-- `api/routers/athlete_profile.py` — `GET /api/athlete-profile`; docstring ошибочно обещает env-fallback; ранний ответ при `has_data=false` не зовёт drift.
+- `api/routers/athlete_profile.py` — `GET /api/athlete-profile`; сырой профиль отделён от `effective_thresholds`. Предупреждения доступны и при `has_data=false`.
 - `api/routers/settings.py` + `api/briefing_settings.py` — прецедент записи настройки и demo через `get_database` (`api/deps.py`).
 - `web/lib/types.ts:~740` — типы профиля. Контракт: `web/scripts/extract-contract.mjs` читает types.ts и реестр `tests/contracts/registry.json`, запись — `tests/contracts/ts_contract.json`; команда `npm --prefix web run contract:extract` (D13).
 - `web/app/settings/page.tsx` — композиция Настроек; `web/components/dashboard/AthleteProfileCard.tsx` — карточка «Обзора» (при отсутствии профиля утверждает «использует .env» — M6 исправляет на эффективное значение).
