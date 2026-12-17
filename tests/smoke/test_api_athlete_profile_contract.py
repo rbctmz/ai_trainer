@@ -88,8 +88,8 @@ def test_effective_ftp_manual_and_profile_reset_preview(tmp_path):
     from api.routers.athlete_profile import athlete_profile
 
     db = Database(str(tmp_path / "manual.db"))
-    db.save_athlete_profile({"ftp": 245, "lthr": 160, "source": "intervals_icu"})
     db.record_manual_threshold("ftp", "bike", 255)
+    db.save_athlete_profile({"ftp": 245, "lthr": 160, "source": "intervals_icu"})
     payload = athlete_profile(demo=False, db=db)
     ftp = payload["effective_thresholds"]["ftp"]
     assert ftp["manual_value"] == 255 and ftp["manual_at"]
@@ -117,18 +117,35 @@ def test_effective_ftp_reset_preview_without_profile(tmp_path, monkeypatch):
         assert ftp["after_reset"]["planning"] == {"value": None, "source": None}
 
 
-def test_threshold_snapshot_reused_for_drift_and_lthr_is_legacy(tmp_path, monkeypatch):
+
+def test_threshold_snapshot_is_consistent_during_wal_write(tmp_path, monkeypatch):
     from api.routers import athlete_profile as router
 
     db = Database(str(tmp_path / "snapshot.db"))
+    with db._connect() as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
     db.save_athlete_profile({"ftp": 245, "lthr": 160, "source": "intervals_icu"})
     db.record_manual_threshold("ftp", "bike", 255)
-    db.record_manual_threshold("lthr", "run", 180)
-    seen = []
-    monkeypatch.setattr(router, "detect_threshold_drift", lambda db, *, contexts: seen.append(contexts) or [])
-    monkeypatch.setattr(db, "get_athlete_profile", lambda: (_ for _ in ()).throw(AssertionError("second profile read")))
-    monkeypatch.setattr(db, "get_manual_threshold_state", lambda *a: (_ for _ in ()).throw(AssertionError("second manual read")))
-    payload = router.athlete_profile(demo=False, db=db)
-    assert seen[0]["tss_value"] == payload["effective_thresholds"]["ftp"]["tss"]["value"] == 255
-    assert payload["effective_thresholds"]["lthr"]["tss"] == {"value": 160, "source": "profile"}
-    assert payload["effective_thresholds"]["lthr"]["planning"] == {"value": 160, "source": "profile"}
+    db.record_manual_threshold("lthr", "bike", 180)
+    original = db._get_athlete_profile
+    written = False
+
+    def concurrent_write(conn):
+        nonlocal written
+        profile = original(conn)
+        if not written:
+            written = True
+            db.save_athlete_profile({"ftp": 215, "lthr": 165, "source": "intervals_icu"})
+            db.record_manual_threshold("ftp", "bike", 280)
+        return profile
+
+    monkeypatch.setattr(db, "_get_athlete_profile", concurrent_write)
+    first = router.athlete_profile(demo=False, db=db)
+    ftp = first["effective_thresholds"]["ftp"]
+    assert first["profile"]["ftp"] == ftp["profile_value"] == 245
+    assert ftp["tss"] == ftp["planning"] == {"value": 255, "source": "manual"}
+    assert ftp["after_reset"]["tss"] == {"value": 245, "source": "profile"}
+    assert first["effective_thresholds"]["lthr"]["tss"] == {"value": 160, "source": "profile"}
+    second = router.athlete_profile(demo=False, db=db)
+    assert second["profile"]["ftp"] == 215
+    assert second["effective_thresholds"]["ftp"]["tss"] == {"value": 280, "source": "manual"}
