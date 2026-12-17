@@ -93,11 +93,29 @@ def test_effective_ftp_manual_and_profile_reset_preview(tmp_path):
     payload = athlete_profile(demo=False, db=db)
     ftp = payload["effective_thresholds"]["ftp"]
     assert ftp["manual_value"] == 255 and ftp["manual_at"]
-    assert ftp["profile_value"] == 245 and ftp["profile_synced_at"]
+    assert ftp["profile_value"] == payload["profile"]["ftp"] == 245
+    assert ftp["profile_synced_at"] == payload["profile"]["synced_at"]
     assert ftp["tss"] == ftp["planning"] == {"value": 255, "source": "manual"}
     assert ftp["after_reset"]["tss"] == ftp["after_reset"]["planning"] == {
         "value": 245, "source": "profile"
     }
+
+
+def test_preview_matches_reset_and_reads_leave_journal_unchanged(tmp_path):
+    from api.routers.athlete_profile import athlete_profile
+
+    db = Database(str(tmp_path / "reset.db"))
+    db.record_manual_threshold("ftp", "bike", 255)
+    db.save_athlete_profile({"ftp": 245.5, "source": "intervals_icu"})
+    before = db.get_manual_threshold_history("ftp", "bike")
+    preview = athlete_profile(db=db)["effective_thresholds"]["ftp"]["after_reset"]
+    assert db.get_manual_threshold_history("ftp", "bike") == before
+
+    db.reset_manual_threshold("ftp", "bike")
+    cleared = athlete_profile(db=db)["effective_thresholds"]["ftp"]
+    assert cleared["manual_value"] is cleared["manual_at"] is None
+    assert preview == cleared["after_reset"] == {key: cleared[key] for key in ("tss", "planning")}
+    assert cleared["tss"] == cleared["planning"] == {"value": 245.5, "source": "profile"}
 
 
 def test_effective_ftp_reset_preview_without_profile(tmp_path, monkeypatch):
@@ -117,13 +135,12 @@ def test_effective_ftp_reset_preview_without_profile(tmp_path, monkeypatch):
         assert ftp["after_reset"]["planning"] == {"value": None, "source": None}
 
 
-
 def test_threshold_snapshot_is_consistent_during_wal_write(tmp_path, monkeypatch):
     from api.routers import athlete_profile as router
 
     db = Database(str(tmp_path / "snapshot.db"))
-    with db._connect() as conn:
-        conn.execute("PRAGMA journal_mode=WAL")
+    # A second lookup of the current FTP would report the concurrent value.
+    monkeypatch.setattr(db, "get_activities_between", lambda *_: [{"tss_ftp_used": 200}])
     db.save_athlete_profile({"ftp": 245, "lthr": 160, "source": "intervals_icu"})
     db.record_manual_threshold("ftp", "bike", 255)
     db.record_manual_threshold("lthr", "bike", 180)
@@ -142,10 +159,12 @@ def test_threshold_snapshot_is_consistent_during_wal_write(tmp_path, monkeypatch
     monkeypatch.setattr(db, "_get_athlete_profile", concurrent_write)
     first = router.athlete_profile(demo=False, db=db)
     ftp = first["effective_thresholds"]["ftp"]
+    assert first["warnings"][0]["source_value"] == 255
     assert first["profile"]["ftp"] == ftp["profile_value"] == 245
     assert ftp["tss"] == ftp["planning"] == {"value": 255, "source": "manual"}
     assert ftp["after_reset"]["tss"] == {"value": 245, "source": "profile"}
     assert first["effective_thresholds"]["lthr"]["tss"] == {"value": 160, "source": "profile"}
     second = router.athlete_profile(demo=False, db=db)
+    assert second["warnings"][0]["source_value"] == 280
     assert second["profile"]["ftp"] == 215
     assert second["effective_thresholds"]["ftp"]["tss"] == {"value": 280, "source": "manual"}
