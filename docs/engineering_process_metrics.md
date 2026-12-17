@@ -1616,3 +1616,44 @@ received HTTP 429 from Docker Hub during token acquisition. The other jobs passe
 **Verified by** — rerunning only the [Docker job](https://github.com/rbctmz/ai_trainer/actions/runs/49901179445/job/154094877422)
 on the same commit passed. No escaped product defect was observed through
 this check on 2026-12-17. Observation remains open.
+
+## Class A Post-Merge Record — PR #904 / issue #887 (2026-12-17)
+
+[PR #904](https://github.com/rbctmz/ai_trainer/pull/904) merged as `444ddc2` at
+09:17:39 UTC after 2h 52m 36s. Issue lead time remains open.
+Active work and agent wait times were not captured.
+
+Five contract cases and four independent HTTP checks failed before M4 and
+passed afterwards. The focused suite passed 377 tests.
+[PR CI](https://github.com/rbctmz/ai_trainer/actions/runs/49991776513) and
+[main CI](https://github.com/rbctmz/ai_trainer/actions/runs/50018896974)
+passed on their first attempts with 4956 contributor-safe and 195 web E2E tests.
+[One native review](https://github.com/rbctmz/ai_trainer/pull/904#issuecomment-7797536651)
+on `e347ccc` reported no findings. After a readiness workflow startup failure,
+the [manual refresh](https://github.com/rbctmz/ai_trainer/actions/runs/50018808243)
+confirmed readiness. No P0, P1 or blocking P2 remained. No escaped defect was
+observed through the post-merge check. Observation remains open.
+
+## Class A Post-Merge Record — PR #905 / issue #887 (2026-12-17)
+
+[PR #905](https://github.com/rbctmz/ai_trainer/pull/905) merged as `0d29a8f` at
+09:48:12 UTC after 2h 37m 16s. Issue lead time remains open.
+Active work and agent wait times were not captured.
+
+**Observed** — pre-PR checks on `7fa3751` exposed mixed responses under concurrent
+writes and persisted changes after an audit failure.
+**Inferred** — the update, audit and response needed one transaction.
+**Verified by** — three regressions passed on `e739d51`. The focused suite passed
+485 tests plus 14 independent HTTP scenarios and two backup checks.
+
+[Initial CI](https://github.com/rbctmz/ai_trainer/actions/runs/49998384525) passed
+before and after retargeting the stacked PR. Integrating #904 into the branch
+preserved the git tree. [Final CI](https://github.com/rbctmz/ai_trainer/actions/runs/50021585379)
+and [main CI](https://github.com/rbctmz/ai_trainer/actions/runs/50024365412)
+passed with 4983 contributor-safe and 195 web E2E tests. Native review on
+[`c1cd95a`](https://github.com/rbctmz/ai_trainer/pull/905#issuecomment-7798518105)
+and scoped review on [`fc7e191`](https://github.com/rbctmz/ai_trainer/pull/905#issuecomment-7801916720)
+reported no findings. After the readiness automation failed to start, the
+[manual refresh](https://github.com/rbctmz/ai_trainer/actions/runs/50024229720)
+confirmed readiness. No P0, P1 or blocking P2 remained. No escaped defect was
+observed through the post-merge check. Observation remains open.
