@@ -22,6 +22,10 @@ from config.database_paths import database_family, database_namespace_key
 from services.sqlite_snapshot_core import SnapshotInspectionError, copy_sqlite, inspect_database
 
 DEADLINE_SECONDS = 10.0
+INLINE_RETENTION_SECONDS = 1.0
+# Allow a backlog of several hundred large copies. Cloud jobs always use
+# the smaller of this cap and the time left on their own watchdog.
+MAINTENANCE_SECONDS = 900.0
 _ID = re.compile(r'^[0-9a-f]{32}$')
 _RETIRED = re.compile(r'^\.retired-([0-9a-f]{32})-[0-9a-f]{32}$')
 
@@ -266,7 +270,51 @@ def _latest(directory: Path, namespace: str) -> tuple[dict | None, dict | None]:
     return None, None
 
 
-def _remove_retired(item: Path, namespace: str, keep: set[str]) -> None:
+def _stamp(item: Path) -> tuple:
+    """Bind this scan to the same directory, manifest and SQLite family."""
+    info = item.lstat()
+    if not stat.S_ISDIR(info.st_mode):
+        raise SnapshotError('backup_identity_unknown')
+    files = []
+    for path in sorted(item.iterdir()):
+        _regular(path)
+        st = path.lstat()
+        files.append((path.name, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
+    return info.st_dev, info.st_ino, tuple(files)
+
+
+def _immutable_snapshot(path: Path) -> sqlite3.Connection:
+    # Published snapshots are complete standalone files. Never ignore a
+    # nonempty journal or WAL, or let an unlocked reader create sidecars.
+    for suffix in ('-wal', '-journal'):
+        sidecar = Path(str(path) + suffix)
+        if sidecar.exists() and sidecar.stat().st_size:
+            raise SnapshotInspectionError('snapshot_has_journal')
+    return sqlite3.connect(f'{path.as_uri()}?mode=ro&immutable=1', uri=True)
+
+
+def _verify_item(item: Path, namespace: str, *, unlocked: bool = False) -> datetime | None:
+    if item.is_symlink() or not item.is_dir():
+        raise SnapshotError('backup_identity_unknown')
+    manifest = _read_json(item / 'manifest.json')
+    if manifest.get('version') != 1 or manifest.get('source_namespace') != namespace:
+        return None
+    if manifest.get('snapshot_id') != item.name:
+        raise ValueError('snapshot identity mismatch')
+    db = item / 'snapshot.db'
+    allowed = {member.name for member in database_family(db)} | {'manifest.json'}
+    if not {p.name for p in item.iterdir()} <= allowed:
+        raise ValueError('unrecognized snapshot contents')
+    _database_file(db)
+    fingerprint = inspect_database(db, connect=_immutable_snapshot) if unlocked else inspect_database(db)
+    if (manifest.get('integrity_check') != 'ok' or _hash(db) != manifest['sha256'] or
+            db.stat().st_size != manifest['size'] or fingerprint != manifest['fingerprint'] or
+            _generation(fingerprint) != manifest['source_generation']):
+        raise ValueError('snapshot verification failed')
+    return _instant(manifest['created_at_utc'])
+
+
+def _remove_retired(item: Path, namespace: str, keep: set[str], *, verified: tuple | None = None) -> None:
     """Resume an authorized discard; keep its original manifest until last.
 
     A kill can leave SQLite family members absent. It cannot erase the ownership
@@ -298,7 +346,12 @@ def _remove_retired(item: Path, namespace: str, keep: set[str]) -> None:
         if member.name not in allowed:
             raise ValueError('unrecognized retired contents')
         _regular(member)
-    if db.exists():
+    if verified is not None:
+        # A fresh rename preserves the directory inode and all file stamps.
+        # Interrupted retirements always go through full verification below.
+        if _stamp(item) != verified:
+            raise ValueError('retired snapshot changed')
+    elif db.exists():
         if (_hash(db) != manifest['sha256'] or db.stat().st_size != manifest['size'] or
                 inspect_database(db) != fingerprint):
             raise ValueError('corrupt retired snapshot')
@@ -313,7 +366,9 @@ def _remove_retired(item: Path, namespace: str, keep: set[str]) -> None:
 
 
 def _retain(directory: Path, namespace: str, latest: str, pins: dict,
-            pins_unknown: bool, now: datetime) -> tuple[dict, str | None]:
+            pins_unknown: bool, now: datetime, *,
+            scanned: dict[str, tuple[datetime | None, tuple]] | None = None,
+            deadline: float | None = None) -> tuple[dict, str | None]:
     """Validate the whole owned catalog before deleting any obsolete copy.
 
     Health and maintenance are independent: failure here never invalidates the
@@ -324,27 +379,20 @@ def _retain(directory: Path, namespace: str, latest: str, pins: dict,
     try:
         active = {key: value for key, value in pins.items() if _instant(value) > now}
         candidates = []
-        for item in directory.iterdir():
-            if not _ID.fullmatch(item.name):
-                continue
-            if item.is_symlink() or not item.is_dir():
-                raise SnapshotError('backup_identity_unknown')
-            manifest = _read_json(item / 'manifest.json')
-            if manifest.get('version') != 1 or manifest.get('source_namespace') != namespace:
-                continue  # Foreign/unknown versions are never ours to delete.
-            if manifest.get('snapshot_id') != item.name:
-                raise ValueError('snapshot identity mismatch')
-            db = item / 'snapshot.db'
-            allowed = {member.name for member in database_family(db)} | {'manifest.json'}
-            if not {p.name for p in item.iterdir()} <= allowed:
-                raise ValueError('unrecognized snapshot contents')
-            _database_file(db)
-            fingerprint = inspect_database(db)
-            if (manifest.get('integrity_check') != 'ok' or _hash(db) != manifest['sha256'] or
-                    db.stat().st_size != manifest['size'] or fingerprint != manifest['fingerprint'] or
-                    _generation(fingerprint) != manifest['source_generation']):
-                raise ValueError('snapshot verification failed')
-            candidates.append((_instant(manifest['created_at_utc']), item.name, item))
+        items = {p.name: p for p in directory.iterdir() if _ID.fullmatch(p.name)}
+        if scanned is not None and items.keys() != scanned.keys():
+            raise ValueError('catalog changed')
+        for key, item in items.items():
+            if scanned is None:
+                if deadline is not None and time.monotonic() >= deadline:
+                    return pins, 'backup_retention_failed'
+                created = _verify_item(item, namespace)
+            else:
+                created, stamp = scanned[key]
+                if _stamp(item) != stamp:
+                    raise ValueError('snapshot changed')
+            if created is not None:
+                candidates.append((created, key, item))
         if latest not in {key for _, key, _ in candidates}:
             raise ValueError('latest missing')
         daily, weekly = {}, {}
@@ -361,7 +409,8 @@ def _retain(directory: Path, namespace: str, latest: str, pins: dict,
                 # names avoid adopting/clobbering even an old empty shell.
                 retired = directory / f'.retired-{key}-{uuid.uuid4().hex}'
                 _publish(item, retired)
-                _remove_retired(retired, namespace, keep)
+                _remove_retired(retired, namespace, keep,
+                                verified=scanned[key][1] if scanned is not None else None)
         return active, None
     except (OSError, ValueError, KeyError, TypeError, AttributeError, SnapshotError, SnapshotInspectionError):
         return pins, 'backup_retention_failed'
@@ -470,7 +519,11 @@ def _run(source: str | Path, root: str | Path, temporary: Path | None = None, *,
                 return _status('degraded', 'backup_state_unwritable', status)
             if on_verified is not None:
                 on_verified(verified)
-            remaining, warning = _retain(output, identity, status['last_snapshot_id'], pins, pins_unknown, now)
+            # Leave slow catalogs to the timer, without spending every write's
+            # entire deadline on repeatedly verifying the first few snapshots.
+            inline = min(deadline, time.monotonic() + INLINE_RETENTION_SECONDS) if deadline is not None else None
+            remaining, warning = _retain(output, identity, status['last_snapshot_id'], pins,
+                                         pins_unknown, now, deadline=inline)
             status = {**status, 'reason_code': warning}
             if warning != maintenance or remaining != pins:
                 try:
@@ -569,7 +622,83 @@ def check_snapshot(database_path: str | Path, backup_root: str | Path, reason: s
                     return _status('degraded', 'backup_io_error')
 
 
+def _maintain(source: Path, root: Path) -> None:
+    """Retry a pending maintenance warning without copying the source again."""
+    _, root, identity = _paths(source, root)
+    namespace = root / identity
+    directory = namespace / 'snapshots'
+    state = namespace / 'status.json'
+    marker = {'version': 1, 'source_namespace': identity}
+
+    @contextmanager
+    def locked():
+        for path in (root, namespace, directory):
+            info = path.lstat()
+            if not stat.S_ISDIR(info.st_mode) or (os.name == 'posix' and
+                    (info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077)):
+                raise SnapshotError('backup_identity_unknown')
+        with namespace_lock(namespace, deadline=time.monotonic() + DEADLINE_SECONDS):
+            if _read_json(namespace / 'namespace.json') != marker:
+                raise SnapshotError('backup_identity_unknown')
+            yield
+
+    with locked():
+        old, pins, unknown = _load_state(state, has_history=True)
+        if (unknown or old.get('state') != 'ready' or old.get('reason_code') != 'backup_retention_failed'
+                or not _ID.fullmatch(old['last_snapshot_id'])):
+            return
+        _instant(old['last_checked_at'])
+        stamps = {p: _stamp(p) for p in directory.iterdir() if _ID.fullmatch(p.name)}
+    # Immutable readers leave sidecars untouched. Any change since the
+    # initial lock invalidates the entire scan before the first retirement.
+    scanned = {}
+    for item, stamp in stamps.items():
+        if _read_json(state) != old:
+            return
+        scanned[item.name] = (_verify_item(item, identity, unlocked=True), stamp)
+    with locked():
+        if _paths(source, root)[2] != identity:
+            return
+        latest = old['last_snapshot_id']
+        if (_read_json(state) != old or latest not in scanned or
+                scanned[latest][0] != _instant(old['last_snapshot_at'])):
+            return
+        remaining, warning = _retain(directory, identity, latest, pins, unknown, _now(), scanned=scanned)
+        if warning is None:
+            _write_json(state, {**old, 'reset_pins': remaining, 'reason_code': None}, replace=True)
+
+
+def retry_retention(source: str | Path, root: str | Path, *, timeout: float = MAINTENANCE_SECONDS,
+                    stopping: Callable[[], bool] | None = None) -> None:
+    """Best effort. Only a completed worker may clear the durable warning."""
+    if timeout <= 0:
+        return
+    try:
+        until = time.monotonic() + min(timeout, MAINTENANCE_SECONDS)
+        with subprocess.Popen([sys.executable, '-m', __name__, '--maintain'],
+                              stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, text=True) as worker:
+            try:
+                payload = json.dumps({'source': str(source), 'root': str(root)})
+                while time.monotonic() < until and not (stopping and stopping()):
+                    try:
+                        worker.communicate(payload, timeout=min(.5, max(.01, until - time.monotonic())))
+                        return
+                    except subprocess.TimeoutExpired:
+                        payload = None
+            finally:
+                if worker.poll() is None:
+                    worker.kill()
+                    worker.wait()
+    except OSError:
+        pass  # Leave the existing warning for the next timer tick.
+
+
 def _main() -> None:
+    if sys.argv[1:] == ['--maintain']:
+        request = json.load(sys.stdin)
+        _maintain(Path(request['source']), Path(request['root']))
+        return
     if sys.argv[1:] != ['--worker']:
         raise SystemExit(2)
     try:

@@ -374,13 +374,30 @@ their stopped confirmation contract. No automatic restore/downgrade is added.
 
 ### #623 M4 automatic retention and reset (opt-in code; owner rollout separate)
 
-After a verified automatic check, retain last copy of14 nonempty UTC days and8
-nonempty ISO weeks (union), latest, and unexpired reset pins. Only verified
-recognized artifacts in that source namespace may be removed. Manual backups,
+After a verified automatic check, retain the last copy for each of the latest
+14 nonempty UTC days and 8 nonempty ISO weeks, the latest snapshot and all
+unexpired reset pins. Only verified recognized artifacts in that source
+namespace may be removed. Manual backups,
 rollback files, unknown versions and other namespaces stay outside pruning.
 Corrupt catalog or lost/malformed reset-pin state stops cleanup. A ready copy
 with maintenance warning still exists; retry checks backup/cleanup only. There
 is no automatic deletion/repair of uncertain history and no new repair endpoint.
+
+The foreground check keeps its ten-second deadline. After publication it
+checks the inline cleanup budget between files (one second). A long scan
+can temporarily leave `ready` with `backup_retention_failed`. The next
+same-day lifecycle tick retries cleanup in a separate worker for up to fifteen
+minutes. Scheduled cloud uploads also allow a retry after successful export,
+within the remaining operator budget. A retry preserves the original check
+time and never creates another snapshot. A stopped service needs a later
+timer tick or scheduled upload to finish pending maintenance.
+
+The worker records file identities under the namespace lock, checks complete
+standalone snapshots read-only outside the lock and validates the receipt,
+pins and catalog again under the lock before retiring anything. If the warning
+persists, check the service schedule, permissions, manifests and SQLite files.
+Do not delete the status file or manually edit reset protection. A nonempty
+WAL or rollback journal requires investigation before background cleanup.
 
 Full product reset on the enabled selected real store first takes a checked
 copy and durably protects it for14x24hours, reusing unchanged generation. The

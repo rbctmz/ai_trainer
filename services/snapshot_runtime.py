@@ -12,7 +12,7 @@ from threading import Event, Lock, Thread
 from typing import Any, Callable, Iterator
 
 from config.settings import Settings
-from services.automatic_snapshots import check_snapshot, read_snapshot_status
+from services.automatic_snapshots import check_snapshot, read_snapshot_status, retry_retention
 from services.sqlite_snapshot_core import readonly_connection
 
 INTERVAL_SECONDS = 60
@@ -95,6 +95,8 @@ class BackupRuntime:
         if local is not None:
             local_at = _instant(local['last_checked_at'])
             disk_at = _instant(disk['last_checked_at'])
+            if local.get('reason_code') == 'backup_retention_failed' and disk == {**local, 'reason_code': None}:
+                return disk  # The maintenance worker preserves the original check time.
             if local_at is not None and (disk_at is None or local_at >= disk_at):
                 return dict(local)
         return disk
@@ -135,6 +137,9 @@ class BackupRuntime:
             return status
         if startup or self._day != self.now().date() or status['state'] != 'ready':
             return self.check('startup' if startup else 'daily_or_retry')
+        if status['reason_code'] == 'backup_retention_failed' and _eligible(self.db) is True:
+            retry_retention(self.db.db_path, self.root, stopping=self._stop.is_set)
+            return self.status()
         return status
 
     def start(self) -> None:
