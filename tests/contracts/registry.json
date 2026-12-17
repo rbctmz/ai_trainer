@@ -67,7 +67,10 @@
       "interface": "AthleteProfileResponse",
       "scenarios": [
         {"state": "empty", "expect": 200},
-        {"state": "demo", "expect": 200}
+        {"state": "demo", "expect": 200},
+        {"state": "empty", "expect": 200, "threshold_fixture": "env", "after_reset": {"tss": {"value": 220, "source": "env"}, "planning": {"value": null, "source": null}}},
+        {"state": "empty", "expect": 200, "threshold_fixture": "builtin", "after_reset": {"tss": {"value": 250, "source": "builtin_default"}, "planning": {"value": null, "source": null}}},
+        {"state": "empty", "expect": 200, "threshold_fixture": "profile", "after_reset": {"tss": {"value": 245, "source": "profile"}, "planning": {"value": 245, "source": "profile"}}}
       ]
     },
     "/api/onboarding/planning": {
