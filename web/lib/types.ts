@@ -779,6 +779,10 @@ export interface EffectiveFtpThreshold extends ThresholdContexts {
   after_reset: ThresholdContexts;
 }
 
+export interface SetFtpThresholdRequest {
+  value: number;
+}
+
 export interface EffectiveThresholds {
   ftp: EffectiveFtpThreshold;
   lthr: ThresholdContexts;

@@ -1,9 +1,9 @@
 {
   "meta": {
     "source": "web/lib/types.ts",
-    "source_sha256": "e542895eb4bd8872eb0f81edaf7997c819e94e8755adf7e0e57f3bb68b8f7c55",
+    "source_sha256": "a9c1602ac3912f39dbea313d517f6ed1f84e43270265baa79d07fc8a3f255e08",
     "registry": "tests/contracts/registry.json",
-    "registry_sha256": "4d70b1edc9e10b2fa8944316adc261c91daf2a68f956aa3c97b6fc6e377fd6d5"
+    "registry_sha256": "e9b9986f30aab45b3dbd0071d5f8e7e5b2a6d05303bd930a0ff64f7726763161"
   },
   "roots": [
     "ActivitiesResponse",
@@ -23,6 +23,7 @@
     "DashboardWidgets",
     "DataCoverageResponse",
     "DemandPreview",
+    "EffectiveFtpThreshold",
     "GarminSwimConfirmed",
     "GarminSwimDateVerification",
     "GarminSwimLastRestError",
