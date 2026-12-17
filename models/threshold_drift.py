@@ -33,7 +33,7 @@ def _pct_difference(first: float, second: float) -> float:
     return abs(first - second) / base * 100.0
 
 
-def detect_threshold_drift(database: Any) -> list[dict[str, Any]]:
+def detect_threshold_drift(database: Any, *, contexts: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Return drift warnings, or an empty list when there is nothing to warn about.
 
     #887 D15: the comparison source is the *effective* current FTP (manual
@@ -47,7 +47,8 @@ def detect_threshold_drift(database: Any) -> list[dict[str, Any]]:
     """
     from data.data_processor import resolve_threshold_contexts
 
-    contexts = resolve_threshold_contexts(database, "ftp")
+    if contexts is None:
+        contexts = resolve_threshold_contexts(database, "ftp")
     profile_ftp = _to_float(contexts["tss_value"])
     if profile_ftp is None:
         return []
