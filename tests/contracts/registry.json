@@ -405,7 +405,11 @@
     },
     "/api/swim-imports": {
       "interface": "SwimImportListResponse",
-      "scenarios": [{"state":"empty","expect":200},{"state":"demo","expect":200}]
+      "scenarios": [
+        {"state":"empty","expect":200},
+        {"state":"demo","expect":200},
+        {"state":"demo","expect":200,"query_params":{"archived":true}}
+      ]
     },
     "/api/planning/swim-calendar": {
       "interface": "SwimCalendarRead",

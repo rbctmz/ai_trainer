@@ -23,6 +23,7 @@ class SwimImportDraftResponse(BaseModel):
     fingerprint: str
     actor: Literal["user", "coach"]
     updated_at: str
+    archived: bool
 
 
 class SwimImportListResponse(BaseModel):
@@ -38,3 +39,19 @@ class SwimImportPreviewResponse(BaseModel):
     expires_at: str
     import_id: UUID
     draft_revision: int
+
+
+class SwimImportLifecycleResponse(BaseModel):
+    import_id: UUID
+    revision: int
+    state: Literal["active", "archived", "deleted"]
+
+
+class SwimImportReparseResponse(BaseModel):
+    import_id: UUID
+    revision: int
+    chat_id: UUID
+    message: str
+    candidate_id: UUID | None
+    document: SwimProgramDocumentV2 | None
+    summary: SwimProgramSummaryV2 | None

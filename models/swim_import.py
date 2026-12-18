@@ -172,3 +172,29 @@ class PrepareDraft(DocumentPart):
     draft_revision: Revision
     base_library_revision: Revision
     request_id: UUID
+
+
+class SwimImportLifecycleRequest(DocumentPart):
+    expected_revision: Revision
+    request_id: UUID
+    action: Literal["archive", "restore", "delete"]
+
+
+class SwimImportReparseRequest(DocumentPart):
+    expected_revision: Revision
+    request_id: UUID
+    chat_id: UUID | None = None
+    message: Annotated[StrictStr, Field(min_length=1, max_length=10000)]
+
+    @field_validator("message")
+    @classmethod
+    def nonblank_message(cls, value: str) -> str:
+        if not value.strip() or "\x00" in value:
+            raise ValueError("nonblank message required")
+        return value
+
+
+class SwimImportReparseConfirmRequest(DocumentPart):
+    expected_revision: Revision
+    request_id: UUID
+    candidate_id: UUID

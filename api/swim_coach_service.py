@@ -140,25 +140,7 @@ def _event(**value: Any) -> dict[str, Any]:
     return SWIM_COACH_EVENT.validate_python(value).model_dump(mode="json")
 
 
-def prepare_turn(
-    db: Any,
-    request: SwimCoachTurnRequest,
-    *,
-    provider_resolver: Callable,
-    chat_manager_factory: Callable,
-) -> Iterator[dict[str, Any]]:
-    """Preflight synchronously before creating a stream or touching a provider."""
-    try:
-        tools = SwimCoachTools(
-            db,
-            import_id=str(request.import_id),
-            expected_revision=request.expected_revision,
-            request_id=str(request.request_id),
-        )
-    except drafts.SwimImportError as exc:
-        raise SwimCoachTurnError(exc.code, exc.status, request) from exc
-    if request.intent == "parse" and tools.initial["document"] is not None:
-        raise SwimCoachTurnError("swim_coach_already_parsed", 409, request)
+def _native_provider(request: SwimCoachTurnRequest, provider_resolver: Callable) -> Any:
     try:
         provider = provider_resolver(request.provider)
         if provider is None:
@@ -179,6 +161,29 @@ def prepare_turn(
         raise SwimCoachTurnError(
             "swim_coach_provider_unavailable", 503, request
         ) from exc
+    return provider
+
+
+def prepare_turn(
+    db: Any,
+    request: SwimCoachTurnRequest,
+    *,
+    provider_resolver: Callable,
+    chat_manager_factory: Callable,
+) -> Iterator[dict[str, Any]]:
+    """Preflight synchronously before creating a stream or touching a provider."""
+    try:
+        tools = SwimCoachTools(
+            db,
+            import_id=str(request.import_id),
+            expected_revision=request.expected_revision,
+            request_id=str(request.request_id),
+        )
+    except drafts.SwimImportError as exc:
+        raise SwimCoachTurnError(exc.code, exc.status, request) from exc
+    if request.intent == "parse" and tools.initial["document"] is not None:
+        raise SwimCoachTurnError("swim_coach_already_parsed", 409, request)
+    provider = _native_provider(request, provider_resolver)
     try:
         manager = chat_manager_factory()
         chat_id = request.chat_id or manager.create_new_chat("Программа тренера")
@@ -197,16 +202,14 @@ def prepare_turn(
     return _stream_turn(db, request, tools, provider, manager, chat_id, history)
 
 
-def _stream_turn(
+def _run_tools(
     db: Any,
     request: SwimCoachTurnRequest,
     tools: SwimCoachTools,
     provider: Any,
-    manager: Any,
-    chat_id: str,
     history: list,
-) -> Iterator[dict[str, Any]]:
-    yield _event(type="meta", chat_id=chat_id, import_id=request.import_id)
+) -> tuple[list[dict[str, Any]], str | None, str | None]:
+    """Shared bounded native execution, including the single #891 recovery attempt."""
     code = None
     results = []
     clarification = None
@@ -240,7 +243,7 @@ def _stream_turn(
             user_input,
             history_messages,
             lambda _name, data: canonical_json(data),
-            max_rounds=1 if required is not None else rounds_left,
+            max_rounds=1 if tools.propose_only or required is not None else rounds_left,
             accept_round=accept_round,
             stop_on_tool_error=True,
             required_first_tool_names=required,
@@ -318,6 +321,20 @@ def _stream_turn(
     except Exception:
         # A previous successful write may already be committed: always read back.
         code = "swim_coach_provider_failed"
+    return results, clarification, code
+
+
+def _stream_turn(
+    db: Any,
+    request: SwimCoachTurnRequest,
+    tools: SwimCoachTools,
+    provider: Any,
+    manager: Any,
+    chat_id: str,
+    history: list,
+) -> Iterator[dict[str, Any]]:
+    yield _event(type="meta", chat_id=chat_id, import_id=request.import_id)
+    results, clarification, code = _run_tools(db, request, tools, provider, history)
     for result in results:
         name = (
             result["tool_name"] if result["tool_name"] in TOOL_SPECS else "unsupported"
@@ -405,3 +422,41 @@ def _stream_turn(
         revision=revision,
         readback_status=readback_status,
     )
+
+
+def propose_reparse(
+    db: Any,
+    request: SwimCoachTurnRequest,
+    history: list[dict[str, str]],
+    *,
+    provider_resolver: Callable,
+) -> dict[str, Any]:
+    """Run a source-only turn. The tool adapter cannot write a draft in this mode."""
+    tools = SwimCoachTools(
+        db, import_id=str(request.import_id), expected_revision=request.expected_revision,
+        request_id=str(request.request_id), propose_only=True,
+    )
+    tools.series_answer = request.message
+    provider = _native_provider(request, provider_resolver)
+    _, clarification, code = _run_tools(db, request, tools, provider, history)
+    if code:
+        # A concurrent write may have invalidated the proposal during tool
+        # validation. Report the actual state instead of a provider/schema error.
+        current = drafts.get_draft(db, str(request.import_id))
+        if current["revision"] != request.expected_revision:
+            raise drafts.SwimImportError("stale")
+        raise SwimCoachTurnError(code, 422, request)
+    proposal = tools.proposal
+    questions = [clarification] if clarification else []
+    questions.extend(tools.questions)
+    if proposal:
+        questions.extend(draft_questions(proposal["document"]))
+    if questions:
+        return {"message": "\n".join(questions[:10]), "document": None, "summary": None}
+    if not proposal:
+        raise SwimCoachTurnError("swim_coach_no_change", 422, request)
+    return {
+        "message": "Новый разбор готов для сравнения. Текущий черновик не изменён.",
+        "document": proposal["document"],
+        "summary": proposal["summary"],
+    }
