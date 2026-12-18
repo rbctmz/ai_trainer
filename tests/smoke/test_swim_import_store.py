@@ -600,6 +600,58 @@ def test_series_week_preserves_inner_group_when_outer_rounds_are_flat(tmp_path, 
     assert outer["steps"][0]["id"] == "inner"
 
 
+def test_series_week_binds_note_lines_duplicated_as_unresolved(tmp_path):
+    from tests.smoke._swim_import_fixtures import meters
+
+    db = Database(str(tmp_path / "note-unresolved.sqlite"))
+    source = (
+        "## Неделя 9\n### ДЗ 1\n- 2х100м кроль\n"
+        "нечетные 150м дыхание 2\\2 + 50м дыхание 4\\4\n"
+        "четные 125м + 75м"
+    )
+    command = _series_command([
+        _repeat("laps", 2, meters("lap", 100)),
+        {
+            "kind": "unresolved",
+            "id": "odd_even",
+            "instructions": (
+                "нечетные 150м дыхание 2\\2 + 50м дыхание 4\\4; "
+                "четные 125м + 75м"
+            ),
+            "question": "К каким повторам относятся примечания?",
+        },
+    ])
+    draft = store.parse(
+        db, capture(db, source)["import_id"], command, actor="coach"
+    )
+    assert draft["summary"]["distance_meters"] == 200
+    group, = prepare(db, draft)["document"]["workouts"][0]["steps"]
+    assert "нечетные 150м" in group["instructions"]
+    assert "четные 125м" in group["instructions"]
+    assert len(group["source_spans"]) == 3
+
+
+def test_series_week_keeps_unresolved_with_extra_uncertainty(tmp_path):
+    from tests.smoke._swim_import_fixtures import meters
+
+    db = Database(str(tmp_path / "note-extra.sqlite"))
+    source = (
+        "## Неделя 9\n### ДЗ 1\n- 2х100м кроль в ластах или без\n"
+        "дыхание 2/2"
+    )
+    command = _series_command([
+        _repeat("laps", 2, meters("lap", 100)),
+        {
+            "kind": "unresolved",
+            "id": "equipment",
+            "instructions": "2х100м кроль в ластах или без\nдыхание 2/2",
+            "question": "Плыть в ластах или без?",
+        },
+    ])
+    with pytest.raises(store.SwimImportError, match="series_mismatch"):
+        store.parse(db, capture(db, source)["import_id"], command, actor="coach")
+
+
 @pytest.mark.parametrize("explicit", [0, 1, None])
 def test_series_week_resolves_only_one_open_boundary(tmp_path, explicit):
     from tests.smoke._swim_import_fixtures import meters
