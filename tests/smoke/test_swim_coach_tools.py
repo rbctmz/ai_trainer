@@ -131,7 +131,6 @@ def test_tool_schema_has_all_refs_and_excludes_context_and_human_operations(tmp_
             not {"source_text", "import_id", "actor", "request_id", "expected_revision"}
             & root.get("properties", {}).keys()
         )
-
         def walk(value):
             if isinstance(value, dict):
                 if "$ref" in value:
@@ -146,6 +145,18 @@ def test_tool_schema_has_all_refs_and_excludes_context_and_human_operations(tmp_
 
         walk(root)
         assert "acknowledge_source" not in str(root)
+
+
+def test_system_prompt_guides_distance_series_and_round_notes(tmp_path):
+    db = Database(str(tmp_path / "series-prompt.sqlite"))
+    instructions = adapter(db, capture(db)).system_prompt().split(
+        "\nSOURCE_DATA_JSON\n", 1
+    )[0]
+    assert "3х50м" in instructions
+    assert "repeat.kind=count" in instructions
+    assert "quantity=attempts" in instructions
+    assert "нечётные/чётные" in instructions
+    assert "instructions этой серии" in instructions
 
 
 def test_actual_native_loop_carries_nested_content_under_source_prompt(tmp_path):

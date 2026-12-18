@@ -9,7 +9,7 @@ from models.swim_import import InitialContent
 from models.swim_import_cues import PACE_RATE
 from models.swim_program_v2 import (
     CountRepeat, DistanceQuantity, IntegerRange, RestStepV2, SourceSpan, SwimGroupV2,
-    SwimNodeV2, SwimStepV2, SwimWorkoutV2,
+    SwimNodeV2, SwimStepV2, SwimWorkoutV2, UnresolvedStep,
 )
 
 _WEEK = re.compile(r"##\s*Неделя\s*№?\s*\d+\s*:?", re.I)
@@ -89,6 +89,30 @@ def _with_rests(nodes: list[SwimNodeV2]) -> list[tuple[SwimNodeV2, RestStepV2 | 
         else:
             pairs.append((node, None))
     return pairs
+
+
+def _drop_note_unresolved(steps: list[SwimNodeV2], notes: list[_Line]) -> list[SwimNodeV2]:
+    """A note copied into unresolved must not break the series alignment.
+
+    The source note is appended to its repeated series below. The model sometimes
+    also wraps the same note in an unresolved node; that duplicate instruction
+    would otherwise make the node count disagree with the source doses.
+    """
+    if not notes:
+        return steps
+
+    def compact(value: str) -> str:
+        return " ".join(value.casefold().replace("ё", "е").split())
+
+    note_texts = [compact(note.text) for note in notes]
+
+    def duplicates_notes(step: SwimNodeV2) -> bool:
+        if not isinstance(step, UnresolvedStep):
+            return False
+        text = compact(step.instructions)
+        return all(note in text for note in note_texts)
+
+    return [step for step in steps if not duplicates_notes(step)]
 
 
 def _rest(line: _Line, start: int, pause: RestStepV2 | None) -> RestStepV2 | None:
@@ -204,6 +228,8 @@ def _align_workout(workout: SwimWorkoutV2, rows: list[_Line], answer: str) -> bo
         else:
             raise SeriesMismatch
 
+    notes = [note for _, _, dose_notes in doses for note in dose_notes]
+    workout.steps = _drop_note_unresolved(workout.steps, notes)
     nodes = _with_rests(workout.steps)
     outer = None
     if header:

@@ -274,6 +274,10 @@ class SwimCoachTools:
             "тебе недоступны; не заявляй, что программа сохранена или отправлена. "
             "source_spans — Unicode code points start-inclusive/end-exclusive, не UTF16. "
             "Не придумывай покрытие источника: несопоставленные фрагменты останутся видимыми."
+            " Серия вида «3х50м» — это группа с repeat.kind=count, count=3 и вложенным swim.quantity.meters=50; "
+            "не заменяй такую дистанционную серию на quantity=attempts. quantity=attempts используй только для числа попыток без расстояния. "
+            "Строки про нечётные/чётные повторы, дыхание или темп после повторяемой серии — это instructions этой серии; "
+            "не создавай для них отдельный unresolved."
             "\nSOURCE_DATA_JSON\n" + canonical_json(self.initial)
         )
 
