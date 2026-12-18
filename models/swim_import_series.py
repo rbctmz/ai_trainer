@@ -110,7 +110,11 @@ def _drop_note_unresolved(steps: list[SwimNodeV2], notes: list[_Line]) -> list[S
         if not isinstance(step, UnresolvedStep):
             return False
         text = compact(step.instructions)
-        return all(note in text for note in note_texts)
+        if not all(note in text for note in note_texts):
+            return False
+        for note in sorted(note_texts, key=len, reverse=True):
+            text = text.replace(note, "")
+        return not re.search(r"\w", text)
 
     return [step for step in steps if not duplicates_notes(step)]
 

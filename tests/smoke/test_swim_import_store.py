@@ -631,6 +631,27 @@ def test_series_week_binds_note_lines_duplicated_as_unresolved(tmp_path):
     assert len(group["source_spans"]) == 3
 
 
+def test_series_week_keeps_unresolved_with_extra_uncertainty(tmp_path):
+    from tests.smoke._swim_import_fixtures import meters
+
+    db = Database(str(tmp_path / "note-extra.sqlite"))
+    source = (
+        "## Неделя 9\n### ДЗ 1\n- 2х100м кроль в ластах или без\n"
+        "дыхание 2/2"
+    )
+    command = _series_command([
+        _repeat("laps", 2, meters("lap", 100)),
+        {
+            "kind": "unresolved",
+            "id": "equipment",
+            "instructions": "2х100м кроль в ластах или без\nдыхание 2/2",
+            "question": "Плыть в ластах или без?",
+        },
+    ])
+    with pytest.raises(store.SwimImportError, match="series_mismatch"):
+        store.parse(db, capture(db, source)["import_id"], command, actor="coach")
+
+
 @pytest.mark.parametrize("explicit", [0, 1, None])
 def test_series_week_resolves_only_one_open_boundary(tmp_path, explicit):
     from tests.smoke._swim_import_fixtures import meters
