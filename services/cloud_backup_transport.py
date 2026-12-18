@@ -71,7 +71,7 @@ def _credentials(config: CloudConfig) -> tuple[str, str, str]:
 
 
 class ResticTransport:
-    """Use only an existing repository: cat config, backup and exact-ID restore."""
+    """Use only an existing repository and its dedicated object prefix."""
 
     def __init__(self, config: CloudConfig, work: Path, deadline: float) -> None:
         self.config, self.work, self.deadline = config, work, deadline
@@ -109,6 +109,28 @@ class ResticTransport:
             reason = {10: 'cloud_identity_unknown', 11: 'cloud_busy', 12: 'cloud_auth_failed'}
             raise CloudError(reason.get(result.returncode, 'cloud_network_failed'))
         return result.stdout
+
+    def storage_bytes(self) -> int | None:
+        """List current objects only. JSON queries run over all pages together."""
+        base = 's3:https://s3.cloud.ru/ai-trainer-backups/'
+        url = self.config.repository_url
+        if not url.startswith(base) or not url[len(base):].strip('/') or _remaining(self.deadline) < 30:
+            return None
+        env = {k: v for k, v in self.env.items() if not k.startswith('RESTIC_')}
+        env.update({'AWS_CONFIG_FILE': os.devnull, 'AWS_SHARED_CREDENTIALS_FILE': os.devnull,
+                    'AWS_MAX_ATTEMPTS': '1', 'AWS_CLI_AUTO_PROMPT': 'off'})
+        args = ['/opt/homebrew/bin/aws', '--no-cli-pager', '--endpoint-url', 'https://s3.cloud.ru',
+                '--cli-connect-timeout', '3', '--cli-read-timeout', '5', '--output', 'json',
+                's3api', 'list-objects-v2', '--bucket', 'ai-trainer-backups',
+                '--prefix', url[len(base):] + '/', '--query', 'Contents[].Size']
+        result = subprocess.run(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, text=True, timeout=15)
+        if result.returncode:
+            return None
+        sizes = json.loads(result.stdout)
+        if not isinstance(sizes, list) or not sizes or any(type(n) is not int or n < 0 for n in sizes):
+            return None
+        return sum(sizes)
 
     def repository_id(self) -> str:
         try:

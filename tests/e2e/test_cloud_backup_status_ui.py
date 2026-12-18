@@ -84,3 +84,47 @@ def test_cloud_status_is_read_only_and_separate(web_stack, state, warning, strip
     finally:
         page.unroute('**/api/backup/cloud/status*', cloud_status)
         page.unroute('**/api/backup/status*', local_status)
+
+
+@pytest.mark.parametrize('size,label,warning,width,theme', [
+    (None, 'Объём облачных копий пока неизвестен', False, 390, 'light'),
+    (78_609_926, '78,61 МБ', False, 1280, 'dark'),
+    (4_999_999_999, '4,99 ГБ', False, 390, 'dark'),
+    (5_000_000_000, '5 ГБ', True, 390, 'dark'),
+    (5_500_000_000, '5,5 ГБ', True, 1280, 'light'),
+])
+def test_cloud_storage_only_in_settings(web_stack, size, label, warning, width, theme):
+    page = web_stack.page
+    value = payload('ready')
+    value['storage_usage'] = None if size is None else {
+        'bytes_used': size, 'measured_at': '2026-11-13T10:00:00Z', 'warning': warning}
+    methods = []
+
+    def cloud_status(route):
+        methods.append(route.request.method)
+        route.fulfill(json=value)
+
+    def local_status(route):
+        route.fulfill(json=local_payload('ready'))
+
+    page.route('**/api/backup/cloud/status*', cloud_status)
+    page.route('**/api/backup/status*', local_status)
+    page.set_viewport_size({'width': width, 'height': 900})
+    page.add_init_script(f"localStorage.setItem('theme', '{theme}');")
+    try:
+        page.goto(web_stack.web_base + '/today', wait_until='networkidle')
+        expect(page.get_by_test_id('backup-status-strip')).to_have_count(0)
+        expect(page.get_by_text('Объём облачных копий', exact=False)).to_have_count(0)
+        page.get_by_role('link', name='Настройки', exact=True).click()
+        card = page.get_by_test_id('cloud-backup-status')
+        expect(card).to_contain_text('Облачная копия проверена.')
+        expect(card).to_contain_text(label)
+        expect(card.get_by_text('Достигнут порог 5 ГБ', exact=False)).to_have_count(int(warning))
+        if size is not None:
+            expect(card).to_contain_text('13.11.2026')
+        expect(card.get_by_role('button')).to_have_count(0)
+        assert set(methods) == {'GET'}
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+    finally:
+        page.unroute('**/api/backup/cloud/status*', cloud_status)
+        page.unroute('**/api/backup/status*', local_status)
