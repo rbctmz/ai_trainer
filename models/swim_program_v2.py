@@ -115,9 +115,21 @@ class SwimStepV2(SourcedPart):
 class RestStepV2(SourcedPart):
     kind: Literal["rest"]
     id: Identifier
-    mode: Literal["fixed", "approximate", "open"]
-    seconds: IntegerRange | None = None
-    breaths: IntegerRange | None = None
+    mode: Literal["fixed", "approximate", "open"] = Field(
+        description=(
+            "open — отдых в выдохах: заполни breaths, seconds не указывай; "
+            "fixed — точное время: seconds с равными границами, breaths не указывай; "
+            "approximate — примерное время: seconds диапазоном, breaths не указывай."
+        )
+    )
+    seconds: IntegerRange | None = Field(
+        default=None,
+        description="Секунды только для fixed/approximate; для open не указывать.",
+    )
+    breaths: IntegerRange | None = Field(
+        default=None,
+        description="Число выдохов только для open; для timed rest не указывать.",
+    )
     instructions: Instructions = ""
 
     @model_validator(mode="after")
