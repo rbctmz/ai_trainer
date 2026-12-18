@@ -10,7 +10,7 @@ import time
 import pytest
 
 from services import cloud_backups as cloud
-from tests.smoke.test_cloud_backups import FakeTransport, REMOTE_ID, factory, fixture_config, run, selection
+from tests.smoke.test_cloud_backups import FakeTransport, REMOTE_ID, factory, fixture_config, run, selection, simulate_mac_sleep
 
 
 class DrillTransport(FakeTransport):
@@ -213,6 +213,22 @@ def test_transient_drill_receipt_error_keeps_newly_verified_upload(tmp_path, mon
     assert committed['last_drill_at'] == previous['last_drill_at']
     assert result['drill_warning'] == 'cloud_drill_failed'
     assert committed['reason_code'] is None
+
+
+def test_sleep_during_drill_preserves_previous_verification(tmp_path, monkeypatch):
+    config, _, _, _, fake, _ = prepared(tmp_path)
+    state_path = cloud.load_config(config).state_path
+    before = json.loads(state_path.read_text())
+    elapsed = simulate_mac_sleep(monkeypatch)
+    restore = fake.restore
+
+    def wake_after_restore(*args):
+        restore(*args)
+        elapsed[0] += 4236
+
+    monkeypatch.setattr(fake, 'restore', wake_after_restore)
+    assert drill(config, fake)['drill_warning'] == 'cloud_drill_failed'
+    assert json.loads(state_path.read_text()) == {**before, 'drill_failed': True, 'drill_pending': False}
 
 
 def test_combined_worker_timeout_in_drill_phase_keeps_upload_health(tmp_path, monkeypatch):
