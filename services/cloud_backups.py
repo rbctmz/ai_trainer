@@ -71,6 +71,21 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _attempt_clock() -> float:
+    # Darwin CLOCK_MONOTONIC includes sleep. Python's mach_absolute_time
+    # counts only uptime, including inside Popen.communicate(timeout=...).
+    if sys.platform == 'darwin':
+        return time.clock_gettime(time.CLOCK_MONOTONIC)
+    return time.monotonic()
+
+
+def _remaining(deadline: float) -> float:
+    seconds = deadline - _attempt_clock()
+    if seconds <= 0:
+        raise CloudError('cloud_timeout')
+    return seconds
+
+
 def _instant(value: str) -> datetime:
     if not isinstance(value, str):
         raise ValueError('timestamp string required')
@@ -428,6 +443,7 @@ def _perform_drill(config: CloudConfig, previous: dict, parent: Path, deadline: 
     state = {'version': 1, 'repository_id': config.expected_repository_id,
              'source_namespace': config.source_namespace, **previous}
     try:
+        _remaining(deadline)
         _write_receipt(config, {**state, 'drill_pending': True})
         with _owned_work(parent, prefix='drill-') as work:
             if transport_factory is None:
@@ -447,6 +463,7 @@ def _perform_drill(config: CloudConfig, previous: dict, parent: Path, deadline: 
             if inspect_database(restored / 'snapshot.db') != manifest['fingerprint']:
                 raise CloudError('cloud_snapshot_invalid')
         # Cleanup is part of success: a replaced directory never grants success.
+        _remaining(deadline)
         complete = {**state, 'last_drill_at': _now().isoformat(),
                     'drill_failed': False, 'drill_pending': False}
         _write_receipt(config, complete)
@@ -459,11 +476,13 @@ def _perform_drill(config: CloudConfig, previous: dict, parent: Path, deadline: 
 
 
 def _drill_once(config_path: str | Path, *, transport_factory: Callable | None = None,
-                work_parent: Path | None = None) -> dict:
+                work_parent: Path | None = None, deadline: float | None = None) -> dict:
     """Recover remote data even when source, local snapshots and receipt are lost."""
     previous = {}
     if cloud_context_disabled():
         return _public('disabled')
+    if deadline is None:
+        deadline = _attempt_clock() + ATTEMPT_SECONDS
     try:
         config = load_config(config_path)
         if config is None:
@@ -471,7 +490,7 @@ def _drill_once(config_path: str | Path, *, transport_factory: Callable | None =
         with snapshots.namespace_lock(config.path.parent, deadline=time.monotonic() + .1):
             previous = _receipt(config, _now())  # Never overwrite foreign/corrupt state.
             previous = _perform_drill(config, previous, work_parent or config.path.parent,
-                                      time.monotonic() + ATTEMPT_SECONDS, transport_factory)
+                                      deadline, transport_factory)
         # Local coverage cannot be inferred from a remote-only operation.
         return _public('unknown', previous.get('reason_code'), previous)
     except CloudError as exc:
@@ -484,9 +503,11 @@ def _drill_once(config_path: str | Path, *, transport_factory: Callable | None =
 
 def _run_once(config_path: str | Path, *, selection: CloudSelection | None = None,
               transport_factory: Callable | None = None, work_parent: Path | None = None,
-              maintenance_deadline: float | None = None) -> dict:
+              maintenance_deadline: float | None = None, deadline: float | None = None) -> dict:
     if cloud_context_disabled(acceptance=bool(selection and selection.acceptance)):
         return _public('disabled')
+    if deadline is None:
+        deadline = _attempt_clock() + ATTEMPT_SECONDS
     config = None
     previous = {}
     try:
@@ -496,7 +517,6 @@ def _run_once(config_path: str | Path, *, selection: CloudSelection | None = Non
         previous = _receipt(config, _now())  # Unknown identity never grants overwrite.
         selected = selection or _selection()
         _selected_binding(config, selected)
-        deadline = time.monotonic() + ATTEMPT_SECONDS
         if not config.database_path.exists():
             # The monthly remote-only check must survive loss of local files.
             # Trusted config binding remains required; no source is recreated.
@@ -509,6 +529,7 @@ def _run_once(config_path: str | Path, *, selection: CloudSelection | None = Non
         _binding(config, selected)
         with _attempt_lock(config) as locked_previous:
             previous = locked_previous
+            _remaining(deadline)
             state = {'version': 1, 'repository_id': config.expected_repository_id,
                      'source_namespace': config.source_namespace, **previous,
                      'last_attempt_at': _now().isoformat(), 'pending': True, 'reason_code': None}
@@ -528,6 +549,7 @@ def _run_once(config_path: str | Path, *, selection: CloudSelection | None = Non
                 payload.mkdir(mode=0o700)
                 staged = _bounded_stage(config, payload)
                 manifest = staged['manifest']
+                _remaining(deadline)
                 if transport_factory is None:
                     from services.cloud_backup_transport import ResticTransport
                     transport_factory = ResticTransport
@@ -541,6 +563,7 @@ def _run_once(config_path: str | Path, *, selection: CloudSelection | None = Non
                 restored = work / 'restored'
                 transport.restore(remote_id, restored)
                 _validate_pair(restored, config, manifest)
+                _remaining(deadline)
                 verified = {**state, 'pending': False, 'reason_code': None,
                     'snapshot_id': manifest['snapshot_id'], 'sha256': manifest['sha256'],
                     'source_generation': manifest['source_generation'], 'remote_snapshot_id': remote_id,
@@ -561,7 +584,7 @@ def _run_once(config_path: str | Path, *, selection: CloudSelection | None = Non
         # and release its lock before spending unused time on local history.
         if maintenance_deadline is not None and checked['reason_code'] == 'backup_retention_failed':
             snapshots.retry_retention(config.database_path, config.backup_root,
-                                      timeout=maintenance_deadline - time.monotonic())
+                                      timeout=maintenance_deadline - _attempt_clock())
         return result
     except CloudError as exc:
         reason = str(exc)
@@ -572,7 +595,8 @@ def _run_once(config_path: str | Path, *, selection: CloudSelection | None = Non
     return _public('degraded', reason, previous)
 
 
-def _worker_failure(config_path: str | Path, reason: str, *, drill: bool = False) -> dict:
+def _worker_failure(config_path: str | Path, reason: str, *, drill: bool = False,
+                    started_at: datetime | None = None) -> dict:
     previous = {}
     explicit_drill = drill
     try:
@@ -582,6 +606,13 @@ def _worker_failure(config_path: str | Path, reason: str, *, drill: bool = False
         with snapshots.namespace_lock(config.path.parent, deadline=time.monotonic() + .1):
             previous = _receipt(config, _now())
             drill = drill or previous.get('drill_pending', False)
+            # The worker may have finished readback and released the lock before
+            # sleep interrupted local retention. Preserve that durable result.
+            if (not drill and started_at is not None and not previous.get('pending')
+                    and not previous.get('reason_code') and previous.get('last_verified_at')
+                    and previous.get('last_attempt_at')
+                    and started_at <= _instant(previous['last_attempt_at']) <= _instant(previous['last_verified_at'])):
+                return read_cloud_status(config.path)
             failed = {'version': 1, 'repository_id': config.expected_repository_id,
                       'source_namespace': config.source_namespace, **previous}
             if drill:
@@ -598,6 +629,20 @@ def _worker_failure(config_path: str | Path, reason: str, *, drill: bool = False
     return _public('degraded', reason, {**previous, 'drill_failed': True} if drill else previous)
 
 
+def _wait_for_worker(worker: subprocess.Popen, deadline: float) -> str:
+    """Recheck elapsed time after wake even if the child is stuck in native I/O."""
+    while True:
+        remaining = deadline - _attempt_clock()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(worker.args, ATTEMPT_SECONDS)
+        try:
+            output, _ = worker.communicate(timeout=min(remaining, 1.0))
+            return output
+        except subprocess.TimeoutExpired:
+            # A short wait expired. communicate() retains partial stdout.
+            continue
+
+
 def _run_operator(config_path: str | Path, *, demo: bool = False, drill: bool = False) -> dict:
     """Bound all work, including SQLite C calls, in one disposable process group."""
     try:
@@ -606,22 +651,24 @@ def _run_operator(config_path: str | Path, *, demo: bool = False, drill: bool = 
         config = load_config(config_path)
         if config is None:
             return _public('disabled')
+        started_at = _now()
+        deadline = _attempt_clock() + ATTEMPT_SECONDS
         # Parent ownership lets a timeout remove even a SIGKILLed child's staging.
         with _owned_work(config.path.parent, prefix='attempt-process-') as work:
             info = work.lstat()
             args = [sys.executable, '-m', __name__, '--drill' if drill else '--run', str(config.path), str(work),
-                    str(info.st_dev), str(info.st_ino)]
+                    str(info.st_dev), str(info.st_ino), str(deadline)]
             with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                     text=True, env=_child_env(), start_new_session=True) as worker:
                 try:
-                    output, _ = worker.communicate(timeout=ATTEMPT_SECONDS)
+                    output = _wait_for_worker(worker, deadline)
                     value = json.loads(output)
                     if not worker.returncode and isinstance(value, dict) and value.get('state') in {'ready', 'stale', 'unknown', 'degraded', 'disabled'}:
                         return value
                 except subprocess.TimeoutExpired:
                     os.killpg(worker.pid, signal.SIGKILL)
                     worker.communicate()
-                    return _worker_failure(config.path, 'cloud_timeout', drill=drill)
+                    return _worker_failure(config.path, 'cloud_timeout', drill=drill, started_at=started_at)
         return _worker_failure(config.path, 'cloud_network_failed', drill=drill)
     except CloudError as exc:
         return _public('degraded', str(exc))
@@ -653,18 +700,19 @@ def _main() -> None:
                     or [info.st_dev, info.st_ino] != request['identity'] or any(staging.iterdir())):
                 raise CloudError('cloud_identity_unknown')
             print(json.dumps(_stage(config, staging, request['deadline'])))
-        elif len(sys.argv) == 6 and sys.argv[1] in {'--run', '--drill'}:
+        elif len(sys.argv) == 7 and sys.argv[1] in {'--run', '--drill'}:
             config = load_config(sys.argv[2])
             work = _safe_path(sys.argv[3])
             _private(work, directory=True)
             info = work.lstat()
             if config is None or work.parent != config.path.parent or (info.st_dev, info.st_ino) != (int(sys.argv[4]), int(sys.argv[5])):
                 raise CloudError('cloud_identity_unknown')
+            deadline = min(_attempt_clock() + ATTEMPT_SECONDS, float(sys.argv[6]))
             if sys.argv[1] == '--drill':
-                result = _drill_once(config.path, work_parent=work)
+                result = _drill_once(config.path, work_parent=work, deadline=deadline)
             else:
-                result = _run_once(config.path, work_parent=work,
-                                   maintenance_deadline=time.monotonic() + ATTEMPT_SECONDS - 15)
+                result = _run_once(config.path, work_parent=work, deadline=deadline,
+                                   maintenance_deadline=deadline - 15)
             print(json.dumps(result))
         else:
             raise SystemExit(2)

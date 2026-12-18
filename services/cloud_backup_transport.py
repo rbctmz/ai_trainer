@@ -9,9 +9,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import time
 
-from services.cloud_backups import CloudConfig, CloudError, _HEX, _private, _safe_path
+from services.cloud_backups import CloudConfig, CloudError, _HEX, _private, _remaining, _safe_path
 
 RESTIC_EXECUTABLE = '/opt/homebrew/bin/restic'
 KEYCHAIN_ACCOUNT = 'ai-trainer-cloud-backup'
@@ -89,9 +88,7 @@ class ResticTransport:
             raise CloudError('cloud_config_invalid')
 
     def _command(self, command: list[str], *, repository: bool = True, cwd: Path | None = None) -> str:
-        remaining = self.deadline - time.monotonic()
-        if remaining <= 0:
-            raise CloudError('cloud_timeout')
+        remaining = _remaining(self.deadline)
         args = [RESTIC_EXECUTABLE]
         if repository:
             args += ['--repo', self.config.repository_url, '--no-cache', '--json',
@@ -107,6 +104,7 @@ class ResticTransport:
             raise CloudError('cloud_timeout') from None
         except OSError:
             raise CloudError('cloud_credentials_unavailable') from None
+        _remaining(self.deadline)
         if result.returncode:
             reason = {10: 'cloud_identity_unknown', 11: 'cloud_busy', 12: 'cloud_auth_failed'}
             raise CloudError(reason.get(result.returncode, 'cloud_network_failed'))
