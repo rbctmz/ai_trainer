@@ -25,6 +25,7 @@ from services.sqlite_snapshot_core import inspect_database, readonly_connection
 
 ATTEMPT_SECONDS = 600.0
 STAGE_SECONDS = 10.0
+STORAGE_WARNING_BYTES = 5_000_000_000
 _HEX = re.compile(r'^[0-9a-f]{64}$')
 _ID = re.compile(r'^[0-9a-f]{32}$')
 _REASONS = frozenset({'cloud_busy', 'cloud_config_invalid', 'cloud_identity_unknown',
@@ -65,6 +66,10 @@ class CloudConfig:
     @property
     def state_path(self) -> Path:
         return self.path.parent / 'receipt.json'
+
+    @property
+    def usage_path(self) -> Path:
+        return self.path.parent / f'storage-v1-{self.content_digest}.json'
 
 
 def _now() -> datetime:
@@ -226,12 +231,44 @@ def _receipt(config: CloudConfig, now: datetime) -> dict:
         raise CloudError('cloud_identity_unknown') from None
 
 
+def _read_usage(config: CloudConfig, now: datetime) -> dict | None:
+    try:
+        sample = _json(_safe_path(config.usage_path))
+        size = sample['bytes_used']
+        measured = _instant(sample['measured_at'])
+        if type(size) is int and 0 < size < 2**53 and measured <= now:
+            return {'bytes_used': size, 'measured_at': measured.isoformat(),
+                    'warning': size >= STORAGE_WARNING_BYTES}
+    except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
+        pass
+    return None
+
+
+def _refresh_usage(config: CloudConfig, transport) -> None:
+    """Keep the last successful observation independent of proof of recovery."""
+    try:
+        measure = getattr(transport, 'storage_bytes', None)
+        if measure is None:
+            return
+        size = measure()
+        if type(size) is not int or not 0 < size < 2**53:
+            return
+        path = _safe_path(config.usage_path)
+        _private(path.parent, directory=True)
+        if path.exists():
+            _private(path)
+        snapshots._write_json(path, {'bytes_used': size, 'measured_at': _now().isoformat()}, replace=True)
+    except (OSError, ValueError, subprocess.SubprocessError, CloudError, snapshots.SnapshotError, RecursionError):
+        pass
+
+
 def _public(state: str = 'unknown', reason: str | None = None, receipt: dict | None = None,
             *, now: datetime | None = None) -> dict:
     receipt = receipt or {}
     now = now or _now()
     drill = receipt.get('last_drill_at')
     return {'state': state, 'reason_code': reason,
+            'storage_usage': receipt.get('storage_usage'),
             **{key: receipt.get(key) for key in _TIMES},
             'drill_warning': (None if state == 'disabled' else 'cloud_drill_failed' if receipt.get('drill_failed') or receipt.get('drill_pending') else
                 'cloud_drill_due' if not drill or now - _instant(drill) >= timedelta(days=30) else None)}
@@ -250,6 +287,8 @@ def read_cloud_status(config_path: str | Path, *, selection: CloudSelection | No
             return _public('disabled')
         receipt = _receipt(config, now)
         _binding(config, selection or _selection())
+        if receipt.get('last_verified_at'):
+            receipt['storage_usage'] = _read_usage(config, now)
         if receipt.get('pending') or receipt.get('reason_code'):
             return _public('degraded', receipt.get('reason_code') or 'cloud_network_failed', receipt, now=now)
         if not receipt.get('last_verified_at'):
@@ -579,6 +618,7 @@ def _run_once(config_path: str | Path, *, selection: CloudSelection | None = Non
                         _perform_drill(config, verified, work, deadline, transport_factory)
                     except CloudError as exc:
                         return _public('degraded', str(exc), {**verified, 'drill_failed': True})
+            _refresh_usage(config, transport)
             result = read_cloud_status(config.path, selection=selection)
         # Only the scheduled worker owns a watchdog budget. Complete upload
         # and release its lock before spending unused time on local history.

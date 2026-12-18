@@ -96,6 +96,28 @@ function cloudGuidance(status: CloudBackupStatus | null) {
   }
 }
 
+function storageLabel(bytes: number) {
+  const format = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
+  if (bytes < 1_000_000) return `${format.format(bytes)} Б`;
+  if (bytes < 1_000_000_000) return `${format.format(bytes / 1_000_000)} МБ`;
+  // Keep the displayed GB below the next boundary until it is actually reached.
+  return `${format.format(Math.floor(bytes / 10_000_000) / 100)} ГБ`;
+}
+
+function CloudStorageView({ usage }: { usage: CloudBackupStatus["storage_usage"] }) {
+  if (!usage) return <p className="mt-2 text-xs text-ink-soft">Объём облачных копий пока неизвестен.</p>;
+  return <div className="mt-3 border-t border-surface-border pt-3">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+      <p className="font-medium text-ink">Объём облачных копий</p>
+      <p className="text-base font-semibold tabular-nums text-ink">{storageLabel(usage.bytes_used)}</p>
+    </div>
+    <p className="mt-1 text-xs text-ink-soft">Последний замер — {timeLabel(usage.measured_at)}</p>
+    {usage.warning ? <p className="mt-2 rounded-lg border border-tone-warning/40 bg-tone-warning/5 p-2 text-ink">
+      <strong>Достигнут порог 5 ГБ.</strong> Проверьте расходы в Cloud.ru. Резервное копирование продолжится.
+    </p> : null}
+  </div>;
+}
+
 export function CloudBackupStatusView({ status, loading = false }: {
   status: CloudBackupStatus | null;
   loading?: boolean;
@@ -134,6 +156,7 @@ export function CloudBackupStatusView({ status, loading = false }: {
         ? "Проверка восстановления из облака не завершена. Проверьте доступ к облаку и повторите проверку восстановления на сервере."
         : "Проверка восстановления запланирована при следующей успешной отправке."}
     </p> : null}
+    {status ? <CloudStorageView usage={status.storage_usage} /> : null}
   </aside>;
 }
 
