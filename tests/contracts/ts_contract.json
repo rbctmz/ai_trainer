@@ -1,9 +1,9 @@
 {
   "meta": {
     "source": "web/lib/types.ts",
-    "source_sha256": "0ee5c32b5b024e1174f232be36618c48689da22cc1d736431c7ea15c80cc5718",
+    "source_sha256": "39a71d02b87f5bc74164f3b3a6b4a81a30e2f5b3e3d0f11af32da40a17552785",
     "registry": "tests/contracts/registry.json",
-    "registry_sha256": "42d66d112653f66e3121912ccc1ebc55d2e51758251cb3108ac227528539cb2e"
+    "registry_sha256": "78d11db0d425521483b1d31b9b5f70a7eb3787fd392bec76e4bf8c1e8224ec76"
   },
   "roots": [
     "ActivitiesResponse",
@@ -37554,6 +37554,23 @@
               "coach",
               "user"
             ],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "archived": {
+          "optional": false,
+          "spec": {
+            "kinds": [
+              "boolean"
+            ],
+            "literals": [],
             "widened": false,
             "items": null,
             "fields": null,
