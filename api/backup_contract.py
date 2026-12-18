@@ -19,6 +19,13 @@ class BackupCheckRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
 
+class CloudStorageUsage(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    bytes_used: int
+    measured_at: str
+    warning: bool
+
+
 class CloudBackupStatus(BaseModel):
     """Public cloud health; never expose repository paths, IDs or secrets."""
     model_config = ConfigDict(extra='forbid')
@@ -32,6 +39,7 @@ class CloudBackupStatus(BaseModel):
                          'cloud_auth_failed', 'cloud_network_failed', 'cloud_timeout',
                          'cloud_state_unwritable', 'cloud_local_backup_unavailable'] | None
     drill_warning: Literal['cloud_drill_due', 'cloud_drill_failed'] | None
+    storage_usage: CloudStorageUsage | None
 
 
 class BackupMutationResponse(BaseModel):

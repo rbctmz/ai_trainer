@@ -44,7 +44,8 @@ def test_cloud_get_never_opens_source_or_initializes_dependencies(tmp_path, monk
     if mode == 'lost_source':
         assert result.reason_code == 'cloud_local_backup_unavailable'
     assert set(response.json()) == {'state', 'reason_code', 'last_attempt_at', 'last_verified_at',
-                                    'last_covered_check_at', 'last_drill_at', 'drill_warning'}
+                                    'last_covered_check_at', 'last_drill_at', 'drill_warning', 'storage_usage'}
+    assert result.storage_usage is None
     assert str(tmp_path) not in response.text
     assert source.exists() == (mode == 'enabled') and not root.exists()
     assert before == {str(p): p.read_bytes() for p in tmp_path.rglob('*') if p.is_file()}

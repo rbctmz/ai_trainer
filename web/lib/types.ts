@@ -7,6 +7,12 @@ export interface BackupStatus {
   reason_code: "backup_busy" | "backup_timeout" | "backup_io_error" | "backup_integrity_failed" | "backup_identity_unknown" | "backup_state_unwritable" | "backup_retention_failed" | "backup_reset_pins_unknown" | null;
 }
 
+export interface CloudStorageUsage {
+  bytes_used: number;
+  measured_at: string;
+  warning: boolean;
+}
+
 export interface CloudBackupStatus {
   state: "disabled" | "unknown" | "ready" | "stale" | "degraded";
   last_attempt_at: string | null;
@@ -15,6 +21,7 @@ export interface CloudBackupStatus {
   last_drill_at: string | null;
   reason_code: "cloud_busy" | "cloud_config_invalid" | "cloud_identity_unknown" | "cloud_snapshot_invalid" | "cloud_credentials_unavailable" | "cloud_auth_failed" | "cloud_network_failed" | "cloud_timeout" | "cloud_state_unwritable" | "cloud_local_backup_unavailable" | null;
   drill_warning: "cloud_drill_due" | "cloud_drill_failed" | null;
+  storage_usage: CloudStorageUsage | null;
 }
 
 export interface OperationalState {
