@@ -759,10 +759,40 @@ export interface ThresholdDriftWarning {
   message: string;
 }
 
+export type ThresholdSource = "manual" | "profile" | "env" | "builtin_default" | null;
+
+export interface ThresholdValue {
+  value: number | null;
+  source: ThresholdSource;
+}
+
+export interface ThresholdContexts {
+  tss: ThresholdValue;
+  planning: ThresholdValue;
+}
+
+export interface EffectiveFtpThreshold extends ThresholdContexts {
+  manual_value: number | null;
+  manual_at: string | null;
+  profile_value: number | null;
+  profile_synced_at: string | null;
+  after_reset: ThresholdContexts;
+}
+
+export interface SetFtpThresholdRequest {
+  value: number;
+}
+
+export interface EffectiveThresholds {
+  ftp: EffectiveFtpThreshold;
+  lthr: ThresholdContexts;
+}
+
 export interface AthleteProfileResponse {
   has_data: boolean;
   profile: AthleteProfile | null;
   warnings: ThresholdDriftWarning[];
+  effective_thresholds: EffectiveThresholds;
 }
 
 // --- Sync ---

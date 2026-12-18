@@ -33,19 +33,23 @@ def _pct_difference(first: float, second: float) -> float:
     return abs(first - second) / base * 100.0
 
 
-def detect_threshold_drift(database: Any) -> list[dict[str, Any]]:
+def detect_threshold_drift(database: Any, *, contexts: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Return drift warnings, or an empty list when there is nothing to warn about.
 
-    A warning is emitted only when all of the following hold: an athlete
-    profile exists with a positive FTP, at least one activity within the last
-    30 days was scored with a positive `tss_ftp_used`, and the two values
-    differ by at least `DRIFT_THRESHOLD_PCT` percent. The check is read-only
-    and deterministic: no network, no plan data.
+    #887 D15: the comparison source is the *effective* current FTP (manual
+    layer included, manual without an imported snapshot counts), but the
+    historical filter is unchanged — every source that feeds TSS math
+    (manual, profile, env, builtin default) participates, at least one
+    activity within the last 30 days was scored with a positive
+    `tss_ftp_used` (the last usable one wins), and the values differ by at
+    least `DRIFT_THRESHOLD_PCT` percent. The check is read-only and
+    deterministic: no network, no plan data.
     """
-    profile = database.get_athlete_profile()
-    if not profile:
-        return []
-    profile_ftp = _to_float(profile.get("ftp"))
+    from data.data_processor import resolve_threshold_contexts
+
+    if contexts is None:
+        contexts = resolve_threshold_contexts(database, "ftp")
+    profile_ftp = _to_float(contexts["tss_value"])
     if profile_ftp is None:
         return []
 
@@ -67,6 +71,12 @@ def detect_threshold_drift(database: Any) -> list[dict[str, Any]]:
     if pct < DRIFT_THRESHOLD_PCT:
         return []
 
+    source_label = {
+        "manual": "Ручной FTP",
+        "profile": "FTP источника",
+        "env": "FTP из окружения",
+        "builtin_default": "Встроенный FTP",
+    }.get(contexts["tss_source"], "FTP источника")
     return [
         {
             "kind": "ftp_drift",
@@ -74,8 +84,8 @@ def detect_threshold_drift(database: Any) -> list[dict[str, Any]]:
             "used_value": round(used_value, 1),
             "pct": round(pct, 1),
             "message": (
-                f"FTP источника {round(profile_ftp)} Вт, а тренировки/TSS считались "
-                f"по {round(used_value)} Вт (+{round(pct)}%) — проверьте синк профиля"
+                f"{source_label} {round(profile_ftp)} Вт, а тренировки/TSS считались "
+                f"по {round(used_value)} Вт (+{round(pct)}%) — проверьте пороги в настройках"
             ),
         }
     ]

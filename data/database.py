@@ -124,6 +124,7 @@ class Database:
         'tss': 'REAL',
         'tss_ftp_used': 'REAL',
         'tss_pace_used': 'REAL',
+        'started_at_proven': 'INTEGER',
     }
 
     _TRAINING_STATUS_COLUMN_ORDER = [
@@ -1057,7 +1058,9 @@ class Database:
         """
         from data.data_processor import (
             ActivityProcessor,
-            resolve_athlete_tss_profile,
+            parse_utc_instant,
+            resolve_activity_proven_instant,
+            resolve_auto_threshold,
             resolve_ftp_for_activity,
         )
 
@@ -1077,12 +1080,62 @@ class Database:
         ftp_history = profile_store.ftp_history()
         ftp_timeline = profile_store.ftp_timeline()
 
-        ftp, lthr, swim_css = resolve_athlete_tss_profile(self)
+        # #887 D7: the repair fallback base excludes the manual layer.
+        # resolve_athlete_tss_profile is manual-aware since M1; using it here
+        # would backfill today's manual FTP into historical rows on reopen.
+        profile_snapshot = profile_store.get() or {}
+        ftp = resolve_auto_threshold(self, "ftp", profile=profile_snapshot)["value"]
+        lthr = profile_snapshot.get("lthr") or Settings.USER_LTHR
+        swim_css = profile_snapshot.get("swim_threshold_pace_seconds_per_100m")
+
+        # #887: fetch the manual journal once for the whole repair pass
+        # (per-row facade reads would open a connection per activity).
+        manual_events = []
+        for event in ThresholdOverrideStore(conn).history("ftp", "bike"):
+            effective = parse_utc_instant(event["effective_at"])
+            if effective is not None and effective == effective:
+                manual_events.append((effective, event))
+
+        def manual_at(instant):
+            active = None
+            for effective, event in manual_events:
+                if effective > instant:
+                    continue
+                active = (
+                    float(event["value"]) if event["action"] == "set" else None
+                )
+            return active
+
+        # #887 R2 остаток: pairs written by pre-provenance code may carry
+        # ftp_verified=1 from an invented midnight. Re-derive the flag (and
+        # ftp_on_date) for existing pairs during this same repair pass so
+        # the first read after upgrade is already correct — no re-sync.
+        existing_pairs = {}
+        try:
+            for pair_row in conn.execute(
+                "SELECT activity_id, ftp_on_date, ftp_verified "
+                "FROM bike_hr_quality_pairs"
+            ):
+                if pair_row[0] is not None:
+                    existing_pairs[str(pair_row[0])] = (pair_row[1], pair_row[2])
+        except sqlite3.OperationalError:
+            existing_pairs = {}
 
         for row in rows:
             activity = dict(row)
             row_ftp = ftp
-            if ftp_history:
+            proven_instant = resolve_activity_proven_instant(
+                activity.get("started_at_utc"),
+                activity.get("started_at_proven"),
+            )
+            manual_value = (
+                manual_at(proven_instant) if proven_instant is not None else None
+            )
+            dated_ftp = None
+            dated_verified = False
+            if manual_value is not None:
+                row_ftp = manual_value
+            elif ftp_history:
                 try:
                     activity_date = datetime.strptime(
                         str(activity.get("date"))[:10], "%Y-%m-%d"
@@ -1090,19 +1143,45 @@ class Database:
                 except (TypeError, ValueError):
                     activity_date = None
                 if activity_date is not None:
-                    row_ftp, _ftp_verified = resolve_ftp_for_activity(
+                    dated_ftp, dated_verified = resolve_ftp_for_activity(
                         ftp_history,
                         ftp_timeline,
                         activity_date,
-                        activity_started_at_utc=activity.get("started_at_utc"),
+                        activity_started_at_utc=proven_instant,
                     )
-                    row_ftp = row_ftp or ftp
+                    row_ftp = dated_ftp or ftp
             resolved = ActivityProcessor.resolve_tss(
                 activity,
                 ftp=row_ftp,
                 lthr=lthr,
                 swim_threshold_pace_seconds_per_100m=swim_css,
             )
+            # Pair provenance maintenance (independent of the TSS update
+            # below): only existing pairs, only when the derivation moved.
+            activity_id = activity.get("activity_id")
+            pair_key = str(activity_id) if activity_id is not None else None
+            if pair_key is not None and pair_key in existing_pairs:
+                if manual_value is not None:
+                    expected_ftp, expected_verified = manual_value, 1
+                else:
+                    expected_ftp = dated_ftp
+                    expected_verified = 1 if dated_verified else 0
+                stored_ftp, stored_verified = existing_pairs[pair_key]
+                if not (
+                    self._numeric_equal(stored_ftp, expected_ftp)
+                    and int(stored_verified or 0) == expected_verified
+                ):
+                    cursor.execute(
+                        "UPDATE bike_hr_quality_pairs "
+                        "SET ftp_on_date = ?, ftp_verified = ? "
+                        "WHERE activity_id = ?",
+                        (
+                            self.clean_value(expected_ftp),
+                            expected_verified,
+                            pair_key,
+                        ),
+                    )
+                    existing_pairs[pair_key] = (expected_ftp, expected_verified)
             needs_update = (
                 not self._numeric_equal(activity.get('tss'), resolved['tss'])
                 or activity.get('tss_method') != resolved['tss_method']
@@ -2071,6 +2150,8 @@ class Database:
         outcome=None,
         revisit_at=None,
         revisit_reason=None,
+        *,
+        transaction: sqlite3.Connection | None = None,
     ):
         """Сохраняет решение коуча для audit trail (Agent Log v2, issue #501).
 
@@ -2079,7 +2160,8 @@ class Database:
         ``None`` означает «не зафиксировано» (legacy-строка). Метод
         идемпотентен по ``decision_event_id``: повторная запись события
         (replay/retry) возвращает уже существующую строку, не создавая
-        дубль логического решения.
+        дубль логического решения. При передаче transaction вызывающий
+        код владеет BEGIN IMMEDIATE, commit/rollback и границей бэкапа.
         """
         from models.coach_decisions import (
             DECISION_OUTCOMES,
@@ -2117,7 +2199,9 @@ class Database:
         gate_reason_codes = [str(code) for code in gate.get("reason_codes") or []]
 
         decision_event_id = self.clean_value(decision_event_id)
-        conn = self._connect()
+        if transaction is not None and not transaction.in_transaction:
+            raise ValueError("An active write transaction is required")
+        conn = self._connect() if transaction is None else transaction
         cursor = conn.cursor()
         if decision_event_id:
             # Claim the single SQLite writer before checking the event key.
@@ -2125,7 +2209,8 @@ class Database:
             # "missing" and then insert duplicate logical decisions (#501).
             # BEGIN IMMEDIATE preserves legacy duplicate rows while making all
             # new writes through this boundary atomic.
-            cursor.execute("BEGIN IMMEDIATE")
+            if transaction is None:
+                cursor.execute("BEGIN IMMEDIATE")
             cursor.execute(
                 '''
                 SELECT id
@@ -2152,8 +2237,9 @@ class Database:
                     (existing[0],),
                 )
                 row = cursor.fetchone()
-                conn.commit()
-                conn.close()
+                if transaction is None:
+                    conn.commit()
+                    conn.close()
                 return self._deserialize_coach_decision_row(row)
         cursor.execute(
             '''
@@ -2204,8 +2290,9 @@ class Database:
             (decision_id,),
         )
         row = cursor.fetchone()
-        conn.commit()
-        conn.close()
+        if transaction is None:
+            conn.commit()
+            conn.close()
         return self._deserialize_coach_decision_row(row)
 
     def get_coach_decisions(self, days=30, limit=100):
@@ -6004,15 +6091,16 @@ class Database:
         """Active manual value as {'value', 'effective_at'}, or None."""
         conn = self._connect()
         try:
-            event = ThresholdOverrideStore(conn).current(field, discipline)
-            if event is None or event["action"] != "set":
-                return None
-            return {
-                "value": float(event["value"]),
-                "effective_at": event["effective_at"],
-            }
+            return self._get_manual_threshold_state(conn, field, discipline)
         finally:
             conn.close()
+
+    def _get_manual_threshold_state(self, conn, field, discipline):
+        """Read the active override within the caller's transaction."""
+        event = ThresholdOverrideStore(conn).current(field, discipline)
+        if event is None or event["action"] != "set":
+            return None
+        return {"value": float(event["value"]), "effective_at": event["effective_at"]}
 
     def get_manual_threshold_at(self, field, discipline, instant):
         """Manual value in force at an instant, or None when inactive."""

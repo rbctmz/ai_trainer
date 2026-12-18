@@ -31,9 +31,6 @@ export function BackupsSection() {
       >
         Резервные копии
       </h2>
-      <p className="mt-1 text-sm text-ink-soft">
-        Локальная и облачная копии: время снимков, проверок и восстановления. Повтор проверки: если данные изменились с последней копии — создаёт свежую копию, затем очищает старые по политике хранения.
-      </p>
       <div className="mt-3">
         <BackupStatusView
           status={local}

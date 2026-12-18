@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import logging
+import re
 from typing import Any, Callable
 
 from config.settings import Settings
@@ -237,6 +238,14 @@ def _normalize_intervals(row: dict[str, Any]) -> ProviderActivity:
         "activity_id": canonical_activity_id,
         "date": date,
         "started_at_utc": start_utc,
+        # #887: write-time provenance — 1 only when the raw UTC field
+        # actually carries a time component.
+        "started_at_proven": (
+            1
+            if start_utc
+            and re.match(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:", start_utc)
+            else 0
+        ),
         "sport": sport,
         "duration_minutes": duration_minutes,
         "moving_duration_minutes": moving_duration_minutes,

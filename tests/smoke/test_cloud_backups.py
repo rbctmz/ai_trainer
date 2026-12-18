@@ -487,6 +487,113 @@ def test_timeout_kills_process_group_cleans_its_work_and_persists_failure(tmp_pa
     assert state['pending'] is False and state['reason_code'] == 'cloud_timeout'
 
 
+def simulate_mac_sleep(monkeypatch):
+    """Advance the Darwin continuous clock without advancing Python's uptime."""
+    import sys
+    import time
+    from types import SimpleNamespace
+
+    cloud = module()
+    elapsed = [120000.0]
+    monkeypatch.setattr(cloud, 'sys', SimpleNamespace(platform='darwin', executable=sys.executable))
+    monkeypatch.setattr(cloud, 'time', SimpleNamespace(
+        monotonic=time.monotonic, CLOCK_MONOTONIC=42,
+        clock_gettime=lambda clock: elapsed[0] if clock == 42 else pytest.fail('wrong clock')))
+    return elapsed
+
+
+@pytest.mark.parametrize('sleep_seconds', [30, 4236])
+def test_watchdog_rechecks_budget_after_mac_sleep(tmp_path, monkeypatch, sleep_seconds):
+    import subprocess
+    from contextlib import nullcontext
+
+    cloud = module()
+    config, _, source, root = fixture_config(tmp_path)
+    elapsed = simulate_mac_sleep(monkeypatch)
+    waits, killed = [], []
+
+    class Worker:
+        pid = 12345
+        args = ['worker']
+        returncode = 0
+
+        def communicate(self, timeout=None):
+            waits.append(timeout)
+            if timeout is None:
+                return '', None
+            if len(waits) == 1:
+                elapsed[0] += sleep_seconds
+                raise subprocess.TimeoutExpired('worker', timeout)
+            return '{"state":"ready"}', None
+
+    monkeypatch.setattr(cloud.subprocess, 'Popen', lambda *a, **k: nullcontext(Worker()))
+    monkeypatch.setattr(cloud.os, 'killpg', lambda pid, sig: killed.append(pid))
+    result = cloud.run_cloud_backup(config)
+    if sleep_seconds < 600:
+        assert result['state'] == 'ready' and not killed
+    else:
+        assert result['reason_code'] == 'cloud_timeout' and killed == [Worker.pid]
+        assert waits[-1] is None
+    assert 0 < waits[0] <= 1
+    assert not list(config.parent.glob('attempt-*'))
+
+
+def test_sleep_during_readback_cannot_publish_late_success(tmp_path, monkeypatch):
+    cloud = module()
+    config, _, source, root = fixture_config(tmp_path)
+    fake = FakeTransport(tmp_path / 'remote')
+    first = run(config, source, root, fake)
+    assert first['state'] == 'ready'
+    restore = fake.restore
+    with monkeypatch.context() as patch:
+        elapsed = simulate_mac_sleep(patch)
+
+        def wake_after_restore(*args):
+            restore(*args)
+            elapsed[0] += 4236
+
+        patch.setattr(fake, 'restore', wake_after_restore)
+        result = run(config, source, root, fake)
+    assert result['reason_code'] == 'cloud_timeout'
+    receipt = json.loads(cloud.load_config(config).state_path.read_text())
+    assert not receipt['pending'] and receipt['reason_code'] == 'cloud_timeout'
+    assert receipt['last_verified_at'] == first['last_verified_at']
+    assert receipt['last_covered_check_at'] == first['last_covered_check_at']
+    assert run(config, source, root, fake)['state'] == 'ready'
+    assert fake.calls.count('backup') == 1
+
+
+def test_watchdog_preserves_upload_if_mac_sleeps_during_retention(tmp_path, monkeypatch):
+    import subprocess
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    cloud = module()
+    config, _, source, root = fixture_config(tmp_path)
+    fake = FakeTransport(tmp_path / 'remote')
+    assert run(config, source, root, fake)['state'] == 'ready'
+    receipt = cloud.load_config(config).state_path
+    committed = json.loads(receipt.read_text())
+    elapsed = simulate_mac_sleep(monkeypatch)
+
+    def communicate(timeout=None):
+        if timeout is None:
+            return '', None
+        # Upload and readback completed under the lock before the optional cleanup.
+        completed = cloud._now().isoformat()
+        committed.update(last_attempt_at=completed, last_verified_at=completed)
+        receipt.write_text(json.dumps(committed))
+        elapsed[0] += 4236
+        raise subprocess.TimeoutExpired('worker', timeout)
+
+    worker = SimpleNamespace(communicate=communicate, args=['worker'], pid=12345)
+    monkeypatch.setattr(cloud, '_selection', lambda: selection(source, root))
+    monkeypatch.setattr(cloud.subprocess, 'Popen', lambda *a, **k: nullcontext(worker))
+    monkeypatch.setattr(cloud.os, 'killpg', lambda *a: None)
+    assert cloud.run_cloud_backup(config)['state'] == 'ready'
+    assert json.loads(receipt.read_text()) == committed
+
+
 def test_stage_timeout_has_no_network_and_keeps_source(tmp_path, monkeypatch):
     import subprocess
     cloud = module()
@@ -595,3 +702,22 @@ def test_status_rejects_foreign_or_corrupt_local_manifest_metadata(tmp_path, cha
     manifest.update(change)
     path.write_text(json.dumps(manifest))
     assert cloud.read_cloud_status(config, selection=selection(source, root))['state'] != 'ready'
+
+
+@pytest.mark.parametrize('budget', [0, 20])
+def test_scheduled_upload_spends_only_remaining_time_on_retention(tmp_path, monkeypatch, budget):
+    cloud = module()
+    config, _, source, root = fixture_config(tmp_path)
+    fake = FakeTransport(tmp_path / 'fake-remote')
+    cloud.snapshots._run(source, root)
+    with sqlite3.connect(source) as conn:
+        conn.execute('UPDATE activities SET duration_minutes=52')
+    conn.close()
+    monkeypatch.setattr(cloud.snapshots, '_retain', lambda *a, **k: ({}, 'backup_retention_failed'))
+    monkeypatch.setattr(cloud.snapshots, 'check_snapshot', lambda s, r, _: cloud.snapshots._run(s, r))
+    result = run(config, source, root, fake, maintenance_deadline=cloud._attempt_clock() + budget)
+    assert result['state'] == 'ready' and fake.calls.count('backup') == 1
+    local = cloud.snapshots.read_snapshot_status(source, root)
+    assert local['last_checked_at'] == result['last_covered_check_at']
+    assert local['reason_code'] == (None if budget else 'backup_retention_failed')
+    assert len(list(root.glob('*/snapshots/*/snapshot.db'))) == (1 if budget else 2)

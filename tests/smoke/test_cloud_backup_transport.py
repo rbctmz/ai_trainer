@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import time
 
 import pytest
 
@@ -57,7 +56,7 @@ def test_transport_scrubs_inherited_secrets_and_never_passes_password_in_args(tm
         calls.append((args, kwargs))
         return subprocess.CompletedProcess(args, 0, 'restic 0.19.1 synthetic', '')
     monkeypatch.setattr(transport.subprocess, 'run', fake_run)
-    adapter = transport.ResticTransport(cloud.load_config(config), tmp_path, time.monotonic() + 5)
+    adapter = transport.ResticTransport(cloud.load_config(config), tmp_path, cloud._attempt_clock() + 5)
     args, options = calls[0]
     assert 'synthetic-password' not in str(args)
     assert options['env']['RESTIC_PASSWORD'] == 'synthetic-password'
@@ -74,7 +73,7 @@ def test_restic_failures_do_not_include_output_or_secret(tmp_path, monkeypatch, 
     monkeypatch.setattr(transport, '_credentials', lambda *_a: ('synthetic-key', 'synthetic-secret', 'synthetic-password'))
     monkeypatch.setattr(transport.subprocess, 'run', lambda args, **_kw: subprocess.CompletedProcess(args, code, 'CANARY secret/path', 'CANARY secret/path'))
     with pytest.raises(cloud.CloudError) as caught:
-        transport.ResticTransport(cloud.load_config(config), tmp_path, time.monotonic() + 5)
+        transport.ResticTransport(cloud.load_config(config), tmp_path, cloud._attempt_clock() + 5)
     assert str(caught.value) == reason and 'CANARY' not in str(caught.value)
 
 

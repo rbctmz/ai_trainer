@@ -20,6 +20,7 @@ import pandas as pd
 
 from api.readiness_snapshot import build_readiness_snapshot
 from data.database import Database
+from data.data_processor import resolve_threshold_contexts
 from services.planning_cycles import current_plan_snapshot, actionable, checkpoint_history
 from data.planning_cycles import PlanningCycleStore
 from services.planning_cycle_build import capture_lifecycle, scoped_constraints, bound_prescriptions
@@ -1420,6 +1421,11 @@ def _capture_plan_build_inputs(
     known_owners = {row["cycle_id"] for row in constraint_rows
                     if row.get("cycle_id") and PlanningCycleStore(conn).cycle(row["cycle_id"])} if lifecycle else set()
     activities = db._get_activities(conn, cutoff)
+    # #887: started_at_proven is write-time provenance metadata, not a build
+    # calculation input — excluding it keeps build-input digests (and hence
+    # pending-preview validity) stable across the additive column.
+    if "started_at_proven" in activities.columns:
+        activities = activities.drop(columns=["started_at_proven"])
     # SQL/pandas missing values are absent evidence. Infinity is not missing
     # and canonical serialization rejects it instead of publishing a bad plan.
     frame = activities.astype(object).where(pd.notna(activities), None)
@@ -1430,6 +1436,17 @@ def _capture_plan_build_inputs(
         "constraints": scoped_constraints(constraint_rows, lifecycle["target_cycle_id"], known_owners) if lifecycle else constraint_rows,
         "settings": settings,
     }
+    # Freeze the FTP source and value in the same transaction as the profile.
+    ftp_context = resolve_threshold_contexts(
+        db, "ftp", profile=sources["athlete_profile"],
+        manual_state=db._get_manual_threshold_state(conn, "ftp", "bike"),
+    )
+    # The profile is already part of legacy digests. Only an active override
+    # adds a dependency, even if its value equals the imported FTP.
+    if ftp_context["planning_source"] == "manual":
+        sources["planning_ftp"] = {
+            "value": ftp_context["planning_value"], "source": ftp_context["planning_source"],
+        }
     if lifecycle:
         sources["constraint_ownership"] = constraint_rows
         if include_entry:
@@ -1750,7 +1767,7 @@ def _calculate_plan_build(snapshot: BuildInputSnapshot) -> PreparedPlanBuild:
     # same athlete zones the builder receives below. A blind projection counted
     # 300 minutes for a 5-hour Taper week whose persisted sessions were 310.
     build_zone_snapshot = {
-        "ftp": athlete_profile.get("ftp"),
+        "ftp": inputs.get("planning_ftp", {}).get("value", athlete_profile.get("ftp")),
         "lthr": athlete_profile.get("lthr"),
         # The profile API/storage name pins the canonical unit. The workout
         # catalog's established input key is shorter but means the same
@@ -1758,6 +1775,9 @@ def _calculate_plan_build(snapshot: BuildInputSnapshot) -> PreparedPlanBuild:
         "threshold_pace": athlete_profile.get("threshold_pace_seconds_per_km"),
         "css": athlete_profile.get("swim_threshold_pace_seconds_per_100m"),
     }
+
+    if inputs.get("planning_ftp", {}).get("source") == "manual":
+        build_zone_snapshot["zone_snapshot_sources"] = {"ftp": "manual.ftp"}
 
     daily_plan, weekly_summary = expand_weekly_to_daily_triathlon(
         weekly_tss_plan,

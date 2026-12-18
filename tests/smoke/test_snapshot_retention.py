@@ -412,3 +412,125 @@ def test_retired_history_without_status_never_grants_pin_cleanup(tmp_path):
     assert result['reason_code'] == 'backup_reset_pins_unknown'
     assert state(root)['reset_pins_unknown'] is True
     assert (retired / 'snapshot.db').exists()
+
+
+def _pending_history(tmp_path, monkeypatch):
+    source, root = source_store(tmp_path), tmp_path / 'copies'
+    with monkeypatch.context() as patch:
+        patch.setattr(core, '_retain', lambda *args, **kw: ({}, 'backup_retention_failed'))
+        for index in range(3):
+            clock(patch, BASE + timedelta(minutes=index))
+            change(source, index + 10)
+            core._run(source, root)
+    assert len(copies(root)) == 3
+    return source, root
+
+
+@pytest.mark.parametrize('mutation', ['manifest', 'database', 'receipt', 'new_pin', 'new_item'])
+def test_changed_during_slow_scan_never_grants_deletion(tmp_path, monkeypatch, mutation):
+    source, root = _pending_history(tmp_path, monkeypatch)
+    folder = namespace(root)
+    original = copies(root)
+    old = state(root)
+    target = folder / 'snapshots' / min(original, key=lambda key: original[key]['created_at_utc'])
+    native = core._verify_item
+    seen = []
+
+    def competing_change(item, *args, **kwargs):
+        result = native(item, *args, **kwargs)
+        seen.append(item)
+        if len(seen) == 3:
+            # Even during a long scan another caller can acquire the namespace.
+            import time
+            with core.namespace_lock(folder, deadline=time.monotonic() + .2):
+                if mutation == 'manifest':
+                    with (target / 'manifest.json').open('a') as f:
+                        f.write(' ')
+                elif mutation == 'database':
+                    (target / 'snapshot.db').write_bytes(b'damaged')
+                elif mutation == 'new_item':
+                    (folder / 'snapshots' / ('f' * 32)).mkdir()
+                else:
+                    if mutation == 'new_pin':
+                        old['reset_pins'][target.name] = (core._now() + timedelta(days=14)).isoformat()
+                    else:
+                        old['last_checked_at'] = core._now().isoformat()
+                    core._write_json(folder / 'status.json', old, replace=True)
+        return result
+
+    monkeypatch.setattr(core, '_verify_item', competing_change)
+    core._maintain(source, root)
+    assert len(seen) == 3
+    assert state(root) == old
+    assert copies(root) == original
+
+
+@pytest.mark.parametrize('damage', ['corrupt', 'unknown_pins', 'nonempty_wal', 'wrong_latest'])
+def test_maintenance_refuses_uncertain_history(tmp_path, monkeypatch, damage):
+    source, root = _pending_history(tmp_path, monkeypatch)
+    folder = namespace(root)
+    before = copies(root)
+    old = state(root)
+    first = folder / 'snapshots' / min(before, key=lambda key: before[key]['created_at_utc'])
+    if damage == 'corrupt':
+        (first / 'snapshot.db').write_bytes(b'bad')
+    elif damage == 'unknown_pins':
+        old['reset_pins_unknown'] = True
+    elif damage == 'wrong_latest':
+        old['last_snapshot_at'] = BASE.isoformat()
+    else:
+        (first / 'snapshot.db-wal').write_bytes(b'unexpected journal')
+    core._write_json(folder / 'status.json', old, replace=True)
+    core.retry_retention(source, root, timeout=5)
+    assert state(root) == old and copies(root) == before
+
+
+@pytest.mark.parametrize('shutdown', [False, True])
+def test_maintenance_timeout_then_restart_keeps_pin_and_manual(tmp_path, monkeypatch, shutdown):
+    source, root = _pending_history(tmp_path, monkeypatch)
+    manual = root / 'manual.db'
+    manual.write_bytes(b'untouched')
+    before = copies(root)
+    old = state(root)
+    pinned = min(before, key=lambda key: before[key]['created_at_utc'])
+    old['reset_pins'][pinned] = (core._now() + timedelta(days=1)).isoformat()
+    core._write_json(namespace(root) / 'status.json', old, replace=True)
+    with core.namespace_lock(namespace(root)):
+        if shutdown:
+            checks = iter((False, True))
+            core.retry_retention(source, root, timeout=5, stopping=lambda: next(checks))
+            assert list(checks) == []
+        else:
+            core.retry_retention(source, root, timeout=.2)
+    assert state(root) == old and copies(root) == before
+    core.retry_retention(source, root, timeout=5)
+    assert state(root) == {**old, 'reason_code': None}
+    assert set(copies(root)) == {pinned, old['last_snapshot_id']}
+    assert manual.read_bytes() == b'untouched'
+
+
+def test_slow_catalog_recovery_preserves_daily_weekly_union(tmp_path, monkeypatch):
+    """Build a backlog of distinct generations with inline cleanup out of time."""
+    import time
+
+    source, root = source_store(tmp_path), tmp_path / 'copies'
+    daily, weekly = {}, {}
+    with monkeypatch.context() as patch:
+        # Seed the catalog without looking for duplicate generations on every insert.
+        patch.setattr(core, '_latest', lambda *args: (None, None))
+        patch.setattr(core, 'INLINE_RETENTION_SECONDS', 0)
+        for index in range(471):
+            instant = datetime(2026, 11, 15, tzinfo=timezone.utc) + timedelta(minutes=100 * index)
+            clock(patch, instant)
+            change(source, index + 10)
+            status = core._run(source, root, deadline=time.monotonic() + 10)
+            assert status['reason_code'] == 'backup_retention_failed'
+            daily[instant.date()] = weekly[instant.isocalendar()[:2]] = status['last_snapshot_id']
+    assert len(copies(root)) == 471
+    expected = {*list(daily.values())[-14:], *list(weekly.values())[-8:]}
+    assert len(expected) == 17
+    core.retry_retention(source, root, timeout=60)
+    assert set(copies(root)) == expected
+    assert state(root)['reason_code'] is None
+    assert state(root)['last_checked_at'] == status['last_checked_at']
+    assert not list((namespace(root) / 'snapshots').glob('.retired-*'))

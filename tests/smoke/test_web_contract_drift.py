@@ -268,9 +268,22 @@ def _cases():
 
 
 @pytest.mark.parametrize(("path", "interface", "scenario"), _cases())
-def test_endpoint_scenario(path: str, interface: str, scenario: dict, network_guard, app_override) -> None:
+def test_endpoint_scenario(path: str, interface: str, scenario: dict, network_guard, app_override, monkeypatch) -> None:
     method = REGISTRY["endpoints"][path].get("method", "GET")
-    if method != "GET":
+    threshold_fixture = scenario.get("threshold_fixture")
+    if threshold_fixture:
+        from config.settings import Settings
+
+        assert threshold_fixture in {"env", "builtin", "profile"}
+        monkeypatch.setattr(Settings, "USER_FTP", 220 if threshold_fixture == "env" else 250)
+        monkeypatch.setattr(Settings, "USER_FTP_EXPLICIT", threshold_fixture == "env")
+        db = _build_state(scenario["state"], suffix=f"-{threshold_fixture}-{uuid4()}")
+        if threshold_fixture == "profile":
+            db.save_athlete_profile({"ftp": 245, "source": "intervals_icu"})
+        manual_value = 250 if method == "PUT" else 255
+        db.record_manual_threshold("ftp", "bike", manual_value)
+        client = TestClient(app)
+    elif method != "GET":
         # A contract write must not turn the cached "empty" read fixture into a plan.
         db = _build_state(scenario["state"], suffix=f"-{interface}-{uuid4()}")
         client = TestClient(app)
@@ -320,6 +333,17 @@ def test_endpoint_scenario(path: str, interface: str, scenario: dict, network_gu
     )
 
     payload = response.json()
+    if path == "/api/settings/thresholds/ftp":
+        assert payload["manual_value"] == 255
+        assert payload["tss"] == payload["planning"] == {"value": 255, "source": "manual"}
+    elif path == "/api/settings/thresholds/ftp/reset":
+        assert payload["manual_value"] is None
+        if threshold_fixture:
+            assert {"tss": payload["tss"], "planning": payload["planning"]} == scenario["after_reset"]
+    elif threshold_fixture:
+        ftp = payload["effective_thresholds"]["ftp"]
+        assert ftp["tss"] == ftp["planning"] == {"value": 255, "source": "manual"}
+        assert ftp["after_reset"] == scenario["after_reset"]
     spec = ARTIFACT["types"][interface]
     violations = validate(payload, spec, ARTIFACT["types"])
     assert not violations, f"{method} {url}: дрейф контракта\n" + "\n".join(violations)

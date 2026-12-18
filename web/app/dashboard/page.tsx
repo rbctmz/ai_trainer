@@ -33,9 +33,9 @@ export default function DashboardPage() {
 
   return (
     <main className="space-y-5">
-      <header className="flex items-center justify-between gap-3">
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold text-ink">Обзор</h1>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           {data?.summary ? (
             <span className="text-sm text-ink-faint">{data.summary.today.date}</span>
           ) : null}
@@ -75,6 +75,7 @@ export default function DashboardPage() {
       ) : null}
 
       {data && !data.has_data ? <Onboarding /> : null}
+      {data && !data.has_data ? <AthleteProfileCard /> : null}
 
       {data?.summary ? (
         <>
