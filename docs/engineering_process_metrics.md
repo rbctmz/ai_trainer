@@ -1657,3 +1657,34 @@ reported no findings. After the readiness automation failed to start, the
 [manual refresh](https://github.com/rbctmz/ai_trainer/actions/runs/50024229720)
 confirmed readiness. No P0, P1 or blocking P2 remained. No escaped defect was
 observed through the post-merge check. Observation remains open.
+
+## Class A Post-Merge Record — PR #914 / issue #899 (2026-12-18)
+
+[PR #914](https://github.com/rbctmz/ai_trainer/pull/914) merged as `cf254f6`
+at 13:03:54 UTC after 1h 31m 59s. [Issue #899](https://github.com/rbctmz/ai_trainer/issues/899)
+closed at 13:03:55 UTC after 3d 18h 17m 35s. Active work and agent wait times
+were not captured.
+
+**Observed** — the implementation existed only in an unpushed local Codex
+branch. The published PR integrated that branch and its pending contract/test
+changes, merged `main` at `5f72a62`, and regenerated
+`tests/contracts/ts_contract.json` after a merge conflict.
+
+Local targeted checks passed: 142 swim/lifecycle smoke tests, 118 contract
+tests, 21 swim/Coach/reparse E2E tests, plus Ruff, web lint, web build,
+`contract:extract -- --check` and `contract:inventory`. The full local
+contributor-safe suite was stopped before completion; CI supplied the full
+result. [PR CI](https://github.com/rbctmz/ai_trainer/actions/runs/50286417300)
+and [main CI](https://github.com/rbctmz/ai_trainer/actions/runs/50301024751)
+each passed on attempt 1 with 5021 passed, 21 skipped and 243 deselected in
+the contributor-safe job, and 219 Playwright tests. The merge tree equals the
+reviewed head `6bbd8c2`.
+
+One [native Codex review round](https://github.com/rbctmz/ai_trainer/pull/914#issuecomment-7839696550)
+on `6bbd8c2` reported no findings and left zero open threads (budget 1/2).
+The automatic readiness trigger failed to start after owner acceptance; the
+[manual readiness recompute](https://github.com/rbctmz/ai_trainer/actions/runs/50300932078)
+confirmed `status: review accepted` and added `status: ready to merge` before
+the merge. No P0, P1, blocking P2 or follow-up P2 remained. No test-job
+reruns or flakes occurred. No escaped defect was observed through the
+post-merge check. Observation remains open.

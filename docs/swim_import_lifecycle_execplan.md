@@ -82,3 +82,13 @@ Observed — для существующего документа отсутст
 Использовать существующую библиотеку, правила V2, имитатор нативных вызовов модели и выделенное хранилище. Новые маршруты lifecycle, reparse и reparse/confirm определены в спецификации. Обычный диалог сохраняет свой контракт.
 
 Первичная редакция от 2026-12-14 фиксирует план перед реализацией.
+
+
+## Post-merge outcome (2026-12-18)
+
+PR #914 merged as `cf254f6`; the merged tree equals the reviewed head
+`6bbd8c2`. Issue #899 closed as completed on the same merge. One native Codex
+review round on the merged head reported no findings and left no open threads.
+PR CI and main CI each passed 5021 contributor-safe tests and 219 Playwright
+tests; the merge and post-merge observation are recorded in
+`docs/engineering_process_metrics.md`.
