@@ -25,12 +25,12 @@ def payload(state, warning=None):
 
 
 @pytest.mark.parametrize('state,warning,strip_expected,card_expected', [
-    ('disabled', None, 'облачная выключена', 'Облачные резервные копии выключены.'),
+    ('disabled', None, None, 'Облачные резервные копии выключены.'),
     ('unknown', 'cloud_drill_due', 'Состояние облачной копии неизвестно', 'Состояние облачной копии неизвестно.'),
-    ('ready', None, 'облачная проверена', 'Облачная копия проверена.'),
-    ('stale', None, 'Облако устарело', 'Облачная копия устарела.'),
-    ('degraded', None, 'Облачную копию не удалось обновить', 'Облачную копию не удалось обновить.'),
-    ('ready', 'cloud_drill_due', 'Пора проверить восстановление из облака', 'Пора проверить восстановление из облака.'),
+    ('ready', None, None, 'Облачная копия проверена.'),
+    ('stale', None, None, 'Актуальность облачной копии пока не подтверждена.'),
+    ('degraded', None, 'Обновление облачной копии не подтверждено', 'Обновление облачной копии не подтверждено.'),
+    ('ready', 'cloud_drill_due', None, 'Проверка восстановления запланирована при следующей успешной отправке.'),
     ('ready', 'cloud_drill_failed', 'Проверка восстановления не завершена', 'Проверка восстановления из облака не завершена.'),
     ('error', None, 'Состояние облачной копии неизвестно', 'Состояние облачной копии неизвестно.'),
 ])
@@ -50,17 +50,25 @@ def test_cloud_status_is_read_only_and_separate(web_stack, state, warning, strip
     page.add_init_script(f"localStorage.setItem('theme', '{theme}');")
     try:
         # Рабочий экран: компактная строка, полных карточек нет.
-        page.goto(web_stack.web_base + '/today')
+        page.goto(web_stack.web_base + '/today', wait_until='networkidle')
         strip = page.get_by_test_id('backup-status-strip')
-        expect(strip).to_contain_text(strip_expected)
         expect(page.get_by_test_id('cloud-backup-status')).to_have_count(0)
         expect(page.get_by_test_id('backup-status')).to_have_count(0)
         # Полные сведения — только в Настройках.
-        strip.click()
+        if strip_expected is None:
+            expect(strip).to_have_count(0)
+            page.get_by_role('link', name='Настройки', exact=True).click()
+        else:
+            expect(strip).to_contain_text(strip_expected)
+            strip.click()
         banner = page.get_by_test_id('cloud-backup-status')
         expect(banner).to_be_visible()
         expect(banner).to_contain_text(card_expected)
         expect(page.get_by_test_id('backup-status')).to_contain_text('Резервная копия проверена.')
+        if state == 'stale':
+            expect(banner).to_contain_text('по расписанию')
+        if state == 'degraded':
+            expect(banner).to_contain_text('проверьте подключение к интернету')
         if state in {'ready', 'stale', 'degraded'}:
             for label in ('Локальные данные проверены:', 'Чтение из облака проверено:', 'Восстановление проверено:'):
                 expect(banner).to_contain_text(label)
