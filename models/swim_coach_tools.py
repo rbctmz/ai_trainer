@@ -297,6 +297,12 @@ class SwimCoachTools:
         return {name: description for name, (_, description) in TOOL_SPECS.items()}
 
     def execute_tool(self, tool_name: str, **kwargs: Any) -> dict[str, Any]:
+        if (
+            tool_name == "parse_swim_import"
+            and set(kwargs) == {"question"}
+            and isinstance(kwargs.get("question"), str)
+        ):
+            tool_name = "ask_swim_import_question"
         try:
             if tool_name not in TOOL_SPECS or (
                 self.propose_only and tool_name not in ("parse_swim_import", "ask_swim_import_question")
@@ -335,8 +341,12 @@ class SwimCoachTools:
                 ),
             }
         except drafts.SwimRoundQuestion as exc:
+            tail = " ".join(exc.tail.split())
+            if len(tail) > 140:
+                tail = tail[:139].rstrip() + "…"
             self.round_question = (
-                f"Последние {exc.meters} м плыть в каждом круге или один раз после всех кругов?"
+                f"В {exc.workout}, блок «{exc.block}», строка «{tail}»: "
+                "плыть в каждом круге или один раз после всех кругов?"
             )
             envelope = {"success": False, "error": exc.code}
         except (

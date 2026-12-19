@@ -41,8 +41,11 @@ class SwimImportError(ValueError):
 
 
 class SwimRoundQuestion(SwimImportError):
-    def __init__(self, meters: int):
+    def __init__(self, meters: int, *, workout: str, block: str, tail: str):
         self.meters = meters
+        self.workout = workout
+        self.block = block
+        self.tail = tail
         super().__init__("round_scope_unclear", 422)
 
 
@@ -427,7 +430,9 @@ def _parse_document(
         try:
             initial = reconcile_series(current["source_text"], initial, answer=series_answer)
         except RoundScopeUnclear as exc:
-            raise SwimRoundQuestion(exc.meters) from None
+            raise SwimRoundQuestion(
+                exc.meters, workout=exc.workout, block=exc.block, tail=exc.tail
+            ) from None
         except (SeriesMismatch, ValidationError):
             raise SwimImportError("series_mismatch", 422) from None
     content = initial.model_dump(mode="json", exclude={"exercise_references"})
