@@ -677,6 +677,22 @@ def test_series_week_resolves_only_one_open_boundary(tmp_path, explicit):
     assert prepare(db, draft)["document"] == draft["document"]
 
 
+def test_series_week_accepts_round_scope_answer_with_explanation(tmp_path):
+    from tests.smoke._swim_import_fixtures import meters
+
+    db = Database(str(tmp_path / "answer-explanation.sqlite"))
+    source = "## Неделя 9\n### ДЗ 1\n3 круга:\n- 50м\n- 100м купание"
+    command = _series_command([meters("x", 50), meters("y", 100)])
+    draft = store.parse(
+        db,
+        capture(db, source)["import_id"],
+        command,
+        actor="coach",
+        series_answer="Один раз после всех кругов. Это заминка.",
+    )
+    assert draft["summary"]["distance_meters"] == 250
+
+
 @pytest.mark.parametrize("pause", [True, False])
 def test_series_week_aligns_standalone_rest(tmp_path, pause):
     from tests.smoke._swim_import_fixtures import meters

@@ -30,8 +30,11 @@ class SeriesMismatch(ValueError):
 
 
 class RoundScopeUnclear(ValueError):
-    def __init__(self, meters: int):
+    def __init__(self, meters: int, *, workout: str, block: str, tail: str):
         self.meters = meters
+        self.workout = workout
+        self.block = block
+        self.tail = tail
         super().__init__("round scope unclear")
 
 
@@ -197,21 +200,35 @@ def _series(
 def _scope(text: str, rounds: int, meters: int) -> str | None:
     """Only explicit declarations about the tail count as evidence."""
     text = " ".join(text.lower().replace("ё", "е").split()).strip(" .!")
-    text = re.sub(r"\s*[,—–:-]\s*", " ", text)
-    for n, word in enumerate(_NUMBER_WORDS, 1):
-        text = re.sub(rf"\b{word}\b", str(n), text)
     prefix = (
         rf"(?:(?:последние |завершающее )?(?:купание )?"
         rf"{meters}\s*(?:м(?:етров)?|m) (?:купание |купания |заминка )?|купание )?"
         r"(?:плыть |плывем |делать )?"
     )
-    if re.fullmatch(prefix + r"(?:в каждом круге|в каждом кругу|после каждого круга|каждый круг)", text):
-        return "each"
-    if re.fullmatch(
-        prefix + rf"(?:только )?(?:один раз )?после (?:последнего круга|(?:всех )?(?:{rounds} )?кругов)(?: один раз)?",
-        text,
-    ):
-        return "after"
+
+    def match(candidate: str) -> str | None:
+        candidate = re.sub(r"\s*[,—–:-]\s*", " ", candidate)
+        for n, word in enumerate(_NUMBER_WORDS, 1):
+            candidate = re.sub(rf"\b{word}\b", str(n), candidate)
+        if re.fullmatch(prefix + r"(?:в каждом круге|в каждом кругу|после каждого круга|каждый круг)", candidate):
+            return "each"
+        if re.fullmatch(
+            prefix + rf"(?:только )?(?:один раз )?после (?:последнего круга|(?:всех )?(?:{rounds} )?кругов)(?: один раз)?",
+            candidate,
+        ):
+            return "after"
+        return None
+
+    direct = match(text)
+    if direct:
+        return direct
+    choices = {
+        choice
+        for part in re.split(r"[.!?;,]+", text)
+        if (choice := match(part.strip(" .!"))) is not None
+    }
+    if len(choices) == 1:
+        return choices.pop()
     return None
 
 
@@ -275,7 +292,10 @@ def _align_workout(workout: SwimWorkoutV2, rows: list[_Line], answer: str) -> bo
             used_answer = True
             scope = _scope(answer, count, meters)
         if not scope:
-            raise RoundScopeUnclear(meters)
+            label = _WORKOUT.match(rows[0].text).group(0).lstrip("#").strip(" :")
+            raise RoundScopeUnclear(
+                meters, workout=label, block=line.text.rstrip(":"), tail=tail.text
+            )
         end = len(aligned) - int(scope == "after")
         children = [step for row in aligned[index:end] for step in row]
         group = _group(outer, line, count, children)

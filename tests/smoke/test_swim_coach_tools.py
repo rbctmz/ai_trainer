@@ -464,3 +464,27 @@ def test_attempts_step_can_own_a_cue_about_its_repeats(tmp_path, already_copied)
     assert observed["instructions"].rstrip(".") == cue
     assert observed["quantity"] == quantity and observed["effort"] is None
     assert draft["summary"]["distance_meters"] is None
+
+
+def test_question_only_parse_call_is_treated_as_ask_question(tmp_path):
+    db = Database(str(tmp_path / "question-shaped-parse.sqlite"))
+    empty = capture(db)
+    tools = adapter(db, empty)
+    result = tools.execute_tool("parse_swim_import", question="Какая длина дорожки?")
+    assert result["success"]
+    assert tools.questions == ["Какая длина дорожки?"]
+    assert tools.calls[-1]["tool_name"] == "ask_swim_import_question"
+    assert drafts.get_draft(db, empty["import_id"]) == empty
+
+
+def test_round_scope_question_names_workout_block_and_line(tmp_path):
+    from tests.smoke._swim_import_fixtures import SERIES_WEEK, flat_series_week
+
+    db = Database(str(tmp_path / "round-question.sqlite"))
+    tools = adapter(db, capture(db, SERIES_WEEK))
+    result = tools.execute_tool("parse_swim_import", content=flat_series_week())
+    assert result["error"] == "swim_import_round_scope_unclear"
+    assert tools.round_question == (
+        "В ДЗ 1, блок «4 круга», строка «100 м купание»: "
+        "плыть в каждом круге или один раз после всех кругов?"
+    )
