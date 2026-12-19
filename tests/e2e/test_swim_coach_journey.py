@@ -3,6 +3,7 @@
 import json
 import re
 import urllib.request
+from uuid import uuid4
 
 import pytest
 from playwright.sync_api import expect
@@ -52,7 +53,9 @@ def test_coach_whole_program_clarify_preview_confirm_and_no_ai_reopen(web_stack)
     expect(page.get_by_role("region", name="Структура программы").get_by_role("article")).to_have_count(3)
     assert api_get(web_stack, "/api/swim-programs")["items"] == []
     page.get_by_label("Запрос Коучу", exact=True).fill("Первую тренировку в бассейне 50 м")
-    page.get_by_role("button", name="Отправить Коучу", exact=True).click()
+    with page.expect_request(re.compile(r"/api/coach/swim-import(?:\?|$)")) as follow_up_request:
+        page.get_by_role("button", name="Отправить Коучу", exact=True).click()
+    assert follow_up_request.value.post_data_json["intent"] == "dialogue"
     expect(page.get_by_role("article", name="Example one", exact=True)).to_contain_text("Бассейн · 50 м")
     draft = api_get(web_stack, f"/api/swim-imports/{import_id}")
     assert draft["revision"] == 2 and draft["actor"] == "coach"
@@ -88,6 +91,20 @@ def test_coach_whole_program_clarify_preview_confirm_and_no_ai_reopen(web_stack)
         assert not [error for error in web_stack.js_errors if error.startswith("pageerror:") or "hydration" in error.lower()]
     finally:
         page.unroute("**/api/coach/swim-import*", forbid_ai)
+
+
+def test_unparsed_coach_answer_keeps_parse_intent(web_stack):
+    page = web_stack.page
+    document = exact_program_v2()
+    raw = api_post(web_stack, "/api/swim-imports", {
+        "source_text": document["source_text"], "request_id": str(uuid4()),
+    })
+    page.goto(web_stack.web_base + f"/coach/swim?draft={raw['import_id']}")
+    page.get_by_label("Запрос Коучу", exact=True).fill("25 метров")
+    with page.expect_request(re.compile(r"/api/coach/swim-import(?:\?|$)")) as reply_request:
+        page.get_by_role("button", name="Отправить Коучу", exact=True).click()
+    assert reply_request.value.post_data_json["intent"] == "parse"
+    expect(page.get_by_role("region", name="Структура программы").get_by_role("article")).to_have_count(3)
 
 
 def test_expired_preview_refuses_then_requires_fresh_human_confirmation(web_stack):
