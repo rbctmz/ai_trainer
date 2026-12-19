@@ -693,6 +693,16 @@ def test_series_week_accepts_round_scope_answer_with_explanation(tmp_path):
     assert draft["summary"]["distance_meters"] == 250
 
 
+@pytest.mark.parametrize("answer", [
+    "В каждом круге? Я не уверен.",
+    "После всех кругов? Нет — в каждом круге.",
+])
+def test_round_scope_question_mark_is_not_an_answer(answer):
+    from models.swim_import_series import _scope
+
+    assert _scope(answer, 4, 100) is None
+
+
 @pytest.mark.parametrize("pause", [True, False])
 def test_series_week_aligns_standalone_rest(tmp_path, pause):
     from tests.smoke._swim_import_fixtures import meters

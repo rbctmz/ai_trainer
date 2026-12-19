@@ -224,8 +224,9 @@ def _scope(text: str, rounds: int, meters: int) -> str | None:
         return direct
     choices = {
         choice
-        for part in re.split(r"[.!?;,]+", text)
-        if (choice := match(part.strip(" .!"))) is not None
+        for part in re.finditer(r"[^.!?;]+[.!?;]*", text)
+        if "?" not in part.group(0)
+        and (choice := match(part.group(0).strip(" .!"))) is not None
     }
     if len(choices) == 1:
         return choices.pop()
