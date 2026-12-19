@@ -411,3 +411,22 @@ First browser attempt was denied localhost binding by sandbox; permitted retry
 reached actual missing-component RED. First Python contract run accidentally
 used broken system Node25; repeated with existing Node22 gives24PASS. No system
 dependencies or test guards changed. Web lint/build and contract artifact are green.
+
+## 2026-12-19. Ожидание пробуждения macOS (Class B)
+
+**Observed** — у девяти ночных попыток с тайм-аутом следующий переход в сон
+произошёл через 3–9 секунд. Восемь стартовали вблизи DarkWake. Более поздние
+попытки, включая две во время DarkWake, подтвердили чтение.
+
+**Inferred** — прерывистое бодрствование способно исчерпать общий лимит.
+Само событие DarkWake недостаточно для объяснения каждого сбоя. Проверка
+противоположного случая сопоставляет сон между двумя полными пробуждениями
+с таким же интервалом непрерывной работы.
+
+**Verified by** — в `tests/smoke/test_cloud_backup_schedule.py` два полных
+пробуждения, разделённые сном, требуют нового стабильного интервала.
+Девять коротких пробуждений дают один вызов после выхода из ожидания.
+Прошли 179 изолированных тестов локальных и облачных копий и Ruff.
+Дневной запуск через установленный LaunchAgent подтвердил чтение и обновил
+замер. Ночное поведение пока проверено только на моделируемых событиях.
+Откат изменения CLI не требует миграции, изменений plist или облачных прав.
