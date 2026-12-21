@@ -7,8 +7,8 @@
 ## Progress
 
 - [x] 2026-12-21 18:46Z. Проверены инструменты и исходная версия ab45ec2, согласованы границы работ.
-- [ ] Получить воспроизводимый отказ на синтетической карточке.
-- [ ] Подключить данные и проверить оба пути разбора.
+- [x] 2026-12-21 18:49Z. Воспроизведены четыре отказа HTTP на 698339f и два отказа Playwright на ca7de26.
+- [x] 2026-12-21 18:53Z. Интеграция c54e1bc в fc26548 и обе локальные проверки завершены. CI и ревью в [PR #933](https://github.com/rbctmz/ai_trainer/pull/933).
 
 ## Surprises & Discoveries
 
@@ -18,9 +18,13 @@ Observed — в models/swim_coach_tools.py есть поиск по катало
 
 21 декабря, интегратор. Искать совпадения локально до запроса модели, чтобы не расходовать дополнительный вызов и сохранить лимит попыток. Передавать минимум данных. Явное связывание шага с ревизией проверяет существующий код импорта.
 
+21 декабря, Domain/API. models/swim_exercise_context.py ищет на одной строке самое длинное совпадение, сохраняя знак +. Источник задаёт порядок подсказок. Лимиты на сериализованное сообщение составляют 10 подсказок и 8 000 символов. При коллизии даём общее число и до четырёх вариантов без идентификаторов. Если пользователь позднее выбрал вариант только в диалоге, Коуч получает указание записать его в инструкции шага, когда явная ссылка недоступна.
+
 ## Outcomes & Retrospective
 
-Исходный путь не передаёт подсказки при повторном разборе. Результаты приёмки появятся после интеграции.
+Observed — без выборки оба браузерных сценария вернули контрольный вопрос «Что означает маяк?». Inferred — стоит проверить, достаточно ли передать точную карточку до выбора первого инструмента. Verified by — на fc26548 тот же синтетический провайдер привязал версию 1 по псевдониму и показал версию 2 в отдельном сравнении. После отмены сохранилась версия 1. В смешанной серии сохранены 300 м без автоматической привязки и добавления инвентаря.
+
+Прошли 737 тестов по плаванию, чату, провайдерам и контрактам, 30 браузерных проверок, Ruff, contract:extract --check и git diff --check. В тестах Python предупреждение о совместимости Starlette с httpx. Проверен состав запроса, реальная модель может сформулировать другой ответ. Отсутствующие во встроенном справочнике упражнения не получают подсказку.
 
 ## Context and Orientation
 
@@ -37,7 +41,7 @@ Observed — в models/swim_coach_tools.py есть поиск по катало
 В отдельной копии с Python 3.11, зависимостями requirements.txt, requirements-dev.txt и requirements-web.txt, Node 24, зависимостями web и Chromium для Playwright выполнить из корня проекта. Изолированный запуск создаст временную базу и запустит тестовые серверы.
 
     python scripts/run_isolated_tests.py -q -m e2e tests/e2e/test_swim_exercise_context.py
-    python scripts/run_isolated_tests.py -q -m "not live and not debug and not e2e" tests/smoke/test_*swim*.py
+    python scripts/run_isolated_tests.py -q -m "not live and not debug and not e2e" tests/smoke/test_*swim*.py tests/smoke/test_{deepseek_provider,deepseek_responses_provider,coach_native_tools,ai_coach_runtime,coach_token_budget,ai_provider_probes,issue_555_review_regressions,coach_activity_structure_tool,contract_extractor,api_call_inventory,web_contract_drift,chat_manager_config}.py
     python scripts/run_isolated_tests.py -q -m e2e tests/e2e/test_swim_{coach_journey,reparse_journey,import_ui,exercise_ui,exercise_context}.py
     python -m ruff check .
     npm --prefix web run contract:extract -- --check
