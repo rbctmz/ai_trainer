@@ -84,9 +84,13 @@ def test_reparse_uses_new_version_without_rebinding_current_draft(session):
     raw = definition()
     save(db, raw)
     ref = {"exercise_id": raw["id"], "revision": 1, "node_id": "one.fixed"}
-    draft = parse(db, capture(db, "1000м Synthetic technique, бассейн 25м. " * 2), exercise_references=[ref])
+    source = "1000м Synthetic technique, бассейн 25м."
+    data = content()
+    data["source_spans"][0]["end"] = len(source)
+    data["workouts"][0]["steps"] = data["workouts"][0]["steps"][:1]
+    draft = parse(db, capture(db, source), **data, exercise_references=[ref])
     save(db, {**raw, "instructions": "Updated technique"}, base=1)
-    parsed = {**content(), "exercise_references": [{**ref, "revision": 2}]}
+    parsed = {**data, "exercise_references": [{**ref, "revision": 2}]}
     provider.rounds.append(call("parse_swim_import", {"content": parsed}))
     url = f"/api/swim-imports/{draft['import_id']}"
     response = client.post(url + "/reparse", json=command(1, message="Разобрать заново"))
@@ -97,7 +101,30 @@ def test_reparse_uses_new_version_without_rebinding_current_draft(session):
     document = response.json()["document"]
     assert document["exercise_bindings"][0]["document"]["instructions"] == "Updated technique"
     assert document["workouts"] == draft["document"]["workouts"]
-    assert client.get(url).json() == draft
+    assert drafts.get_draft(db, draft["import_id"]) == draft
+
+
+def test_mixed_set_preserves_dose_and_technique_labels_without_implicit_binding(session):
+    client, db, provider, _ = session
+    for name in ("Сцепка", "2+1", "Парус", "2 1", "полусцепка 50м"):
+        save(db, {**definition(), "id": str(uuid4()), "name": name})
+    source = "Бассейн 25 м. 300м (50м полусцепка + 50м 2 + 1 + 50м Парус)"
+    empty = capture(db, source)
+    data = content()
+    data["source_spans"][0]["end"] = len(source)
+    workout = data["workouts"][0]
+    step = workout["steps"][0]
+    workout["steps"] = [step]
+    step["quantity"]["meters"] = 300
+    step["instructions"] = source
+    provider.rounds.append(call("parse_swim_import", {"content": data}))
+    events(client.post(_URL, json=request(empty, intent="parse")))
+    assert [card["name"] for card in _cards(provider.calls[0])] == ["2+1", "Парус"]
+    result = drafts.get_draft(db, empty["import_id"])
+    assert result["summary"]["distance_meters"] == 300
+    assert not result["document"]["exercise_bindings"]
+    stored, = result["document"]["workouts"][0]["steps"]
+    assert stored["instructions"] == source and not stored["equipment"]
 
 
 def test_shared_alias_is_not_resolved_by_order_or_limits(session):
@@ -110,6 +137,7 @@ def test_shared_alias_is_not_resolved_by_order_or_limits(session):
     assert ambiguous["ambiguous"] is True and len(ambiguous["variants"]) >= 2
     assert all(set(v) == {"name", "variant"} for v in ambiguous["variants"])
     assert "exercise_id" not in ambiguous and "instructions" not in ambiguous
+    assert "сохрани выбор в instructions" in provider.calls[0][2]
     explicit = capture(db, "25м Ёлочка вправо (вариант 12)")
     events(client.post(_URL, json=request(explicit, intent="parse")))
     selected, = _cards(provider.calls[1])
@@ -152,3 +180,4 @@ def test_unrelated_or_unavailable_catalog_does_not_change_turn(session, reason, 
     response = events(client.post(_URL, json=request(draft, message="Example alias")))
     assert any(e.get("status") == "done" for e in response)
     assert provider.calls[0][0] == [{"role": "user", "content": "Example alias"}]
+    assert "swim_exercises" not in provider.calls[0][2]
