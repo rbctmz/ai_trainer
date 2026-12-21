@@ -1346,6 +1346,21 @@ def _series_dialog(setup, monkeypatch, source=None, raw=None):
     return draft, turn, provider, parse_call
 
 
+def test_archive_restore_invalidates_scope_even_in_same_chat(setup, monkeypatch):
+    _, db, _ = setup
+    draft, turn, _, _ = _series_dialog(setup, monkeypatch)
+    assert "после всех кругов" in turn("Разобрать")
+    assert _REST in turn("После всех кругов", call("ask_swim_import_question", {"question": _REST}))
+    for revision, action in enumerate(("archive", "restore")):
+        drafts.transition(db, draft["import_id"], drafts.SwimImportLifecycleRequest(
+            request_id=uuid4(), expected_revision=revision, action=action,
+        ))
+    restored = drafts.get_draft(db, draft["import_id"])
+    assert restored["revision"] == 2 and restored["source_text"] == draft["source_text"]
+    assert "после всех кругов" in turn("Три выдоха в воду.", target=restored)
+    assert drafts.get_draft(db, draft["import_id"]) == restored
+
+
 @pytest.mark.parametrize("answer, distance", [
     ("Один раз после всех кругов.", 6800),
     ("В каждом круге.", 7100),
