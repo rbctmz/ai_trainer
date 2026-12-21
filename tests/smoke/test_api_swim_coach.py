@@ -1681,3 +1681,31 @@ def test_final_rest_polarity(setup, monkeypatch, answer, expected):
     turn(answer)
     saved = drafts.get_draft(setup[1], draft["import_id"])
     assert saved["document"]["workouts"][1]["steps"][2]["last_rest"] == expected
+
+
+@pytest.mark.parametrize("correction, expected", [
+    ("Отзываю ответ об отдыхе в ДЗ 2, 12×100 м.", "unspecified"),
+    ("Поправка: ДЗ 2, 12×100 м — отдых только между повторами.", "omit"),
+    ("ДЗ 2, 12×100 м: отдых включая последний или только между?", "unspecified"),
+])
+def test_provider_cannot_restore_a_superseded_final_rest(setup, monkeypatch, correction, expected):
+    from tests.smoke._swim_import_fixtures import flat_series_week
+
+    raw = flat_series_week()
+    steps = raw["workouts"][1]["steps"]
+    steps[2] = {
+        "kind": "group", "id": "stale", "name": "Сотни",
+        "repeat": {"kind": "count", "count": {"minimum": 12, "maximum": 12}},
+        "last_rest": "include",
+        "steps": [steps[2], {
+            "kind": "rest", "mode": "open", "id": "last",
+            "breaths": {"minimum": 3, "maximum": 3},
+        }],
+    }
+    draft, turn, _, _ = _series_dialog(setup, monkeypatch, raw=raw)
+    turn("После всех кругов", _ask(_LAST))
+    turn("Включая последний.", _ask(_POOL))
+    turn(correction, _ask(_BREATHING))
+    turn("По указаниям в тексте.")
+    saved = drafts.get_draft(setup[1], draft["import_id"])
+    assert saved["document"]["workouts"][1]["steps"][2]["last_rest"] == expected

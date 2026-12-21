@@ -232,7 +232,7 @@ def _run_tools(
     memory: SwimClarifications,
 ) -> tuple[list[dict[str, Any]], str | None, str | None]:
     """Shared bounded native execution, including the single #891 recovery attempt."""
-    if tools.initial['document'] is None:
+    if tools.initial["document"] is None:
         history = memory.history(history)
     code = None
     results = []

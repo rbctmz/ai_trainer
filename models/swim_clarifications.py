@@ -14,12 +14,18 @@ from models.swim_round_clarifications import RoundClarifications, _LABEL, _WITHD
 _LIMIT = 16
 _SERIES = re.compile(r"(?<!\d)(\d{1,3})\s*[xх×]\s*(\d{1,6})(?!\d)", re.I)
 _POLITE = re.compile(r"^(?:уточните|подскажите|скажите)(?:,? пожалуйста)?[\s,:—-]+")
-_UNSURE = re.compile(r"\?|\b(?:или|возможно|наверное|может быть|не помню|не уверен[а]?|не понятно)\b")
-_RETRY = re.compile(r"^(?:продолжи(?:ть)?|повтори(?:те)?|разбери|заново|пропусти|дальше)\b")
+_UNSURE = re.compile(r"\?|\b(?:или|возможно|наверное|может быть|не помню|не уверен[а]?|не ?понятно|не могу сказать)\b")
+_RETRY = re.compile(r"^(?:продолжи(?:ть)?|повтори(?:те)?|разбери|заново|пропусти|дальше|спасибо|понятно)\b")
 _CORRECTION = re.compile(r"^(?:исправляю|поправка|исправление)\b")
+_POOL = re.compile(r"\b(?:длин\w* (?:дорожки|бассейна)|(?:дорожк|бассейн)\w* (?:25|50))\b")
+_BREATHING = re.compile(r"\bдыхан\w*")
 _REST_TOPIC = re.compile(r"\b(?:отдых|пауз|выдох|секунд)\w*")
 _INCLUDE = re.compile(r"\b(?:включая (?:и )?последн\w*|(?:и )?после последнего|в конце тоже)\b")
-_OMIT = re.compile(r"\b(?:только между|кроме последнего|без (?:паузы|отдыха) после последнего|не включая последн\w*)\b")
+_OMIT = re.compile(
+    r"\b(?:только между|кроме последнего|без (?:паузы|отдыха) после последнего|"
+    r"не включая последн\w*|не после последнего|после последнего(?: (?:повтора|отрезка))? "
+    r"(?:(?:отдыхать|отдых|пауза) )?(?:не (?:нуж\w*|надо|делать|отдыхать|будет)|без отдыха|нет))\b"
+)
 _AMOUNT = re.compile(r"\b(\d+)\s*(?:глубоких )?(выдох\w*|секунд\w*|сек|с)\b")
 
 
@@ -32,6 +38,10 @@ def _normalize(text: str) -> str:
 def _key(question: str) -> str:
     """Compare formatting only. Keep the workout, doses and wording intact."""
     return _POLITE.sub("", _normalize(question)).strip(" .!?")
+
+
+def _length(text: str) -> bool:
+    return len(set(re.findall(r"(?<![\d×])(\d{1,3}(?:[.,]\d+)?)\s*(?:м\b|$|[.!])", text))) == 1
 
 
 def _explicit(text: str) -> bool:
@@ -91,7 +101,7 @@ class SwimClarifications:
         if isinstance(pending, str) and len(pending) <= 500:
             self.pending = pending
         history_size = previous.get("history_size")
-        if type(history_size) is int and 0 < history_size <= 16:
+        if type(history_size) is int and 0 < history_size <= _LIMIT:
             self.history_size = history_size
         answers = previous.get("answers")
         if isinstance(answers, list):
@@ -102,12 +112,14 @@ class SwimClarifications:
                     self.answers[_key(pair[0])] = (pair[0], pair[1])
         rests = previous.get("rests")
         if isinstance(rests, dict) and len(rests) <= _LIMIT:
-            self.rests = {k: v for k, v in rests.items() if k in self.series and v in ("include", "omit")}
+            self.rests = {k: v for k, v in rests.items() if k in self.series and v in ("include", "omit", "unspecified")}
 
     def _target(self, text: str, pending: str = "") -> str | None:
         labels = set(_LABEL.findall(text))
         doses = set(_SERIES.findall(text))
         if not doses and pending and _REST_TOPIC.search(pending):
+            if labels and _LABEL.findall(pending) and labels != set(_LABEL.findall(pending)):
+                return None
             doses = set(_SERIES.findall(pending))
             labels = labels or set(_LABEL.findall(pending))
         if len(doses) != 1 or len(labels) > 1:
@@ -130,7 +142,9 @@ class SwimClarifications:
             key = self._target(part, pending)
             if not key:
                 continue
-            self.rests.pop(key, None)
+            # A withdrawn choice must also override a stale policy echoed by
+            # the provider in a later parse. The original pause still exists.
+            self.rests[key] = "unspecified"
             for q in list(self.answers):
                 if _REST_TOPIC.search(q) and self._target(q) == key:
                     del self.answers[q]
@@ -143,23 +157,42 @@ class SwimClarifications:
             if _explicit(part) and (policy := _policy(part)):
                 self.rests[key] = policy
 
+    def _correct(self, text: str, message: str) -> None:
+        # A correction addresses an existing answer, not the next question.
+        # Structural rest choices are already handled by _apply_rest.
+        labels = set(_LABEL.findall(text))
+        doses = set(_SERIES.findall(text))
+        matches = []
+        for key in self.answers:
+            if labels and set(_LABEL.findall(key)) != labels:
+                continue
+            if doses and set(_SERIES.findall(key)) != doses:
+                continue
+            if key in text or (_POOL.search(text) and _POOL.search(key)) or (
+                doses and _BREATHING.search(text) and _BREATHING.search(key)
+            ):
+                matches.append(key)
+        if len(matches) == 1:
+            key = matches[0]
+            question, _ = self.answers.pop(key)
+            if _POOL.search(key) and _explicit(text) and len(message) <= 1000 and _length(text):
+                self.answers[key] = (question, message)
+
     def _apply(self, message: str) -> None:
         text = _normalize(message)
         pending = _normalize(self.pending)
         self._apply_rest(text, pending)
         if _CORRECTION.search(text) or _WITHDRAWAL.search(text):
-            # A correction is not an answer to a different pending question.
-            for q in list(self.answers):
-                if q in text or (_SERIES.findall(text) and self._target(text) == self._target(q)
-                                 and self._target(q) and _REST_TOPIC.search(text) and _REST_TOPIC.search(q)):
-                    del self.answers[q]
+            self._correct(text, message)
             return
         if not pending or len(message) > 1000 or not _explicit(text):
             return
+        if pending.count("?") > 1 or (_POOL.search(pending) and not _length(text)):
+            return
         if self.rounds._question(self.pending):
             return  # Round scope has a stricter, source-aware classifier.
-        if _REST_TOPIC.search(pending) and (_INCLUDE.search(pending) or _OMIT.search(pending)):
-            if self._target(pending) not in self.rests:
+        if _REST_TOPIC.search(pending) and ("последн" in pending or _OMIT.search(pending)):
+            if self.rests.get(self._target(pending)) not in ("include", "omit"):
                 return
         labels = set(_LABEL.findall(pending))
         doses = set(_SERIES.findall(pending))
@@ -191,7 +224,7 @@ class SwimClarifications:
             state["question"] = questions[0]
         elif keep_pending and not questions:
             state["question"] = self.pending
-        state["history_size"] = min(16, self.history_size + 2)
+        state["history_size"] = min(_LIMIT, self.history_size + 2)
         state["answers"] = list(self.answers.values())[-_LIMIT:]
         state["rests"] = dict(list(self.rests.items())[-_LIMIT:])
         return state
