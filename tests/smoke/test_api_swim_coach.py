@@ -1645,3 +1645,39 @@ def test_last_rest_choice_correction(setup, monkeypatch, correction, expected):
     turn(correction)
     saved = drafts.get_draft(setup[1], draft["import_id"])
     assert saved["document"]["workouts"][1]["steps"][2]["last_rest"] == expected
+
+
+@pytest.mark.parametrize("answer", ["Спасибо", "После всех кругов.", "Пока непонятно", "Не могу сказать."])
+def test_pool_question_stays_open_without_a_length(setup, monkeypatch, answer):
+    _, turn, _, _ = _series_dialog(setup, monkeypatch)
+    turn("Начать", _ask(_POOL))
+    assert _POOL in turn(answer, _ask(_POOL))
+
+
+def test_unanswered_part_of_one_tool_question_stays_open(setup, monkeypatch):
+    _, turn, _, _ = _series_dialog(setup, monkeypatch)
+    question = _POOL + " Нужны ли ласты?"
+    turn("Начать", _ask(question))
+    assert question in turn("25 м", _ask(question))
+
+
+def test_pool_answer_can_be_withdrawn_after_a_change_of_topic(setup, monkeypatch):
+    _, turn, _, _ = _series_dialog(setup, monkeypatch)
+    turn("Начать", _ask(_POOL))
+    turn("25 м", _ask(_BREATHING))
+    assert _POOL in turn("Отзываю ответ про длину дорожки.", _ask(_POOL))
+
+
+@pytest.mark.parametrize("answer, expected", [
+    ("После последнего отдых не нужен.", "omit"),
+    ("Не после последнего, только между повторами.", "omit"),
+    ("В ДЗ 2 после последнего повтора отдыхать не надо.", "omit"),
+    ("Включая последний?", "unspecified"),
+    ("После последнего не знаю.", "unspecified"),
+])
+def test_final_rest_polarity(setup, monkeypatch, answer, expected):
+    draft, turn, _, _ = _series_dialog(setup, monkeypatch)
+    turn("После всех кругов", _ask(_LAST))
+    turn(answer)
+    saved = drafts.get_draft(setup[1], draft["import_id"])
+    assert saved["document"]["workouts"][1]["steps"][2]["last_rest"] == expected
