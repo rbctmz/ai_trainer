@@ -32,19 +32,25 @@ def test_reparse_compares_then_replaces_same_week(web_stack):
     address = web_stack.web_base + f"/coach/swim?draft={original['import_id']}"
     page.goto(address)
 
-    def compare():
+    def compare(*, every_round=False):
         page.get_by_role("button", name="Разобрать заново", exact=True).click()
         dialog = page.get_by_role("dialog", name="Разобрать заново")
         dialog.get_by_role("button", name="Начать разбор").click()
         expect(dialog).to_contain_text("в каждом круге")
-        dialog.get_by_label("Ответ Коучу").fill("Один раз после всех кругов")
+        dialog.get_by_label("Ответ Коучу").fill("В каждом круге." if every_round else "Один раз после всех кругов")
         dialog.get_by_role("button", name="Отправить ответ").click()
+        if every_round:
+            expect(dialog).to_contain_text("Сколько выдохов между сотнями")
+            assert api_get(web_stack, path) == original
+            dialog.get_by_label("Ответ Коучу").fill("Три выдоха в воду.")
+            dialog.get_by_role("button", name="Отправить ответ").click()
+        total = r"7\s?100\s?м" if every_round else r"6\s?800\s?м"
         expect(dialog.get_by_role("region", name="Сейчас", exact=True)).to_contain_text(re.compile(r"4\s?150\s?м"))
-        expect(dialog.get_by_role("region", name="Новый разбор", exact=True)).to_contain_text(re.compile(r"6\s?800\s?м"))
+        expect(dialog.get_by_role("region", name="Новый разбор", exact=True)).to_contain_text(re.compile(total))
         assert api_get(web_stack, path) == original
         return dialog
 
-    compare().get_by_role("button", name="Отмена").click()
+    compare(every_round=True).get_by_role("button", name="Отмена").click()
     expect(page.get_by_role("dialog")).to_have_count(0)
     assert api_get(web_stack, path) == original
     dialog = compare()

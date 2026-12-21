@@ -221,6 +221,7 @@ def test_coach_cues_visible_in_draft_preview_and_saved_version(web_stack):
 ])
 def test_round_answer_survives_repeat_or_change_of_topic(web_stack, answer, total):
     page = web_stack.page
+    programs = api_get(web_stack, "/api/swim-programs")["items"]
     original = api_post(web_stack, "/api/swim-imports", {
         "source_text": SERIES_WEEK, "request_id": str(uuid4()),
     })
@@ -249,4 +250,4 @@ def test_round_answer_survives_repeat_or_change_of_topic(web_stack, answer, tota
     assert current["summary"]["source_gaps"] == []
     preview.click()
     expect(page.get_by_role("region", name="Предпросмотр сохранения")).to_be_visible()
-    assert api_get(web_stack, "/api/swim-programs")["items"] == []
+    assert api_get(web_stack, "/api/swim-programs")["items"] == programs
