@@ -316,13 +316,14 @@ def _run_tools(
                     if getattr(provider, "supports_required_tool_choice", False) is True
                     else None
                 )
+                note = "Ответ о кругах уже получен. Черновик не изменён." if retrying_answered else RECOVERY_NOTE
                 _untrusted_text, attempt_results = run_attempt(
                     ("Продолжи разбор с учётом полученного ответа. Задавай только новые вопросы."
                      if retrying_answered else RECOVERY_MESSAGE),
                     [
                         *history,
                         {"role": "user", "content": request.message},
-                        {"role": "assistant", "content": RECOVERY_NOTE},
+                        {"role": "assistant", "content": note},
                     ],
                     recovery_required,
                 )
@@ -406,6 +407,13 @@ def _stream_turn(
         revision = tools.last_confirmed_revision
         readback_status = "unavailable"
         questions, status, code = [], "error", exc.code
+    # A provider failure changes the public turn status, not the verified
+    # source or the user's choices. Preserve only this turn's updated state.
+    provider_failed = code in {"swim_coach_provider_failed", "swim_coach_provider_payment_required"}
+    keep_rounds = (
+        status == "unparsed" and revision == request.expected_revision and not tools.mutated
+        and (code is None or provider_failed)
+    )
     if code is not None:
         status = "error"
         if text := PROVIDER_ERRORS.get(code):
@@ -443,7 +451,7 @@ def _stream_turn(
     if questions:
         text += "\n\n" + "\n".join(f"• {question}" for question in questions)
     try:
-        state = rounds.snapshot(questions) if status == "unparsed" else None
+        state = rounds.snapshot(questions, keep_pending=provider_failed) if keep_rounds else None
         kwargs = {"swim_rounds": state} if state else {}
         if not manager.add_message(chat_id, "assistant", text, **kwargs):
             raise OSError("chat write unavailable")
