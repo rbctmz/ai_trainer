@@ -14,6 +14,10 @@ _EACH = re.compile(r"\b(?:в каждом круг[еу]|после каждог
 _AFTER = re.compile(r"\b(?:после (?:последнего круга|(?:всех )?(?:\w+ )?кругов)|вне (?:круга|кругов))\b")
 _LABEL = re.compile(r"\bдз\s*№?\s*(\d+)\b")
 _OTHER_TOPIC = re.compile(r"\b(?:отдых|пауз|выдох|секунд|дыхан)\w*")
+_WITHDRAWAL = re.compile(
+    r"\b(?:не уверен[а]?|не знаю|сомневаюсь|неясно|отменяю|отзываю|"
+    r"(?:отмени(?:те)?|снимаю) (?:свой |мой )?ответ)\b"
+)
 _CHOICES = {"after": "один раз после всех кругов", "each": "в каждом круге"}
 
 
@@ -23,6 +27,9 @@ class _Boundary:
     rounds: int
     meters: int
     tail: str
+
+    def mentioned(self, text: str) -> bool:
+        return self.tail in text or bool(re.search(rf"\b(?:последние|финальные) {self.meters} м\b", text))
 
 
 def _boundaries(source: str) -> dict[str, _Boundary]:
@@ -77,6 +84,7 @@ class RoundClarifications:
                 pending = expected
         if self.blocks:
             self._apply(_normalize(message), pending)
+        self.pending = pending if pending not in self.choices else None
 
     def _targets(self, text: str) -> list[str]:
         labels = set(_LABEL.findall(text))
@@ -94,12 +102,7 @@ class RoundClarifications:
             self.choices[pending] = "after"
             return
         each, after = _EACH.search(text), _AFTER.search(text)
-        if not (each or after):
-            return
-        if _OTHER_TOPIC.search(text) and not any(
-            (_EACH.search(part) or _AFTER.search(part)) and not _OTHER_TOPIC.search(part)
-            for part in re.split(r"[.!?;]", text)
-        ):
+        if not (each or after or _WITHDRAWAL.search(text)):
             return
         targets = self._targets(text)
         if len(targets) > 1 and pending in targets:
@@ -108,10 +111,18 @@ class RoundClarifications:
             return
         key = targets[0]
         block = self.blocks[key]
+        if not (each or after) and not block.mentioned(text):
+            return
+        if _OTHER_TOPIC.search(text) and not any(
+            not _OTHER_TOPIC.search(part)
+            and (_EACH.search(part) or _AFTER.search(part) or (_WITHDRAWAL.search(part) and block.mentioned(part)))
+            for part in re.split(r"[.!?;]", text)
+        ):
+            return
         # A question or a contradiction withdraws an earlier answer for this
         # boundary. Never let the old answer turn uncertainty into a write.
         self.choices.pop(key, None)
-        if (each and after) or re.search(r"\?|\b(?:или|не уверен[а]?|не знаю|возможно|в конце)\b", text):
+        if (each and after) or _WITHDRAWAL.search(text) or re.search(r"\?|\b(?:или|возможно|в конце)\b", text):
             return
         text = re.sub(r"^(?:поправка|исправление|исправляю|уточнение)\s*[:,—-]\s*", "", text)
         text = re.sub(r"^(?:в )?дз\s*№?\s*\d+\s*[:,—-]?\s*", "", text)
@@ -130,7 +141,7 @@ class RoundClarifications:
         block = self.blocks[key]
         # A single alternative may be a confirmation of the exact last
         # dose. Do not equate another swim of the same distance with it.
-        if block.tail in text or re.search(rf"\b(?:последние|финальные) {block.meters} м\b", text):
+        if block.mentioned(text):
             return key
         if each and after and not re.search(r"\b\d+ м\b", text) and (
             "купание" in block.tail and "купание" in text
@@ -142,8 +153,12 @@ class RoundClarifications:
     def answered(self, question: str) -> bool:
         return bool(self.choices) and self._question(question) in self.choices
 
-    def snapshot(self, questions: list[str]) -> dict[str, Any] | None:
+    def snapshot(
+        self, questions: list[str], *, keep_pending: bool = False,
+    ) -> dict[str, Any] | None:
         pending = self._question(questions[0]) if len(questions) == 1 else None
+        if keep_pending and not questions:
+            pending = self.pending
         if self.choices or pending:
             return {"binding": self.binding, "choices": self.choices, "pending": pending}
         return None
