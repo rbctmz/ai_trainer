@@ -371,3 +371,30 @@ def test_reparse_scope_survives_rest_and_duplicate_without_replacing_draft(setup
     assert "swim_rounds" not in str(provider.calls)
     assert store.get_draft(db, draft["import_id"]) == draft
     assert len(provider.calls) == 4
+
+
+def test_clarification_memory_outlives_reparse_window_without_exposing_receipt(setup):
+    client, db, provider = setup
+    draft = parse(db, capture(db, SERIES_WEEK), **flat_series_week())
+    url = f"{ROOT}/{draft['import_id']}/reparse"
+    ask = "Как выполнять смену рук?"
+    question = call("ask_swim_import_question", {"question": ask})
+    provider.rounds = [
+        question, *[call("ask_swim_import_question", {"question": f"Уточнение {i}?"}) for i in range(10)],
+        question, call("parse_swim_import", {"content": flat_series_week()}),
+    ]
+    first = client.post(url, json=command(1, message="После всех кругов")).json()
+    chat = first["chat_id"]
+    answer = "Поочерёдно с доской"
+    for message in [answer, *[f"Ответ {i}" for i in range(9)]]:
+        result = client.post(url, json=command(1, chat_id=chat, message=message)).json()
+        assert "swim_rounds" not in result and result["candidate_id"] is None
+    final = command(1, chat_id=chat, message="ДЗ 2. Серия 12х100м. Отдых только между повторами.")
+    candidate = client.post(url, json=final).json()
+    assert candidate["summary"]["distance_meters"] == 6800
+    assert candidate["document"]["workouts"][1]["steps"][2]["last_rest"] == "omit"
+    assert client.post(url, json=final).json() == candidate
+    assert store.get_draft(db, draft["import_id"]) == draft
+    messages, _, prompt = provider.calls[-1]
+    assert answer not in prompt and any(answer in m["content"] and m["role"] == "user" for m in messages)
+    assert "swim_rounds" not in str(provider.calls)

@@ -1516,3 +1516,94 @@ def test_pending_scope_after_provider_failure(setup, monkeypatch):
     turn("Один раз как заминка в конце.")
     saved = drafts.get_draft(db, draft["import_id"])
     assert saved["revision"] == 1 and saved["summary"]["distance_meters"] == 6800
+
+
+def _ask(question, name="ask_swim_import_question"):
+    return call(name, {"question": question})
+
+
+_BREATHING = "В ДЗ 3, 4х400 м, как учитывать дыхание?"
+_POOL = "Какая длина дорожки?"
+_LAST = "В ДЗ 2, 12×100 м, отдых только между повторами или включая последний?"
+
+
+@pytest.mark.parametrize("tool", ["ask_swim_import_question", "parse_swim_import"])
+def test_clarification_memory_recovers_parse_across_topics(setup, monkeypatch, tool):
+    _, db, _ = setup
+    draft, turn, provider, parse_call = _series_dialog(setup, monkeypatch)
+    assert _BREATHING in turn("Разобрать", _ask(_BREATHING))
+    assert _POOL in turn("Всё дыхание оставить в инструкциях серии.", _ask(_POOL))
+    assert "после всех кругов" in turn("25 м")
+    assert _LAST in turn("После всех кругов", _ask(_LAST))
+    repeat = _ask("Уточните, пожалуйста: в ДЗ 3, 4 × 400м, как учитывать дыхание?", tool)
+    reply = turn("После каждого отрезка, включая последний.", repeat, parse_call)
+    assert "обновлён" in reply
+    saved = drafts.get_draft(db, draft["import_id"])
+    assert saved["revision"] == 1 and saved["summary"]["distance_meters"] == 6800
+    _, second, third = saved["document"]["workouts"]
+    series = second["steps"][2]
+    assert series["last_rest"] == "include" and series["steps"][1]["breaths"]["minimum"] == 3
+    assert "Нечётные" in third["steps"][2]["instructions"]
+    assert third["steps"][2]["repeat"]["count"]["minimum"] == 4
+    assert len(saved["summary"]["warnings"]) == 2
+    assert not library.list_programs(db)
+    assert "Всё дыхание" not in str([prompt for _, _, prompt in provider.calls])
+
+
+@pytest.mark.parametrize("answer", ["25 м?", "Не уверен.", "25 или 50 м", "Повтори вопрос.", "Не знаю"])
+def test_clarification_memory_does_not_close_unknown_answer(setup, monkeypatch, answer):
+    _, turn, _, _ = _series_dialog(setup, monkeypatch)
+    turn("Начать", _ask(_POOL))
+    assert _POOL in turn(answer, _ask(_POOL))
+
+
+def test_clarification_memory_mixed_questions_and_failure(setup, monkeypatch):
+    draft, turn, provider, _ = _series_dialog(setup, monkeypatch)
+    old = "ДЗ 1: нужна ли доска?"
+    new = "ДЗ 2: нужна ли доска?"
+    turn("Начать", _ask(old))
+    failure = {"text": "", "tool_calls": [], "provider_error": "provider_failed"}
+    assert "Провайдер" in turn("Да, нужна.", failure)
+    both = _ask(old)
+    both["tool_calls"].append({**_ask(new)["tool_calls"][0], "id": "second"})
+    reply = turn("Продолжить", both)
+    assert old not in reply and new in reply
+    reply = turn("Нет.", _ask(new), _ask(old))
+    assert "вручную" in reply and old not in reply and new not in reply
+    assert drafts.get_draft(setup[1], draft["import_id"]) == draft
+    other = capture(setup[1], draft["source_text"])
+    assert old in turn("Продолжить", _ask(old), target=other)
+    assert "Да, нужна." not in str(provider.calls[-2:])
+
+
+@pytest.mark.parametrize("message, expected", [
+    ("ДЗ 2, 12×100 м — отдых 3 выдоха после каждой сотни, включая последнюю.", "include"),
+    ("ДЗ 2, 12x100м — отдых 3 выдоха только между повторами.", "omit"),
+    ("ДЗ 3: 12х100м, отдых включая последний.", "unspecified"),
+    ("ДЗ 2: 12х100м, отдых включая последний?", "unspecified"),
+    ("ДЗ 2: 12х100м, отдых только между повторами или включая последний.", "unspecified"),
+    ("ДЗ 2: 12х100м, отдых 3 выдоха.", "unspecified"),
+    ("ДЗ 2: 12х100м, отдых 30 секунд, включая последний.", "unspecified"),
+])
+def test_last_rest_choice_is_scoped_to_one_source_line(setup, monkeypatch, message, expected):
+    draft, turn, _, _ = _series_dialog(setup, monkeypatch)
+    turn("После всех кругов", _ask("Какие ещё уточнения?"))
+    turn(message)
+    saved = drafts.get_draft(setup[1], draft["import_id"])
+    _, second, third = saved["document"]["workouts"]
+    assert second["steps"][2]["last_rest"] == expected
+    assert [group["last_rest"] for group in third["steps"][1:]] == ["unspecified"] * 2
+
+
+@pytest.mark.parametrize("correction, expected", [
+    ("Поправка: ДЗ 2, 12х100 м, отдых только между повторами.", "omit"),
+    ("Отзываю ответ об отдыхе в ДЗ 2, 12х100 м.", "unspecified"),
+    ("Для ДЗ 3 и 4х400 м уточнений нет.", "include"),
+])
+def test_last_rest_choice_correction(setup, monkeypatch, correction, expected):
+    draft, turn, _, _ = _series_dialog(setup, monkeypatch)
+    turn("После всех кругов", _ask(_LAST))
+    turn("Включая последний.", _ask(_POOL))
+    turn(correction)
+    saved = drafts.get_draft(setup[1], draft["import_id"])
+    assert saved["document"]["workouts"][1]["steps"][2]["last_rest"] == expected
