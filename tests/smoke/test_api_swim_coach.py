@@ -1518,6 +1518,44 @@ def test_pending_scope_after_provider_failure(setup, monkeypatch):
     assert saved["revision"] == 1 and saved["summary"]["distance_meters"] == 6800
 
 
+def test_last_rest_in_a_reply_with_multiple_workouts(setup, monkeypatch):
+    draft, turn, _, _ = _series_dialog(setup, monkeypatch)
+    assert "после всех кругов" in turn("Разобрать")
+    turn("После всех кругов", _ask("Что важно учесть в сериях?"))
+    turn(
+        "ДЗ 1 — 4 круга по 3×50 м + 50 м. ДЗ 2 — 12×100 м ровно. "
+        "Отдых 3 глубоких выдоха в воду после каждой сотни, включая последнюю. "
+        "ДЗ 3 — 6×50 м, отдых примерно 60 секунд, затем 4×400 м, отдых 140 секунд."
+    )
+    saved = drafts.get_draft(setup[1], draft["import_id"])
+    assert saved["summary"]["distance_meters"] == 6800
+    _, second, third = saved["document"]["workouts"]
+    assert second["steps"][2]["last_rest"] == "include"
+    assert [s["last_rest"] for s in third["steps"][1:]] == ["unspecified", "unspecified"]
+
+
+@pytest.mark.parametrize("reset", ["new_chat", "new_revision"])
+def test_swim_question_memory_resets_with_context(setup, monkeypatch, reset):
+    _, db, _ = setup
+    draft, turn, provider, _ = _series_dialog(setup, monkeypatch)
+    turn("Начать", _ask(_BREATHING))
+    answer = "Внутри серии, оставить инструкцией."
+    turn(answer, _ask(_LAST))
+    turn("Включая последний.", _ask(_POOL))
+    if reset == "new_revision":
+        for revision, action in enumerate(("archive", "restore")):
+            drafts.transition(db, draft["import_id"], drafts.SwimImportLifecycleRequest(
+                request_id=uuid4(), expected_revision=revision, action=action,
+            ))
+        draft = drafts.get_draft(db, draft["import_id"])
+    start = len(provider.calls)
+    assert _BREATHING in turn("Продолжить", _ask(_BREATHING), fresh=reset == "new_chat", target=draft)
+    assert answer not in str(provider.calls[start:])
+    turn("После всех кругов", target=draft)
+    saved = drafts.get_draft(db, draft["import_id"])
+    assert saved["document"]["workouts"][1]["steps"][2]["last_rest"] == "unspecified"
+
+
 def _ask(question, name="ask_swim_import_question"):
     return call(name, {"question": question})
 
