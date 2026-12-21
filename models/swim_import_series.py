@@ -233,7 +233,12 @@ def _scope(text: str, rounds: int, meters: int) -> str | None:
     return None
 
 
-def _align_workout(workout: SwimWorkoutV2, rows: list[_Line], answer: str) -> bool:
+def boundary_key(workout: _Line, header: _Line, tail: _Line) -> str:
+    """Offsets are meaningful only within one immutable source."""
+    return f"{workout.span.start}:{header.span.start}:{tail.span.start}"
+
+
+def _align_workout(workout: SwimWorkoutV2, rows: list[_Line], answer: str | dict[str, str]) -> bool:
     """Return whether this workout needed the user's answer to resolve a boundary."""
     workout.source_spans = [rows[0].span]
     doses = []
@@ -291,7 +296,10 @@ def _align_workout(workout: SwimWorkoutV2, rows: list[_Line], answer: str) -> bo
         scope = _scope(tail.text, count, meters)
         if not scope:
             used_answer = True
-            scope = _scope(answer, count, meters)
+            scope = (
+                answer.get(boundary_key(rows[0], line, tail))
+                if isinstance(answer, dict) else _scope(answer, count, meters)
+            )
         if not scope:
             label = _WORKOUT.match(rows[0].text).group(0).lstrip("#").strip(" :")
             raise RoundScopeUnclear(
@@ -306,7 +314,7 @@ def _align_workout(workout: SwimWorkoutV2, rows: list[_Line], answer: str) -> bo
     return used_answer
 
 
-def reconcile_series(source: str, content: InitialContent, *, answer: str = "") -> InitialContent:
+def reconcile_series(source: str, content: InitialContent, *, answer: str | dict[str, str] = "") -> InitialContent:
     """Match only numbered Markdown homework weeks. No source or model inputs are mutated."""
     rows = _lines(source)
     if not rows or not _WEEK.fullmatch(rows[0].text):
@@ -322,7 +330,7 @@ def reconcile_series(source: str, content: InitialContent, *, answer: str = "") 
     result = content.model_copy(deep=True)
     result.source_spans = [rows[0].span]
     for workout, start, end in zip(result.workouts, starts, [*starts[1:], len(rows)]):
-        if _align_workout(workout, rows[start:end], answer):
+        if _align_workout(workout, rows[start:end], answer) and isinstance(answer, str):
             # One reply can clarify only one boundary. Explicit endings do
             # not consume it. A second ambiguity discards the entire copy.
             answer = ""

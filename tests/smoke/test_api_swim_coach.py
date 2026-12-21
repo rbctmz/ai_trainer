@@ -1427,3 +1427,40 @@ def test_series_identical_tails_only_bind_to_the_pending_workout(setup, monkeypa
     turn("В каждом круге")
     saved = drafts.get_draft(db, draft["import_id"])
     assert [w["distance_meters"] for w in saved["summary"]["workouts"]] == [2300, 2600]
+
+
+@pytest.mark.parametrize("question, duplicate", [
+    ("В ДЗ 1 последние 100 м плыть в каждом круге или только один раз в конце?", True),
+    ("100м купание в каждом круге?", True),
+    ("Отдых в каждом круге или после всех кругов?", False),
+    ("50 м без ласт в каждом круге или после всех кругов?", False),
+    ("100 м на спине в каждом круге или после всех кругов?", False),
+    ("ДЗ 2, 100 м купание в каждом круге или после всех кругов?", False),
+])
+def test_series_duplicate_needs_same_tail_and_topic(setup, monkeypatch, question, duplicate):
+    _, db, _ = setup
+    draft, turn, _, parse_call = _series_dialog(setup, monkeypatch)
+    assert "после всех кругов" in turn("Разобрать")
+    ask = call("ask_swim_import_question", {"question": question})
+    reply = turn("Один раз как заминка в конце", ask, parse_call if duplicate else {"tool_calls": []})
+    saved = drafts.get_draft(db, draft["import_id"])
+    if duplicate:
+        assert question not in reply
+        assert saved["summary"]["distance_meters"] == 6800
+    else:
+        assert question in reply and saved == draft
+
+
+def test_series_short_answer_needs_a_pending_boundary(setup, monkeypatch):
+    _, db, _ = setup
+    draft, turn, _, _ = _series_dialog(setup, monkeypatch)
+    assert "после всех кругов" in turn("Один раз как заминка в конце.")
+    assert drafts.get_draft(db, draft["import_id"]) == draft
+
+
+def test_series_other_use_of_rounds_does_not_reopen_scope(setup, monkeypatch):
+    _, db, _ = setup
+    draft, turn, _, _ = _series_dialog(setup, monkeypatch)
+    turn("После всех кругов", call("ask_swim_import_question", {"question": _REST}))
+    turn("Три выдоха в каждом круге.")
+    assert drafts.get_draft(db, draft["import_id"])["summary"]["distance_meters"] == 6800
