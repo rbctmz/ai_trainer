@@ -1709,3 +1709,52 @@ def test_provider_cannot_restore_a_superseded_final_rest(setup, monkeypatch, cor
     turn("По указаниям в тексте.")
     saved = drafts.get_draft(setup[1], draft["import_id"])
     assert saved["document"]["workouts"][1]["steps"][2]["last_rest"] == expected
+
+
+@pytest.mark.parametrize("unrelated", ["Длина дорожки 25 м.", "Отдых 60 секунд.", "После всех кругов."])
+def test_swim_unrelated_answer_does_not_close_breathing(setup, monkeypatch, unrelated):
+    _, turn, _, _ = _series_dialog(setup, monkeypatch)
+    turn("Начать", _ask(_BREATHING))
+    assert _BREATHING in turn(unrelated, _ask(_BREATHING), _ask(_BREATHING))
+
+
+@pytest.mark.parametrize("answer, expected", [
+    ("Включая последний.", ["include", "unspecified"]),
+    ("12×100 м, отдых включая последний.", ["include", "unspecified"]),
+    ("ДЗ 4, 12×100 м, отдых только между повторами.", ["unspecified", "omit"]),
+    ("ДЗ 4, включая последний.", ["unspecified", "unspecified"]),
+])
+def test_swim_pending_workout_disambiguates_identical_series(setup, monkeypatch, answer, expected):
+    from tests.smoke._swim_import_fixtures import SERIES_WEEK, flat_series_week
+
+    second = SERIES_WEEK[SERIES_WEEK.index("### ДЗ 2"):SERIES_WEEK.index("### ДЗ 3")]
+    source = SERIES_WEEK + second.replace("ДЗ 2", "ДЗ 4")
+    raw = flat_series_week()
+    fourth = deepcopy(raw["workouts"][1])
+    fourth.update(id="w4", title="ДЗ 4")
+    for step in fourth["steps"]:
+        step["id"] += ".copy"
+    raw["workouts"].append(fourth)
+    raw["source_spans"][0]["end"] = len(source)
+    draft, turn, _, _ = _series_dialog(setup, monkeypatch, source, raw)
+    turn("После всех кругов", _ask(_LAST))
+    turn(answer)
+    saved = drafts.get_draft(setup[1], draft["import_id"])
+    workouts = saved["document"]["workouts"]
+    assert [w["steps"][2]["last_rest"] for w in workouts[1::2]] == expected
+
+
+def test_swim_explicit_breathing_correction_outlives_recent_history(setup, monkeypatch):
+    draft, turn, provider, parse = _series_dialog(setup, monkeypatch)
+    turn("После всех кругов", _ask(_BREATHING))
+    turn("Первый вариант схемы.", _ask(_POOL))
+    correction = "Поправка: ДЗ 3, 4×400 м, дыхание оставить в инструкциях."
+    turn(correction, _ask("Нужны ли ласты?"))
+    for i in range(9):
+        turn("Нет.", _ask(f"Дополнение {i}?"))
+    turn("Нет.", _ask(_BREATHING), parse)
+    messages, _, prompt = provider.calls[-1]
+    assert correction not in prompt
+    assert any(correction in m["content"] for m in messages if m["role"] == "user")
+    assert "Первый вариант схемы." not in str(messages)
+    assert drafts.get_draft(setup[1], draft["import_id"])["revision"] == 1
