@@ -41,6 +41,24 @@ class SyntheticNativeProvider:
         if draft["source_text"] == "E2E: 100 м свободно" and draft["document"] is None:
             return {"text": "UNTRUSTED_PROVIDER_CANARY", "tool_calls": [], "provider_error": "payment_required"}
         if draft["source_text"] == SERIES_WEEK:
+            # One provider instance per HTTP turn. The first reply can be a
+            # redundant question, but a bounded retry may return a valid parse.
+            if draft["document"] is None and messages[-1]["role"] == "user":
+                reply = messages[-1]["content"]
+                if reply == "Один раз после всех кругов." and not getattr(self, "asked_again", False):
+                    self.asked_again = True
+                    return {"text": "", "tool_calls": [{
+                        "id": "repeat-question", "name": "ask_swim_import_question",
+                        "arguments": {"question": (
+                            "Уточните, пожалуйста, в ДЗ 1, блок «4 круга», строка «100 м купание» — "
+                            "плыть в каждом круге или один раз после всех кругов?"
+                        )},
+                    }]}
+                if reply in {"В каждом круге.", "Один раз как заминка в конце"}:
+                    return {"text": "", "tool_calls": [{
+                        "id": "rest-question", "name": "ask_swim_import_question",
+                        "arguments": {"question": "Сколько выдохов между сотнями в ДЗ 2?"},
+                    }]}
             calls = [] if messages[-1]["role"] == "tool" else [{
                 "id": "parse-week", "name": "parse_swim_import",
                 "arguments": {"content": flat_series_week()},

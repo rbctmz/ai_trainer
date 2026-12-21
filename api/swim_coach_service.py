@@ -14,6 +14,7 @@ from models.swim_coach_tools import (
     contains_completion_claim,
 )
 from models.swim_program import canonical_json
+from models.swim_round_clarifications import RoundClarifications
 
 LABELS = {
     "get_swim_import": "Просмотр программы",
@@ -76,7 +77,11 @@ _BROKEN_ARGUMENT_ERRORS = frozenset({"invalid_json", "non_object_arguments"})
 # Responses `incomplete` without a max-output-tokens reason does not
 # (Codex review round 1, PR #891).
 _TRUNCATED_FINISH_REASONS = frozenset({"length", "max_tokens"})
-_RECOVERABLE_REASONS = frozenset({"truncated", "invalid_json"})
+_RECOVERABLE_REASONS = frozenset({"truncated", "invalid_json", "answered"})
+_REPEAT_STOP = (
+    "Ответ о кругах уже получен. Коуч повторил вопрос, поэтому разбор остановлен. "
+    "Черновик не изменён. Продолжите разбор вручную или уточните другое задание."
+)
 PARSE_FAILURE_CODES = {
     "truncated": "swim_coach_parse_truncated",
     "invalid_json": "swim_coach_parse_invalid_json",
@@ -164,6 +169,20 @@ def _native_provider(request: SwimCoachTurnRequest, provider_resolver: Callable)
     return provider
 
 
+def _rounds(
+    tools: SwimCoachTools, message: str, previous: Any, *, chat_id: str | None = None,
+) -> RoundClarifications:
+    # Reparse history is already scoped by chat_id in the verified SQL receipt.
+    initial = tools.initial
+    binding = drafts._hash([
+        str(tools.db.db_path), tools.import_id, tools.expected_revision, initial["source_sha256"], chat_id,
+    ])
+    source = initial["source_text"] if initial["document"] is None else ""
+    rounds = RoundClarifications(source, binding, previous, message)
+    tools.series_answer = rounds.choices
+    return rounds
+
+
 def prepare_turn(
     db: Any,
     request: SwimCoachTurnRequest,
@@ -187,10 +206,12 @@ def prepare_turn(
     try:
         manager = chat_manager_factory()
         chat_id = request.chat_id or manager.create_new_chat("Программа тренера")
-        if manager.load_chat(chat_id) is None:
+        chat = manager.load_chat(chat_id)
+        if chat is None:
             raise SwimCoachTurnError("swim_coach_chat_not_found", 404, request)
-        history = manager.get_chat_messages(chat_id)
-        tools.series_answer = request.message
+        history = chat.get("messages", [])
+        previous = chat.get("swim_rounds") if history and history[-1].get("role") == "assistant" else None
+        rounds = _rounds(tools, request.message, previous, chat_id=chat_id)
         if not manager.add_message(chat_id, "user", request.message):
             raise OSError("chat write unavailable")
     except SwimCoachTurnError:
@@ -199,7 +220,7 @@ def prepare_turn(
         raise SwimCoachTurnError(
             "swim_coach_history_unavailable", 503, request
         ) from exc
-    return _stream_turn(db, request, tools, provider, manager, chat_id, history)
+    return _stream_turn(db, request, tools, provider, manager, chat_id, history, rounds)
 
 
 def _run_tools(
@@ -208,6 +229,7 @@ def _run_tools(
     tools: SwimCoachTools,
     provider: Any,
     history: list,
+    rounds: RoundClarifications,
 ) -> tuple[list[dict[str, Any]], str | None, str | None]:
     """Shared bounded native execution, including the single #891 recovery attempt."""
     code = None
@@ -222,6 +244,17 @@ def _run_tools(
     rounds_left = 2
     round_failure = None
     in_recovery = False
+    retrying_answered = False
+
+    def already_answered(call: dict[str, Any]) -> bool:
+        args = call.get("arguments")
+        return (
+            call.get("name") in INITIAL_PARSE_TOOLS
+            and isinstance(args, dict) and set(args) == {"question"}
+            and isinstance(args["question"], str) and len(args["question"]) <= 500
+            and not contains_completion_claim(args["question"])
+            and rounds.answered(args["question"])
+        )
 
     def accept_round(calls: list[dict[str, Any]], finish_reason: str | None) -> bool:
         nonlocal rounds_left, round_failure
@@ -233,6 +266,8 @@ def _run_tools(
                 and (tools.initial["document"] is None or in_recovery)
             ),
         )
+        if not round_failure and calls and not tools.mutated and all(map(already_answered, calls)):
+            round_failure = "answered"
         return round_failure is None
 
     def run_attempt(user_input, history_messages, required):
@@ -247,7 +282,7 @@ def _run_tools(
             accept_round=accept_round,
             stop_on_tool_error=True,
             required_first_tool_names=required,
-            system_prompt_override=tools.system_prompt(),
+            system_prompt_override=rounds.reminder() + tools.system_prompt(),
             raise_provider_errors=True,
             max_tokens_override=token_cap,
         )
@@ -271,6 +306,7 @@ def _run_tools(
                 unchanged = False
             if unchanged:
                 in_recovery = True
+                retrying_answered = round_failure == "answered"
                 recovery_required = (
                     (
                         INITIAL_PARSE_TOOLS
@@ -280,16 +316,21 @@ def _run_tools(
                     if getattr(provider, "supports_required_tool_choice", False) is True
                     else None
                 )
+                note = "Ответ о кругах уже получен. Черновик не изменён." if retrying_answered else RECOVERY_NOTE
                 _untrusted_text, attempt_results = run_attempt(
-                    RECOVERY_MESSAGE,
+                    ("Продолжи разбор с учётом полученного ответа. Задавай только новые вопросы."
+                     if retrying_answered else RECOVERY_MESSAGE),
                     [
                         *history,
                         {"role": "user", "content": request.message},
-                        {"role": "assistant", "content": RECOVERY_NOTE},
+                        {"role": "assistant", "content": note},
                     ],
                     recovery_required,
                 )
                 results.extend(attempt_results)
+        tools.questions = [q for q in tools.questions if not rounds.answered(q)]
+        if round_failure == "answered" or (retrying_answered and not attempt_results and not round_failure):
+            return results, None if tools.questions else _REPEAT_STOP, None
         failed = [result for result in attempt_results if not result["success"]]
         # Recovery is only possible after a rejected first round, so none
         # of its calls reached the executor or entered tools.calls.
@@ -332,9 +373,10 @@ def _stream_turn(
     manager: Any,
     chat_id: str,
     history: list,
+    rounds: RoundClarifications,
 ) -> Iterator[dict[str, Any]]:
     yield _event(type="meta", chat_id=chat_id, import_id=request.import_id)
-    results, clarification, code = _run_tools(db, request, tools, provider, history)
+    results, clarification, code = _run_tools(db, request, tools, provider, history, rounds)
     for result in results:
         name = (
             result["tool_name"] if result["tool_name"] in TOOL_SPECS else "unsupported"
@@ -365,6 +407,13 @@ def _stream_turn(
         revision = tools.last_confirmed_revision
         readback_status = "unavailable"
         questions, status, code = [], "error", exc.code
+    # A provider failure changes the public turn status, not the verified
+    # source or the user's choices. Preserve only this turn's updated state.
+    provider_failed = code in {"swim_coach_provider_failed", "swim_coach_provider_payment_required"}
+    keep_rounds = (
+        status == "unparsed" and revision == request.expected_revision and not tools.mutated
+        and (code is None or provider_failed)
+    )
     if code is not None:
         status = "error"
         if text := PROVIDER_ERRORS.get(code):
@@ -388,6 +437,8 @@ def _stream_turn(
                 text += " Черновик уже обновился. Проверьте изменения перед повтором."
     elif tools.mutated:
         text = "Черновик обновлён. Проверьте программу и подтвердите сохранение."
+    elif questions == [_REPEAT_STOP]:
+        text, questions = _REPEAT_STOP, []
     elif questions:
         text = "Нужно уточнить задание тренера."
     else:
@@ -400,7 +451,9 @@ def _stream_turn(
     if questions:
         text += "\n\n" + "\n".join(f"• {question}" for question in questions)
     try:
-        if not manager.add_message(chat_id, "assistant", text):
+        state = rounds.snapshot(questions, keep_pending=provider_failed) if keep_rounds else None
+        kwargs = {"swim_rounds": state} if state else {}
+        if not manager.add_message(chat_id, "assistant", text, **kwargs):
             raise OSError("chat write unavailable")
     except Exception:
         status, code = "error", "swim_coach_history_unavailable"
@@ -436,9 +489,10 @@ def propose_reparse(
         db, import_id=str(request.import_id), expected_revision=request.expected_revision,
         request_id=str(request.request_id), propose_only=True,
     )
-    tools.series_answer = request.message
+    previous = history[-1].pop("swim_rounds", None) if history else None
+    rounds = _rounds(tools, request.message, previous)
     provider = _native_provider(request, provider_resolver)
-    _, clarification, code = _run_tools(db, request, tools, provider, history)
+    _, clarification, code = _run_tools(db, request, tools, provider, history, rounds)
     if code:
         # A concurrent write may have invalidated the proposal during tool
         # validation. Report the actual state instead of a provider/schema error.
@@ -452,7 +506,10 @@ def propose_reparse(
     if proposal:
         questions.extend(draft_questions(proposal["document"]))
     if questions:
-        return {"message": "\n".join(questions[:10]), "document": None, "summary": None}
+        result = {"message": "\n".join(questions[:10]), "document": None, "summary": None}
+        if state := rounds.snapshot(questions):
+            result["swim_rounds"] = state
+        return result
     if not proposal:
         raise SwimCoachTurnError("swim_coach_no_change", 422, request)
     return {

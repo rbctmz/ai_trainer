@@ -238,7 +238,7 @@ class SwimCoachTools:
         if propose_only:
             # Give the model the retained source, not a broken prior parse.
             self.initial = {**self.initial, "document": None, "summary": None, "acknowledgements": []}
-        self.series_answer = ""
+        self.series_answer: str | dict[str, str] = ""
         self.round_question: str | None = None
         self.questions: list[str] = []
         self.calls: list[dict[str, Any]] = []

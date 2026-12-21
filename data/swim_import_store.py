@@ -405,7 +405,7 @@ def _binding(conn: sqlite3.Connection, reference: Any) -> dict[str, Any]:
 
 
 def parse(
-    db: Any, import_id: str, request: ParseDraft, *, actor: Actor, series_answer: str = "",
+    db: Any, import_id: str, request: ParseDraft, *, actor: Actor, series_answer: str | dict[str, str] = "",
 ) -> dict[str, Any]:
     with _connection(db, write=True) as conn:
         replay = _replay(conn, import_id, request, actor)
@@ -422,7 +422,7 @@ def parse(
 
 def _parse_document(
     conn: sqlite3.Connection, current: dict[str, Any], request: ParseDraft,
-    actor: Actor, series_answer: str,
+    actor: Actor, series_answer: str | dict[str, str],
 ) -> dict[str, Any]:
     """Canonical source binding and cue checks shared by parse and reparse."""
     initial = request.content
@@ -467,7 +467,7 @@ def _parse_document(
 
 
 def propose(
-    db: Any, import_id: str, request: ParseDraft, *, series_answer: str,
+    db: Any, import_id: str, request: ParseDraft, *, series_answer: str | dict[str, str],
 ) -> dict[str, Any]:
     """Build a proposal under a read snapshot without appending a revision."""
     with _connection(db) as conn:

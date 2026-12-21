@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 from playwright.sync_api import expect
 
-from tests.smoke._swim_import_fixtures import exact_program_v2
+from tests.smoke._swim_import_fixtures import SERIES_WEEK, exact_program_v2
 from tests.e2e.test_swim_import_ui import api_post, seeded_draft
 
 pytestmark = [pytest.mark.e2e, pytest.mark.parametrize("web_stack", ["swim_native"], indirect=True)]
@@ -213,3 +213,42 @@ def test_coach_cues_visible_in_draft_preview_and_saved_version(web_stack):
     assert series["instructions"].rstrip(".") == EFFORT_CUE
     assert series["steps"][1]["instructions"] == PACE_CUE
     assert series["steps"][0]["instructions"] == ""
+
+
+@pytest.mark.parametrize("answer, total", [
+    ("Один раз после всех кругов.", 6800),
+    ("Один раз как заминка в конце", 6800),
+    ("В каждом круге.", 7100),
+])
+def test_round_answer_survives_repeat_or_change_of_topic(web_stack, answer, total):
+    page = web_stack.page
+    programs = api_get(web_stack, "/api/swim-programs")["items"]
+    original = api_post(web_stack, "/api/swim-imports", {
+        "source_text": SERIES_WEEK, "request_id": str(uuid4()),
+    })
+    path = "/api/swim-imports/" + original["import_id"]
+    page.goto(web_stack.web_base + "/coach/swim?draft=" + original["import_id"])
+    dialogue = page.get_by_role("region", name="Диалог о программе")
+    dialogue.get_by_role("button", name="Разобрать с Коучем").click()
+    question = dialogue.get_by_text("в каждом круге или один раз после всех кругов?")
+    expect(question).to_have_count(1)
+
+    def send(message):
+        dialogue.get_by_label("Запрос Коучу").fill(message)
+        dialogue.get_by_role("button", name="Отправить Коучу").click()
+
+    send(answer)
+    if answer != "Один раз после всех кругов.":
+        expect(dialogue).to_contain_text("Сколько выдохов между сотнями")
+        assert api_get(web_stack, path) == original
+        send("Три выдоха в воду.")
+    preview = page.get_by_role("button", name="Подготовить предпросмотр")
+    expect(preview).to_be_enabled()
+    expect(question).to_have_count(1)
+    current = api_get(web_stack, path)
+    assert current["revision"] == 1 and current["source_text"] == SERIES_WEEK
+    assert current["summary"]["distance_meters"] == total
+    assert current["summary"]["source_gaps"] == []
+    preview.click()
+    expect(page.get_by_role("region", name="Предпросмотр сохранения")).to_be_visible()
+    assert api_get(web_stack, "/api/swim-programs")["items"] == programs

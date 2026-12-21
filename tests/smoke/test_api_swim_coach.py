@@ -1317,3 +1317,202 @@ def test_series_week_does_not_infer_scope_from_unbound_chat_history(setup, monke
     again = events(client.post(url, json=confirm))
     assert "после всех кругов" in str(again)
     assert drafts.get_draft(db, other["import_id"]) == other
+
+
+_SCOPE = "В ДЗ 1, блок «4 круга», строка «100 м купание» — плыть в каждом круге или один раз после всех кругов?"
+_REST = "Сколько выдохов между сотнями в ДЗ 2?"
+
+
+def _series_dialog(setup, monkeypatch, source=None, raw=None):
+    from tests.smoke._swim_import_fixtures import SERIES_WEEK, flat_series_week
+
+    client, db, _ = setup
+    draft = capture(db, source or SERIES_WEEK)
+    parse_call = call("parse_swim_import", {"content": raw or flat_series_week()})
+    provider = Provider()
+    monkeypatch.setattr(coach, "resolve_provider", lambda _: provider)
+    chat = None
+
+    def turn(message, *responses, fresh=False, target=draft):
+        nonlocal chat
+        provider.rounds = list(responses or [parse_call])
+        body = request(target, message=message, chat_id=None if fresh else chat)
+        previous = len(provider.calls)
+        out = events(client.post("/api/coach/swim-import", json=body))
+        assert len(provider.calls) - previous <= 2
+        chat = out[0]["chat_id"]
+        return next(e["content"] for e in out if e["type"] == "token")
+
+    return draft, turn, provider, parse_call
+
+
+def test_archive_restore_invalidates_scope_even_in_same_chat(setup, monkeypatch):
+    _, db, _ = setup
+    draft, turn, _, _ = _series_dialog(setup, monkeypatch)
+    assert "после всех кругов" in turn("Разобрать")
+    assert _REST in turn("После всех кругов", call("ask_swim_import_question", {"question": _REST}))
+    for revision, action in enumerate(("archive", "restore")):
+        drafts.transition(db, draft["import_id"], drafts.SwimImportLifecycleRequest(
+            request_id=uuid4(), expected_revision=revision, action=action,
+        ))
+    restored = drafts.get_draft(db, draft["import_id"])
+    assert restored["revision"] == 2 and restored["source_text"] == draft["source_text"]
+    assert "после всех кругов" in turn("Три выдоха в воду.", target=restored)
+    assert drafts.get_draft(db, draft["import_id"]) == restored
+
+
+@pytest.mark.parametrize("answer, distance", [
+    ("Один раз после всех кругов.", 6800),
+    ("В каждом круге.", 7100),
+])
+def test_series_scope_survives_intervening_question(setup, monkeypatch, answer, distance):
+    _, db, _ = setup
+    draft, turn, provider, _ = _series_dialog(setup, monkeypatch)
+    assert "после всех кругов" in turn("Разобрать")
+    assert _REST in turn(answer, call("ask_swim_import_question", {"question": _REST}))
+    assert drafts.get_draft(db, draft["import_id"]) == draft
+    turn("Три выдоха в воду.")
+    saved = drafts.get_draft(db, draft["import_id"])
+    assert saved["revision"] == 1 and saved["source_text"] == draft["source_text"]
+    assert saved["summary"]["distance_meters"] == distance
+    assert not library.list_programs(db)
+    assert "swim_rounds" not in str(provider.calls)
+
+
+@pytest.mark.parametrize("tool", ["ask_swim_import_question", "parse_swim_import"])
+def test_series_duplicate_question_retries_once_then_exits(setup, monkeypatch, tool):
+    _, db, _ = setup
+    draft, turn, provider, parse_call = _series_dialog(setup, monkeypatch)
+    assert "после всех кругов" in turn("Разобрать")
+    duplicate = call(tool, {"question": "Уточните, пожалуйста. " + _SCOPE})
+    reply = turn("После всех кругов.", duplicate, duplicate, parse_call)
+    assert _SCOPE not in reply and "вручную" in reply and len(provider.calls) == 3
+    assert drafts.get_draft(db, draft["import_id"]) == draft
+    turn("Продолжить", duplicate, parse_call)
+    assert len(provider.calls) == 5
+    assert drafts.get_draft(db, draft["import_id"])["summary"]["distance_meters"] == 6800
+
+
+@pytest.mark.parametrize("message, expected", [
+    ("Поправка: в каждом круге.", 7100),
+    ("Поправка: ДЗ 1, последние 100 м — не знаю, куда включать", None),
+    ("Отзываю ответ про 100 м купание.", None),
+    ("Три выдоха. Поправка: ДЗ 1, последние 100 м — не знаю, куда включать", None),
+    ("ДЗ 1, последние 100 м — не знаю, сколько отдыхать.", 6800),
+    ("Поправка: ДЗ 2, последние 100 м — не знаю, куда включать", 6800),
+    ("В каждом круге или после всех кругов?", None),
+    ("В каждом круге. Один раз после всех кругов.", None),
+    ("В каждом круге?", None),
+])
+def test_series_correct_or_withdraw(setup, monkeypatch, message, expected):
+    _, db, _ = setup
+    draft, turn, _, _ = _series_dialog(setup, monkeypatch)
+    turn("После всех кругов", call("ask_swim_import_question", {"question": _REST}))
+    turn(message)
+    saved = drafts.get_draft(db, draft["import_id"])
+    if expected is None:
+        assert saved == draft
+    else:
+        assert saved["summary"]["distance_meters"] == expected
+
+
+@pytest.mark.parametrize("fresh", [True, False])
+def test_series_scope_is_private_to_one_chat_and_import(setup, monkeypatch, fresh):
+    _, db, _ = setup
+    draft, turn, _, _ = _series_dialog(setup, monkeypatch)
+    turn("После всех кругов", call("ask_swim_import_question", {"question": _REST}))
+    target = draft if fresh else capture(db, draft["source_text"])
+    assert "в каждом круге" in turn("Три выдоха.", fresh=fresh, target=target)
+    assert drafts.get_draft(db, target["import_id"]) == target
+
+
+def test_series_identical_tails_only_bind_to_the_pending_workout(setup, monkeypatch):
+    from tests.smoke._swim_import_fixtures import SERIES_WEEK, flat_series_week
+
+    _, db, _ = setup
+    first = SERIES_WEEK.split("### ДЗ 2")[0]
+    source = first + first[first.index("###"):].replace("ДЗ 1", "ДЗ 2")
+    raw = flat_series_week()
+    one = raw["workouts"][0]
+    two = deepcopy(one)
+    two.update(id="w2", title="ДЗ 2")
+    for step in [*two["steps"], *two["steps"][-1]["steps"]]:
+        step["id"] += ".second"
+    raw["workouts"] = [one, two]
+    raw["source_spans"][0]["end"] = len(source)
+    draft, turn, _, _ = _series_dialog(setup, monkeypatch, source, raw)
+    assert "ДЗ 1" in turn("Разобрать")
+    assert "ДЗ 2" in turn("После всех кругов")
+    assert drafts.get_draft(db, draft["import_id"]) == draft
+    turn("В каждом круге")
+    saved = drafts.get_draft(db, draft["import_id"])
+    assert [w["distance_meters"] for w in saved["summary"]["workouts"]] == [2300, 2600]
+
+
+@pytest.mark.parametrize("question, duplicate", [
+    ("В ДЗ 1 последние 100 м плыть в каждом круге или только один раз в конце?", True),
+    ("100м купание в каждом круге?", True),
+    ("Отдых в каждом круге или после всех кругов?", False),
+    ("50 м без ласт в каждом круге или после всех кругов?", False),
+    ("100 м на спине в каждом круге или после всех кругов?", False),
+    ("ДЗ 2, 100 м купание в каждом круге или после всех кругов?", False),
+])
+def test_series_duplicate_needs_same_tail_and_topic(setup, monkeypatch, question, duplicate):
+    _, db, _ = setup
+    draft, turn, _, parse_call = _series_dialog(setup, monkeypatch)
+    assert "после всех кругов" in turn("Разобрать")
+    ask = call("ask_swim_import_question", {"question": question})
+    reply = turn("Один раз как заминка в конце", ask, parse_call if duplicate else {"tool_calls": []})
+    saved = drafts.get_draft(db, draft["import_id"])
+    if duplicate:
+        assert question not in reply
+        assert saved["summary"]["distance_meters"] == 6800
+    else:
+        assert question in reply and saved == draft
+
+
+def test_series_short_answer_needs_a_pending_boundary(setup, monkeypatch):
+    _, db, _ = setup
+    draft, turn, _, _ = _series_dialog(setup, monkeypatch)
+    assert "после всех кругов" in turn("Один раз как заминка в конце.")
+    assert drafts.get_draft(db, draft["import_id"]) == draft
+
+
+def test_series_other_use_of_rounds_does_not_reopen_scope(setup, monkeypatch):
+    _, db, _ = setup
+    draft, turn, _, _ = _series_dialog(setup, monkeypatch)
+    turn("После всех кругов", call("ask_swim_import_question", {"question": _REST}))
+    turn("Три выдоха в каждом круге.")
+    assert drafts.get_draft(db, draft["import_id"])["summary"]["distance_meters"] == 6800
+
+
+@pytest.mark.parametrize("message, expected", [
+    ("Три выдоха в воду.", 6800),
+    ("Поправка: ДЗ 1, последние 100 м — не знаю, куда включать", None),
+])
+def test_series_scope_after_provider_failure(setup, monkeypatch, message, expected):
+    _, db, _ = setup
+    draft, turn, _, _ = _series_dialog(setup, monkeypatch)
+    assert "после всех кругов" in turn("Разобрать")
+    assert _REST in turn("После всех кругов", call("ask_swim_import_question", {"question": _REST}))
+    failure = {"text": "", "tool_calls": [], "provider_error": "provider_failed"}
+    assert "Провайдер ИИ не смог" in turn(message, failure)
+    assert drafts.get_draft(db, draft["import_id"]) == draft
+    reply = turn("Три выдоха в воду.")
+    saved = drafts.get_draft(db, draft["import_id"])
+    if expected is None:
+        assert saved == draft and "после всех кругов" in reply
+    else:
+        assert saved["revision"] == 1 and saved["summary"]["distance_meters"] == expected
+
+
+def test_pending_scope_after_provider_failure(setup, monkeypatch):
+    _, db, _ = setup
+    draft, turn, _, _ = _series_dialog(setup, monkeypatch)
+    assert "после всех кругов" in turn("Разобрать")
+    failure = {"text": "", "tool_calls": [], "provider_error": "provider_failed"}
+    assert "Провайдер ИИ не смог" in turn("Повтори вопрос.", failure)
+    assert drafts.get_draft(db, draft["import_id"]) == draft
+    turn("Один раз как заминка в конце.")
+    saved = drafts.get_draft(db, draft["import_id"])
+    assert saved["revision"] == 1 and saved["summary"]["distance_meters"] == 6800
