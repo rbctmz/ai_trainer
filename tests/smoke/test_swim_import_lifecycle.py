@@ -348,3 +348,26 @@ def test_two_candidate_confirmations_have_one_winner(setup):
         assert set(pool.map(confirm, [first, second])) == {2, "swim_import_stale"}
     assert client.get(url).json()["revision"] == 2
     assert client.get(url + "/revisions/1").json() == draft
+
+
+def test_reparse_scope_survives_rest_and_duplicate_without_replacing_draft(setup):
+    client, db, provider = setup
+    draft = parse(db, capture(db, SERIES_WEEK), **flat_series_week())
+    url = f"{ROOT}/{draft['import_id']}/reparse"
+    parse_call = call("parse_swim_import", {"content": flat_series_week()})
+    rest = call("ask_swim_import_question", {"question": "Сколько выдохов?"})
+    repeat = call("parse_swim_import", {"question": "100 м купание в каждом круге или после всех кругов?"})
+    provider.rounds = [parse_call, rest, repeat, parse_call]
+    first = client.post(url, json=command(1, message="Разобрать")).json()
+    chat = first["chat_id"]
+    answer = command(1, message="После всех кругов", chat_id=chat)
+    second = client.post(url, json=answer).json()
+    assert second["message"] == "Сколько выдохов?"
+    assert client.post(url, json=answer).json() == second
+    assert "swim_rounds" not in str(second)
+    final = command(1, message="Три выдоха.", chat_id=chat)
+    candidate = client.post(url, json=final).json()
+    assert candidate["summary"]["distance_meters"] == 6800
+    assert "swim_rounds" not in str(provider.calls)
+    assert store.get_draft(db, draft["import_id"]) == draft
+    assert len(provider.calls) == 4
