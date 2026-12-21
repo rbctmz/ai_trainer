@@ -1,0 +1,247 @@
+"""Private answers for one Coach import. Only source-bound choices affect structure."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import re
+from typing import Any
+
+from models.swim_import_series import _DOSE, _REST, _WORKOUT, _lines, rest_key
+from models.swim_program import canonical_json
+from models.swim_round_clarifications import RoundClarifications, _LABEL, _WITHDRAWAL
+
+
+_LIMIT = 16
+_SERIES = re.compile(r"(?<!\d)(\d{1,3})\s*[xх×]\s*(\d{1,6})(?!\d)", re.I)
+_POLITE = re.compile(r"^(?:уточните|подскажите|скажите)(?:,? пожалуйста)?[\s,:—-]+")
+_UNSURE = re.compile(r"\?|\b(?:или|возможно|наверное|может быть|не помню|не уверен[а]?|не ?понятно|не могу сказать)\b")
+_RETRY = re.compile(r"^(?:продолжи(?:ть)?|повтори(?:те)?|разбери|заново|пропусти|дальше|спасибо|понятно)\b")
+_CORRECTION = re.compile(r"^(?:исправляю|поправка|исправление)\b")
+_POOL = re.compile(r"\b(?:длин\w* (?:дорожки|бассейна)|(?:дорожк|бассейн)\w* (?:25|50))\b")
+_BREATHING = re.compile(r"\bдыхан\w*")
+_ROUNDS_TOPIC = re.compile(r"\bкруг(?:а|е|у|ов|и)?\b")
+_REST_TOPIC = re.compile(r"\b(?:отдых|пауз|выдох|секунд)\w*")
+_INCLUDE = re.compile(r"\b(?:включая (?:и )?последн\w*|(?:и )?после последнего|в конце тоже)\b")
+_OMIT = re.compile(
+    r"\b(?:только между|кроме последнего|без (?:паузы|отдыха) после последнего|"
+    r"не включая последн\w*|не после последнего|после последнего(?: (?:повтора|отрезка))? "
+    r"(?:(?:отдыхать|отдых|пауза) )?(?:не (?:нуж\w*|надо|делать|отдыхать|будет)|без отдыха|нет))\b"
+)
+_AMOUNT = re.compile(r"\b(\d+)\s*(?:глубоких )?(выдох\w*|секунд\w*|сек|с)\b")
+
+
+def _normalize(text: str) -> str:
+    text = " ".join(text.casefold().replace("ё", "е").split())
+    text = _SERIES.sub(r"\1×\2", text)
+    return re.sub(r"(\d)\s*(?:м(?:етров)?|m)\b", r"\1 м", text)
+
+
+def _key(question: str) -> str:
+    """Compare formatting only. Keep the workout, doses and wording intact."""
+    return _POLITE.sub("", _normalize(question)).strip(" .!?")
+
+
+def _length(text: str) -> bool:
+    return len(set(re.findall(r"(?<![\d×])(\d{1,3}(?:[.,]\d+)?)\s*(?:м\b|$|[.!])", text))) == 1
+
+
+def _different_topic(question: str, reply: str) -> bool:
+    # A short contextual answer may not name any topic. An explicit answer
+    # about another subject cannot resolve this question.
+    topics = (_POOL, _BREATHING, _ROUNDS_TOPIC, _REST_TOPIC)
+    mentioned = [topic for topic in topics if topic.search(reply)]
+    return bool(mentioned) and not any(topic.search(question) for topic in mentioned)
+
+
+def _explicit(text: str) -> bool:
+    return bool(re.search(r"\w", text)) and not any(
+        p.search(text) for p in (_WITHDRAWAL, _UNSURE, _RETRY)
+    )
+
+
+@dataclass(frozen=True)
+class _Series:
+    workout: str
+    dose: tuple[str, str]
+    amount: str
+    breaths: bool
+
+
+def _rest_series(source: str) -> dict[str, _Series]:
+    result = {}
+    workout = None
+    for line in _lines(source):
+        if header := _WORKOUT.fullmatch(line.text):
+            workout = header[1]
+        elif workout and (dose := _DOSE.match(line.text)) and dose[1]:
+            if rest := _REST.search(line.text, dose.end()):
+                result[rest_key(line)] = _Series(
+                    workout, dose.groups(), rest["amount"], rest["unit"].lower().startswith("выдох")
+                )
+    return result
+
+
+def _policy(text: str) -> str | None:
+    omit = _OMIT.search(text)
+    include = _INCLUDE.search(_OMIT.sub("", text))
+    if bool(omit) == bool(include):
+        return None
+    return "omit" if omit else "include"
+
+
+class SwimClarifications:
+    """Bounded server state. Never reconstruct decisions from unbound history."""
+
+    def __init__(self, source: str, binding: str, previous: Any, message: str):
+        self.rounds = RoundClarifications(source, binding, previous, message)
+        self.answers: dict[str, tuple[str, str]] = {}
+        self.rests: dict[str, str] = {}
+        self.series = _rest_series(source)
+        self.pending = ""
+        self.history_size = 0
+        if not source:
+            return
+        if isinstance(previous, dict) and previous.get("binding") == binding:
+            self._restore(previous)
+        self._apply(message.strip())
+
+    def _restore(self, previous: dict[str, Any]) -> None:
+        pending = previous.get("question")
+        if isinstance(pending, str) and len(pending) <= 500:
+            self.pending = pending
+        history_size = previous.get("history_size")
+        if type(history_size) is int and 0 < history_size <= _LIMIT:
+            self.history_size = history_size
+        answers = previous.get("answers")
+        if isinstance(answers, list):
+            for pair in answers[-_LIMIT:]:
+                if (isinstance(pair, list) and len(pair) == 2
+                        and isinstance(pair[0], str) and 0 < len(pair[0]) <= 500
+                        and isinstance(pair[1], str) and 0 < len(pair[1]) <= 1000):
+                    self.answers[_key(pair[0])] = (pair[0], pair[1])
+        rests = previous.get("rests")
+        if isinstance(rests, dict) and len(rests) <= _LIMIT:
+            self.rests = {k: v for k, v in rests.items() if k in self.series and v in ("include", "omit", "unspecified")}
+
+    def _target(self, text: str, pending: str = "") -> str | None:
+        labels = set(_LABEL.findall(text))
+        doses = set(_SERIES.findall(text))
+        if pending and _REST_TOPIC.search(pending):
+            asked_doses = set(_SERIES.findall(pending))
+            asked_labels = set(_LABEL.findall(pending))
+            if not doses:
+                if labels and asked_labels and labels != asked_labels:
+                    return None
+                doses = asked_doses
+            if doses == asked_doses and not labels:
+                labels = asked_labels
+        if len(doses) != 1 or len(labels) > 1:
+            return None
+        matches = [
+            k for k, line in self.series.items()
+            if line.dose in doses and (not labels or line.workout in labels)
+        ]
+        return matches[0] if len(matches) == 1 else None
+
+    def _apply_rest(self, text: str, pending: str) -> None:
+        # A long reply can describe more than one workout. Do not bind a
+        # decision in one section to an equally long series in another.
+        parts = re.split(r"(?=\bдз\s*№?\s*\d)", text) if len(_LABEL.findall(text)) > 1 else [text]
+        for part in parts:
+            if not (_INCLUDE.search(part) or _OMIT.search(part) or _WITHDRAWAL.search(part)):
+                continue
+            if not (_REST_TOPIC.search(part) or _REST_TOPIC.search(pending)):
+                continue
+            key = self._target(part, pending)
+            if not key:
+                continue
+            # A withdrawn choice must also override a stale policy echoed by
+            # the provider in a later parse. The original pause still exists.
+            self.rests[key] = "unspecified"
+            for q in list(self.answers):
+                if _REST_TOPIC.search(q) and self._target(q) == key:
+                    del self.answers[q]
+            line = self.series[key]
+            if any(
+                n != line.amount or unit.startswith("выдох") != line.breaths
+                for n, unit in _AMOUNT.findall(part)
+            ):
+                continue
+            if _explicit(part) and (policy := _policy(part)):
+                self.rests[key] = policy
+
+    def _correct(self, text: str, message: str) -> None:
+        # A correction addresses an existing answer, not the next question.
+        # Structural rest choices are already handled by _apply_rest.
+        labels = set(_LABEL.findall(text))
+        doses = set(_SERIES.findall(text))
+        matches = []
+        for key in self.answers:
+            if labels and set(_LABEL.findall(key)) != labels:
+                continue
+            if doses and set(_SERIES.findall(key)) != doses:
+                continue
+            if key in text or (_POOL.search(text) and _POOL.search(key)) or (
+                doses and _BREATHING.search(text) and _BREATHING.search(key)
+            ):
+                matches.append(key)
+        if len(matches) == 1:
+            key = matches[0]
+            question, _ = self.answers.pop(key)
+            if not _explicit(text) or len(message) > 1000 or _different_topic(key, text):
+                return
+            if not _POOL.search(key) or _length(text):
+                self.answers[key] = (question, message)
+
+    def _apply(self, message: str) -> None:
+        text = _normalize(message)
+        pending = _normalize(self.pending)
+        self._apply_rest(text, pending)
+        if _CORRECTION.search(text) or _WITHDRAWAL.search(text):
+            self._correct(text, message)
+            return
+        if not pending or len(message) > 1000 or not _explicit(text):
+            return
+        if pending.count("?") > 1 or _different_topic(pending, text):
+            return
+        if _POOL.search(pending) and not _length(text):
+            return
+        if self.rounds._question(self.pending):
+            return  # Round scope has a stricter, source-aware classifier.
+        if _REST_TOPIC.search(pending) and ("последн" in pending or _OMIT.search(pending)):
+            if self.rests.get(self._target(pending)) not in ("include", "omit"):
+                return
+        labels = set(_LABEL.findall(pending))
+        doses = set(_SERIES.findall(pending))
+        if labels and _LABEL.findall(text) and set(_LABEL.findall(text)) != labels:
+            return
+        if doses and _SERIES.findall(text) and set(_SERIES.findall(text)) != doses:
+            return
+        self.answers[_key(pending)] = (self.pending, message)
+        self.pending = ""
+
+    def answered(self, question: str) -> bool:
+        return self.rounds.answered(question) or _key(question) in self.answers
+
+    def history(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        # Provider history is limited to this verified import. User text and
+        # model questions are data in a user message, never system directives.
+        history = messages[-self.history_size:] if self.history_size else []
+        if self.answers:
+            history = [{"role": "user", "content": canonical_json({
+                "Ответы на предыдущие вопросы": list(self.answers.values())[-_LIMIT:],
+            })}, *history]
+        return history
+
+    def snapshot(self, questions: list[str], *, keep_pending: bool = False) -> dict[str, Any]:
+        state = self.rounds.snapshot(questions, keep_pending=keep_pending)
+        if state is None:
+            state = {"binding": self.rounds.binding}
+        if len(questions) == 1 and len(questions[0]) <= 500:
+            state["question"] = questions[0]
+        elif keep_pending and not questions:
+            state["question"] = self.pending
+        state["history_size"] = min(_LIMIT, self.history_size + 2)
+        state["answers"] = list(self.answers.values())[-_LIMIT:]
+        state["rests"] = dict(list(self.rests.items())[-_LIMIT:])
+        return state
