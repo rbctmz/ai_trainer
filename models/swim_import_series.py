@@ -233,6 +233,11 @@ def _scope(text: str, rounds: int, meters: int) -> str | None:
     return None
 
 
+def rest_key(line: _Line) -> str:
+    """Identify one repeated dose inside a specific immutable source."""
+    return f"rest:{line.span.start}"
+
+
 def boundary_key(workout: _Line, header: _Line, tail: _Line) -> str:
     """Offsets are meaningful only within one immutable source."""
     return f"{workout.span.start}:{header.span.start}:{tail.span.start}"
@@ -283,6 +288,11 @@ def _align_workout(workout: SwimWorkoutV2, rows: list[_Line], answer: str | dict
     aligned = []
     for (node, pause), (line, dose, notes) in zip(nodes, doses):
         steps = _series(line, dose, node, pause)
+        if isinstance(answer, dict) and (policy := answer.get(rest_key(line))):
+            group = steps[0]
+            if not isinstance(group, SwimGroupV2) or not isinstance(group.steps[-1], RestStepV2):
+                raise SeriesMismatch
+            group.last_rest = policy
         for note in notes:
             _preserve(steps[0], note.text)
             steps[0].source_spans.append(note.span)
