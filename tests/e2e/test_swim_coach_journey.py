@@ -217,6 +217,7 @@ def test_coach_cues_visible_in_draft_preview_and_saved_version(web_stack):
 
 @pytest.mark.parametrize("answer, total", [
     ("Один раз после всех кругов.", 6800),
+    ("Один раз как заминка в конце", 6800),
     ("В каждом круге.", 7100),
 ])
 def test_round_answer_survives_repeat_or_change_of_topic(web_stack, answer, total):
@@ -237,7 +238,7 @@ def test_round_answer_survives_repeat_or_change_of_topic(web_stack, answer, tota
         dialogue.get_by_role("button", name="Отправить Коучу").click()
 
     send(answer)
-    if total == 7100:
+    if answer != "Один раз после всех кругов.":
         expect(dialogue).to_contain_text("Сколько выдохов между сотнями")
         assert api_get(web_stack, path) == original
         send("Три выдоха в воду.")

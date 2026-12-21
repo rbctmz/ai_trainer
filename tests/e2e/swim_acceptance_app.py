@@ -54,7 +54,7 @@ class SyntheticNativeProvider:
                             "плыть в каждом круге или один раз после всех кругов?"
                         )},
                     }]}
-                if reply == "В каждом круге.":
+                if reply in {"В каждом круге.", "Один раз как заминка в конце"}:
                     return {"text": "", "tool_calls": [{
                         "id": "rest-question", "name": "ask_swim_import_question",
                         "arguments": {"question": "Сколько выдохов между сотнями в ДЗ 2?"},
