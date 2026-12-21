@@ -14,6 +14,8 @@
 
 Observed — в models/swim_coach_tools.py есть поиск по каталогу. Inferred — стоит проверить, доступен ли он до предложения структуры. Verified by — get_tool_schemas в режиме propose_only оставляет только разбор и вопрос, а api/swim_coach_service.py ограничивает первый вызов. Содержание ответов реальной модели не проверялось.
 
+Observed — CI на 750cc55 остановился на import file mismatch при сборе двух одноимённых модулей. Inferred — раздельный запуск скрывал конфликт. Verified by — после переименования браузерного файла в test_swim_exercise_context_journey.py общий сбор через scripts/run_isolated_tests.py --collect-only -m "not live and not debug and not e2e" tests/ выбрал 5 152 из 5 408 тестов без ошибок.
+
 ## Decision Log
 
 21 декабря, интегратор. Искать совпадения локально до запроса модели, чтобы не расходовать дополнительный вызов и сохранить лимит попыток. Передавать минимум данных. Явное связывание шага с ревизией проверяет существующий код импорта.
@@ -40,9 +42,9 @@ Observed — без выборки оба браузерных сценария 
 
 В отдельной копии с Python 3.11, зависимостями requirements.txt, requirements-dev.txt и requirements-web.txt, Node 24, зависимостями web и Chromium для Playwright выполнить из корня проекта. Изолированный запуск создаст временную базу и запустит тестовые серверы.
 
-    python scripts/run_isolated_tests.py -q -m e2e tests/e2e/test_swim_exercise_context.py
+    python scripts/run_isolated_tests.py -q -m e2e tests/e2e/test_swim_exercise_context_journey.py
     python scripts/run_isolated_tests.py -q -m "not live and not debug and not e2e" tests/smoke/test_*swim*.py tests/smoke/test_{deepseek_provider,deepseek_responses_provider,coach_native_tools,ai_coach_runtime,coach_token_budget,ai_provider_probes,issue_555_review_regressions,coach_activity_structure_tool,contract_extractor,api_call_inventory,web_contract_drift,chat_manager_config}.py
-    python scripts/run_isolated_tests.py -q -m e2e tests/e2e/test_swim_{coach_journey,reparse_journey,import_ui,exercise_ui,exercise_context}.py
+    python scripts/run_isolated_tests.py -q -m e2e tests/e2e/test_swim_{coach_journey,reparse_journey,import_ui,exercise_ui,exercise_context_journey}.py
     python -m ruff check .
     npm --prefix web run contract:extract -- --check
     git diff --check origin/main
