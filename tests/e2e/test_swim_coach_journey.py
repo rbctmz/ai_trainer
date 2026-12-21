@@ -252,3 +252,70 @@ def test_round_answer_survives_repeat_or_change_of_topic(web_stack, answer, tota
     preview.click()
     expect(page.get_by_role("region", name="Предпросмотр сохранения")).to_be_visible()
     assert api_get(web_stack, "/api/swim-programs")["items"] == programs
+
+
+@pytest.mark.parametrize("reparse", [False, True])
+def test_clarifications_reach_the_correct_series(web_stack, reparse):
+    from tests.e2e import swim_clarification_scenario as scenario
+    from tests.smoke._swim_import_fixtures import flat_series_week
+
+    page = web_stack.page
+    programs = api_get(web_stack, "/api/swim-programs")["items"]
+    if reparse:
+        original = seeded_draft(web_stack, {**flat_series_week(), "source_text": scenario.SOURCE})
+    else:
+        original = api_post(web_stack, "/api/swim-imports", {
+            "source_text": scenario.SOURCE, "request_id": str(uuid4()),
+        })
+    path = "/api/swim-imports/" + original["import_id"]
+    page.goto(web_stack.web_base + "/coach/swim?draft=" + original["import_id"])
+    if reparse:
+        page.get_by_role("button", name="Разобрать заново", exact=True).click()
+        panel = page.get_by_role("dialog", name="Разобрать заново")
+        panel.get_by_role("button", name="Начать разбор").click()
+    else:
+        panel = page.get_by_role("region", name="Диалог о программе")
+        panel.get_by_role("button", name="Разобрать с Коучем").click()
+
+    def reply(answer):
+        panel.get_by_label("Ответ Коучу" if reparse else "Запрос Коучу").fill(answer)
+        panel.get_by_role("button", name="Отправить ответ" if reparse else "Отправить Коучу").click()
+
+    expect(panel).to_contain_text(scenario.BREATHING)
+    reply(scenario.INSTRUCTION)
+    expect(panel).to_contain_text(scenario.ROUNDS)
+    reply(scenario.COOLDOWN)
+    expect(panel).to_contain_text(scenario.REST)
+    if reparse:
+        with page.expect_response(re.compile(r"/reparse(?:\?|$)")) as response:
+            reply(scenario.OMIT)
+        expect(panel.get_by_role("region", name="Новый разбор")).to_contain_text(re.compile(r"6\s?800\s?м"))
+        result = response.value.json()
+        panel.get_by_role("button", name="Отмена").click()
+        expect(panel).not_to_be_visible()
+        assert api_get(web_stack, path) == original
+    else:
+        reply(scenario.INCLUDE)
+        preview = page.get_by_role("button", name="Подготовить предпросмотр")
+        expect(preview).to_be_enabled()
+        expect(panel.get_by_text(scenario.BREATHING)).to_have_count(1)
+        result = api_get(web_stack, path)
+        assert result["revision"] == 1
+        preview.click()
+        expect(page.get_by_role("region", name="Предпросмотр сохранения")).to_be_visible()
+
+    assert result["summary"]["distance_meters"] == 6800
+    assert result["summary"]["source_gaps"] == []
+    one, two, three = result["document"]["workouts"]
+    assert one["steps"][-1]["quantity"]["meters"] == 100
+    series = two["steps"][2]
+    assert series["repeat"]["count"]["minimum"] == 12
+    assert series["last_rest"] == ("omit" if reparse else "include")
+    assert series["steps"][-1]["breaths"]["minimum"] == 3
+    assert not any(w["node_id"] == series["id"] for w in result["summary"]["warnings"])
+    long_set = three["steps"][-1]
+    assert long_set["last_rest"] == "unspecified"
+    assert long_set["repeat"]["count"]["minimum"] == 4
+    assert long_set["steps"][0]["quantity"]["meters"] == 400
+    assert "Нечётные 150м" in long_set["instructions"] and "Чётные 125м" in long_set["instructions"]
+    assert api_get(web_stack, "/api/swim-programs")["items"] == programs
