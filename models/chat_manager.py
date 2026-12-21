@@ -171,7 +171,9 @@ class ChatManager:
             return True
         return False
     
-    def add_message(self, chat_id: str, role: str, content: str) -> bool:
+    def add_message(
+        self, chat_id: str, role: str, content: str, *, swim_rounds: Optional[Dict[str, Any]] = None,
+    ) -> bool:
         """Добавляет сообщение в чат"""
         chat_data = self.load_chat(chat_id)
         if not chat_data:
@@ -184,6 +186,11 @@ class ChatManager:
             "timestamp": datetime.now().isoformat()
         }
         chat_data["messages"].append(message)
+        # Служебная привязка действует только для последнего ответа. Не включаем её
+        # в сообщения, которые читает клиент или получает модель.
+        chat_data.pop("swim_rounds", None)
+        if role == "assistant" and swim_rounds:
+            chat_data["swim_rounds"] = swim_rounds
         
         # Автоматически обновляем название чата на основе первого сообщения
         if len(chat_data["messages"]) == 1 and role == "user":

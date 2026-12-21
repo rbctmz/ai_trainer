@@ -17,7 +17,7 @@ from models.swim_program import canonical_json
 _TTL = timedelta(minutes=30)
 
 
-def _receipt(row: sqlite3.Row) -> dict[str, Any]:
+def _receipt(row: sqlite3.Row, *, private: bool = False) -> dict[str, Any]:
     if row["result_json"] is None:
         raise SwimImportError("reparse_pending")
     try:
@@ -30,6 +30,8 @@ def _receipt(row: sqlite3.Row) -> dict[str, Any]:
             or value["candidate_id"] != row["candidate_id"]
         ):
             raise ValueError("invalid proposal binding")
+        if not private:
+            value.pop("swim_rounds", None)
         return value
     except (ValueError, KeyError, TypeError) as exc:
         raise SwimImportError("corrupt", 503) from exc
@@ -47,9 +49,12 @@ def _history(
         raise SwimImportError("stale_candidate")
     history = []
     for row in reversed(rows):
-        result = _receipt(row)
+        result = _receipt(row, private=True)
         history.append({"role": "user", "content": row["user_message"]})
         history.append({"role": "assistant", "content": result["message"]})
+    # Only the latest verified receipt in this conversation may supply state.
+    if "swim_rounds" in result:
+        history[-1]["swim_rounds"] = result["swim_rounds"]
     return history
 
 
@@ -107,6 +112,7 @@ def propose(
             )
             if updated.rowcount != 1:
                 raise SwimImportError("stale_candidate")
+        response.pop("swim_rounds", None)
         return response
     except Exception:
         with store._connection(db, write=True) as conn:
