@@ -19,6 +19,7 @@ _RETRY = re.compile(r"^(?:продолжи(?:ть)?|повтори(?:те)?|ра
 _CORRECTION = re.compile(r"^(?:исправляю|поправка|исправление)\b")
 _POOL = re.compile(r"\b(?:длин\w* (?:дорожки|бассейна)|(?:дорожк|бассейн)\w* (?:25|50))\b")
 _BREATHING = re.compile(r"\bдыхан\w*")
+_ROUNDS_TOPIC = re.compile(r"\bкруг(?:а|е|у|ов|и)?\b")
 _REST_TOPIC = re.compile(r"\b(?:отдых|пауз|выдох|секунд)\w*")
 _INCLUDE = re.compile(r"\b(?:включая (?:и )?последн\w*|(?:и )?после последнего|в конце тоже)\b")
 _OMIT = re.compile(
@@ -42,6 +43,14 @@ def _key(question: str) -> str:
 
 def _length(text: str) -> bool:
     return len(set(re.findall(r"(?<![\d×])(\d{1,3}(?:[.,]\d+)?)\s*(?:м\b|$|[.!])", text))) == 1
+
+
+def _different_topic(question: str, reply: str) -> bool:
+    # A short contextual answer may not name any topic. An explicit answer
+    # about another subject cannot resolve this question.
+    topics = (_POOL, _BREATHING, _ROUNDS_TOPIC, _REST_TOPIC)
+    mentioned = [topic for topic in topics if topic.search(reply)]
+    return bool(mentioned) and not any(topic.search(question) for topic in mentioned)
 
 
 def _explicit(text: str) -> bool:
@@ -117,11 +126,15 @@ class SwimClarifications:
     def _target(self, text: str, pending: str = "") -> str | None:
         labels = set(_LABEL.findall(text))
         doses = set(_SERIES.findall(text))
-        if not doses and pending and _REST_TOPIC.search(pending):
-            if labels and _LABEL.findall(pending) and labels != set(_LABEL.findall(pending)):
-                return None
-            doses = set(_SERIES.findall(pending))
-            labels = labels or set(_LABEL.findall(pending))
+        if pending and _REST_TOPIC.search(pending):
+            asked_doses = set(_SERIES.findall(pending))
+            asked_labels = set(_LABEL.findall(pending))
+            if not doses:
+                if labels and asked_labels and labels != asked_labels:
+                    return None
+                doses = asked_doses
+            if doses == asked_doses and not labels:
+                labels = asked_labels
         if len(doses) != 1 or len(labels) > 1:
             return None
         matches = [
@@ -175,7 +188,9 @@ class SwimClarifications:
         if len(matches) == 1:
             key = matches[0]
             question, _ = self.answers.pop(key)
-            if _POOL.search(key) and _explicit(text) and len(message) <= 1000 and _length(text):
+            if not _explicit(text) or len(message) > 1000 or _different_topic(key, text):
+                return
+            if not _POOL.search(key) or _length(text):
                 self.answers[key] = (question, message)
 
     def _apply(self, message: str) -> None:
@@ -187,7 +202,9 @@ class SwimClarifications:
             return
         if not pending or len(message) > 1000 or not _explicit(text):
             return
-        if pending.count("?") > 1 or (_POOL.search(pending) and not _length(text)):
+        if pending.count("?") > 1 or _different_topic(pending, text):
+            return
+        if _POOL.search(pending) and not _length(text):
             return
         if self.rounds._question(self.pending):
             return  # Round scope has a stricter, source-aware classifier.
