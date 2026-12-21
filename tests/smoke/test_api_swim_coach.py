@@ -1395,6 +1395,10 @@ def test_series_duplicate_question_retries_once_then_exits(setup, monkeypatch, t
 
 @pytest.mark.parametrize("message, expected", [
     ("Поправка: в каждом круге.", 7100),
+    ("Поправка: ДЗ 1, последние 100 м — не знаю, куда включать", None),
+    ("Отзываю ответ про 100 м купание.", None),
+    ("ДЗ 1, последние 100 м — не знаю, сколько отдыхать.", 6800),
+    ("Поправка: ДЗ 2, последние 100 м — не знаю, куда включать", 6800),
     ("В каждом круге или после всех кругов?", None),
     ("В каждом круге. Один раз после всех кругов.", None),
     ("В каждом круге?", None),
@@ -1479,3 +1483,35 @@ def test_series_other_use_of_rounds_does_not_reopen_scope(setup, monkeypatch):
     turn("После всех кругов", call("ask_swim_import_question", {"question": _REST}))
     turn("Три выдоха в каждом круге.")
     assert drafts.get_draft(db, draft["import_id"])["summary"]["distance_meters"] == 6800
+
+
+@pytest.mark.parametrize("message, expected", [
+    ("Три выдоха в воду.", 6800),
+    ("Поправка: ДЗ 1, последние 100 м — не знаю, куда включать", None),
+])
+def test_series_scope_after_provider_failure(setup, monkeypatch, message, expected):
+    _, db, _ = setup
+    draft, turn, _, _ = _series_dialog(setup, monkeypatch)
+    assert "после всех кругов" in turn("Разобрать")
+    assert _REST in turn("После всех кругов", call("ask_swim_import_question", {"question": _REST}))
+    failure = {"text": "", "tool_calls": [], "provider_error": "provider_failed"}
+    assert "Провайдер ИИ не смог" in turn(message, failure)
+    assert drafts.get_draft(db, draft["import_id"]) == draft
+    reply = turn("Три выдоха в воду.")
+    saved = drafts.get_draft(db, draft["import_id"])
+    if expected is None:
+        assert saved == draft and "после всех кругов" in reply
+    else:
+        assert saved["revision"] == 1 and saved["summary"]["distance_meters"] == expected
+
+
+def test_pending_scope_after_provider_failure(setup, monkeypatch):
+    _, db, _ = setup
+    draft, turn, _, _ = _series_dialog(setup, monkeypatch)
+    assert "после всех кругов" in turn("Разобрать")
+    failure = {"text": "", "tool_calls": [], "provider_error": "provider_failed"}
+    assert "Провайдер ИИ не смог" in turn("Повтори вопрос.", failure)
+    assert drafts.get_draft(db, draft["import_id"]) == draft
+    turn("Один раз как заминка в конце.")
+    saved = drafts.get_draft(db, draft["import_id"])
+    assert saved["revision"] == 1 and saved["summary"]["distance_meters"] == 6800
