@@ -7,8 +7,8 @@
 ## Progress
 
 - [x] 2026-12-21 11:19Z. Сверена база 64380cc и записаны критерии.
-- [ ] Подтвердить отказы в изоляции.
-- [ ] Реализовать и проверить оба пути.
+- [x] 2026-12-21 11:22Z. Подтверждены восемь исходных отказов HTTP и два отказа браузера.
+- [x] 2026-12-21 17:38Z. Проверены оба пути на 61ed0a4. CI и ревью отслеживаются в [PR #931](https://github.com/rbctmz/ai_trainer/pull/931).
 
 ## Surprises & Discoveries
 
@@ -18,9 +18,11 @@ Observed — повтор вопроса о дыхании на шестом х�
 
 21 декабря, интегратор. Расширить существующее хранилище уточнений из #928 без изменений клиентских схем. Данные ответа ограничены текущим источником. Числа и различия тренировок значимы. Границу паузы применять в проверенной структуре Python.
 
+21 декабря, Domain/API. В models/swim_clarifications.py хранить до 16 пар, ограничить вопрос 500, ответ 1 000 символами. Передавать их как данные пользователя. Сопоставлять нормализованные вопросы, сохраняя различия между номерами, сериями и тренировками. Для уточнений последней паузы использовать позицию строки в неизменном исходнике. Явный отзыв сбрасывает поле даже при устаревшем выборе модели.
+
 ## Outcomes & Retrospective
 
-Ожидается изолированное воспроизведение с тестовым провайдером. Результат живой модели не является воспроизводимым приёмочным тестом.
+На исходной версии предпросмотр оставался недоступным при повторе вопроса. В сравнении получалось unspecified вместо omit. На 61ed0a4 прошли 720 тестов Python по плаванию, чату, провайдерам и контрактам, 27 тестов Playwright, Ruff и проверка актуальности контракта. На неделе из тестовых данных проверены единственный вопрос о дыхании, 6 800 м, 4×400 м с исходными указаниями и оба варианта паузы на 12×100 м. Смена диалога, изменение ревизии и отмена предложения проверены отдельно. Живая модель не использовалась. Сопоставление по формату не гарантирует распознавания произвольных перефразировок.
 
 ## Context and Orientation
 
@@ -34,8 +36,8 @@ Observed — повтор вопроса о дыхании на шестом х�
 
 В отдельной копии с Python 3.11, зависимостями requirements.txt, requirements-dev.txt и requirements-web.txt, установленными зависимостями web и Chromium для Playwright выполнить из корня следующие команды. Временную базу и сервер создаёт тестовый набор.
 
-    python scripts/run_isolated_tests.py -q -m "not live and not debug and not e2e" tests/smoke/test_*swim*.py tests/smoke/test_chat_manager_config.py
-    python scripts/run_isolated_tests.py -q -m e2e tests/e2e/test_swim_coach_journey.py tests/e2e/test_swim_reparse_journey.py
+    python scripts/run_isolated_tests.py -q -m "not live and not debug and not e2e" tests/smoke/test_*swim*.py tests/smoke/test_{deepseek_provider,deepseek_responses_provider,coach_native_tools,ai_coach_runtime,coach_token_budget,ai_provider_probes,issue_555_review_regressions,coach_activity_structure_tool,contract_extractor,api_call_inventory,web_contract_drift,chat_manager_config}.py
+    python scripts/run_isolated_tests.py -q -m e2e tests/e2e/test_swim_coach_journey.py tests/e2e/test_swim_reparse_journey.py tests/e2e/test_swim_import_ui.py
     python -m ruff check .
     npm --prefix web run contract:extract -- --check
     git diff --check origin/main
