@@ -15,6 +15,7 @@ from models.swim_coach_tools import (
 )
 from models.swim_program import canonical_json
 from models.swim_clarifications import SwimClarifications
+from models.swim_exercise_context import EXERCISE_GUIDANCE
 
 LABELS = {
     "get_swim_import": "Просмотр программы",
@@ -232,8 +233,13 @@ def _run_tools(
     memory: SwimClarifications,
 ) -> tuple[list[dict[str, Any]], str | None, str | None]:
     """Shared bounded native execution, including the single #891 recovery attempt."""
+    reminder = memory.rounds.reminder()
     if tools.initial["document"] is None:
         history = memory.history(history)
+        # Provider-only data, shared by both attempts but never stored in chat.
+        if hints := tools.exercise_hints():
+            reminder += EXERCISE_GUIDANCE
+            history = [{"role": "user", "content": hints}, *history]
     code = None
     results = []
     clarification = None
@@ -284,7 +290,7 @@ def _run_tools(
             accept_round=accept_round,
             stop_on_tool_error=True,
             required_first_tool_names=required,
-            system_prompt_override=memory.rounds.reminder() + tools.system_prompt(),
+            system_prompt_override=reminder + tools.system_prompt(),
             raise_provider_errors=True,
             max_tokens_override=token_cap,
         )

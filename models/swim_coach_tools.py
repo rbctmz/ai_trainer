@@ -16,6 +16,7 @@ from pydantic_core import ErrorDetails
 from data import swim_exercise_store as exercises
 from data import swim_import_store as drafts
 from data import swim_program_store as programs
+from models.swim_exercise_context import exercise_context
 from models.swim_import import (
     AddNode,
     InitialContent,
@@ -245,6 +246,14 @@ class SwimCoachTools:
         self._read_count = 0
         self._mutation_key: str | None = None
         self._mutation_result: dict[str, Any] | None = None
+
+    def exercise_hints(self) -> str | None:
+        """Read only current versions in the import's own catalog."""
+        try:
+            versions = exercises.list_exercises(self.db)
+        except exercises.SwimExerciseError:
+            return None
+        return exercise_context(self.initial["source_text"], versions)
 
     def system_prompt(self) -> str:
         return (
