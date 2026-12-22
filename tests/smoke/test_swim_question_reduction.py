@@ -80,7 +80,7 @@ def test_reparse_uses_hint_and_preserves_draft(reparse_setup):  # noqa: F811
 @pytest.mark.parametrize("line", [
     "310 м (25 м А + 50 м Б)", "300 м (25–50 м А + 50 м Б)",
     "300 м (25 м А или Б + 50 м В)", "300 м (25 м А + 50 м Б) по желанию",
-    "300 м (0 м А + 50 м Б)", "300 м (25 м А + 50 м Б + 25 м В)",
+    "300 м (0 м А + 50 м Б)", "300 м (25 м А + 50 м Б + 25 В)",
     "300 м (25 м А + 50 м Б?)", "300 м (25 м А + 50 м Б 2х)",
     "3×300 м (25 м А + 50 м Б)", "300 м (25 м А + 50 м Б/В)",
 ])
@@ -173,3 +173,17 @@ def test_neighbouring_equal_tails_and_correction():
 ])
 def test_mixed_round_decision_requires_one_clear_target(message):
     assert not _respond(_TAIL, message).rounds.choices
+
+
+def test_three_legs_and_drill_names_are_not_extra_distances(coach_setup, monkeypatch):  # noqa: F811
+    source = (
+        SERIES_WEEK.replace("900м кроль", "900 м ласты (50 м упражнение + 50 м ноги + 50 м кроль)")
+        .replace("500 м разминка", "500 м разминка (50 м А + 25 м Б + 50 м В)")
+    )
+    _, turn, provider, _ = _series_dialog(coach_setup, monkeypatch, source)
+    turn("Начать", _ask(_QUESTION))
+    prompt = provider.calls[0][2].split("SOURCE_DATA_JSON")[0]
+    assert "ДЗ 1, 900 м = 6 × (50 м + 50 м + 50 м)" in prompt
+    assert "ДЗ 3, 500 м = 4 × (50 м + 25 м + 50 м)" in prompt
+    assert "ДЗ 1, 100 м = 1 × (50 м + 50 м)" in prompt
+    assert "ласты" not in prompt and "2+1" not in prompt
