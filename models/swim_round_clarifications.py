@@ -103,7 +103,9 @@ class RoundClarifications:
             return
         # A workout heading governs its own section only. Collect all
         # statements before applying choices, including conflicting ones.
-        sections = re.split(r"(?<=[.!?;,])\s*(?=(?:в )?дз\s*№?\s*\d)", text)
+        sections = re.split(r"(?<=[.!?;])\s*(?=(?:(?:в|для) )?дз\s*№?\s*\d)", text)
+        if len(sections) > 1 and not _LABEL.search(sections[0]):
+            sections[:2] = [" ".join(sections[:2])]
         decisions: dict[str, set[str | None]] = {}
         for section in sections:
             if not (_EACH.search(section) or _AFTER.search(section) or _WITHDRAWAL.search(section)):
@@ -152,6 +154,7 @@ class RoundClarifications:
             return None
         text = re.sub(r"^(?:поправка|исправление|исправляю|уточнение)\s*[:,—-]\s*", "", text)
         text = re.sub(r"^(?:в )?дз\s*№?\s*\d+\s*[:,—-]?\s*", "", text)
+        text = re.sub(r"\b(купани[ея]) выполня(?:ется|ются)\b", r"\1", text)
         return _scope(text, block.rounds, block.meters)
 
     def _question(self, question: str) -> str | None:

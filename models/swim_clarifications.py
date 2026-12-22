@@ -64,7 +64,7 @@ _QUOTES = {"«": "»", "„": "“", "“": "”", '"': '"'}
 _KEEP_BOTH = re.compile(
     r"\b(?:остав\w*|сохран\w*) (?:оба варианта|обе схемы|выбор (?:пловцу|за пловцом)|варианты)\b"
 )
-_NUMBERS = re.compile(r"\bномер\w* (?:отрезк|повтор)\w*")
+_NUMBERS = re.compile(r"\bномер\w* (?:\d+-метров\w* )?(?:отрезк|повтор)\w*")
 _EVEN = re.compile(r"\bчетн\w*")
 _ODD = re.compile(r"\bнечетн\w*")
 
@@ -100,17 +100,29 @@ def _same_ids(question: str, answer: str) -> bool:
     return True
 
 
-def _explicit_part(question: str, reply: str) -> bool:
-    if _KEEP_BOTH.search(reply) and not re.search(r"\bне (?:остав|сохран)", reply):
-        # A retained list of breathing rhythms is a decision, not uncertainty.
-        reply = re.sub(r"\b(\d+|два|три|четыре) или (?=\d+|два\b|три\b|четыре\b)", r"\1 и ", reply)
-    if not _explicit(reply) or not _same_ids(question, reply) or _different_topic(question, reply):
+def _decision(reply: str) -> bool:
+    if re.search(r"\bне (?:остав|сохран)|\b(?:вроде|вероятно|кажется|пожалуй|либо)\b", reply):
         return False
     if re.search(r"\bда\b", reply) and re.search(r"\bнет\b", reply):
         return False
+    if _KEEP_BOTH.search(reply) and _BREATHING.search(reply):
+        # A retained list of breathing rhythms is a decision, not uncertainty.
+        reply = re.sub(r"\b(\d+|два|три|четыре) или (?=\d+|два\b|три\b|четыре\b)", r"\1 и ", reply)
+    return _explicit(reply)
+
+
+def _explicit_part(question: str, reply: str) -> bool:
+    if not _decision(reply):
+        return False
     if _POOL.search(question):
-        return _length(reply)
+        return _length(reply) and not _different_topic(question, reply)
+    if _KEEP_BOTH.search(reply) and re.search(r"\b(?:ритм|дыхан|выбор)\w*", question):
+        return True
+    if _different_topic(question, reply):
+        return False
     if (_EVEN.search(question) and _ODD.search(reply)) or (_ODD.search(question) and _EVEN.search(reply)):
+        return False
+    if re.fullmatch(r"(?:да|нет)[.!]?", reply) and re.search(r"\b(?:что|как|како\w*|сколько)\b", question):
         return False
     return bool(re.search(
         r"\b(?:да|нет|остав\w*|сохран\w*|счита\w*|использ\w*|запис\w*|"
@@ -118,17 +130,27 @@ def _explicit_part(question: str, reply: str) -> bool:
     ))
 
 
-def _series_reply(questions: list[str], text: str) -> bool:
+def _series_reply(header: str, questions: list[str], text: str) -> bool:
     """Without matching numbers require all three distinct series decisions."""
     if not (len(questions) == 3 and _NUMBERS.search(questions[0]) and _EVEN.search(questions[1])
-            and re.search(r"\b(?:ритм|дыхан)\w*", questions[2])):
+            and re.search(r"\b(?:ритм|дыхан|выбор)\w*", questions[2]) and _decision(text)):
         return False
+    doses = set(_SERIES.findall(header))
+    if len(doses) != 1 or set(_SERIES.findall(text)) != doses:
+        return False
+    count = int(next(iter(doses))[0])
+
+    def assigned(sentence: str, odd: bool) -> bool:
+        numbers = {int(n) for n in re.findall(r"\b(\d{1,3})-го\b", sentence)}
+        if numbers:
+            return numbers == set(range(1 if odd else 2, count + 1, 2))
+        return bool((_ODD if odd else _EVEN).search(sentence))
+
     sentences = [s.strip() for s in re.split(r"[.!;]", text) if s.strip()]
     return (
-        _explicit(re.sub(r"(?<=\d) или (?=\d)", " и ", text))
-        and any(s.startswith("да") and _NUMBERS.search(s) for s in sentences)
-        and any(_ODD.search(s) and _KEEP_BOTH.search(s) and _BREATHING.search(s) for s in sentences)
-        and any(_EVEN.search(s) and "без" in s and _BREATHING.search(s) for s in sentences)
+        any(s.startswith("да") and _NUMBERS.search(s) for s in sentences)
+        and any(assigned(s, True) and _KEEP_BOTH.search(s) and _BREATHING.search(s) for s in sentences)
+        and any(assigned(s, False) and "без" in s and _BREATHING.search(s) for s in sentences)
     )
 
 
@@ -274,12 +296,12 @@ class SwimClarifications:
             return False
         prefix, replies = _list_parts(text)
         if not replies:
-            return bool(prefix) and _same_ids(pending, text) and _series_reply(questions, text)
+            return bool(prefix) and _same_ids(pending, text) and _series_reply(header, questions, text)
         if len(questions) != len(replies) or prefix.strip():
             return False
         for question, reply in zip(questions, replies):
             scoped = header + question
-            if not _explicit_part(scoped, reply):
+            if not _same_ids(scoped, reply) or not _explicit_part(question, reply):
                 return False
             if self.rounds._question(scoped) and not self.rounds.answered(scoped):
                 return False
