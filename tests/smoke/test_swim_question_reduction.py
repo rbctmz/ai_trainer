@@ -187,3 +187,25 @@ def test_three_legs_and_drill_names_are_not_extra_distances(coach_setup, monkeyp
     assert "ДЗ 3, 500 м = 4 × (50 м + 25 м + 50 м)" in prompt
     assert "ДЗ 1, 100 м = 1 × (50 м + 50 м)" in prompt
     assert "ласты" not in prompt and "2+1" not in prompt
+
+
+def test_different_sentence_about_pool_does_not_hide_round_answer():
+    memory = _respond(_TAIL, "ДЗ 1: 100 м купание один раз после всех четырёх кругов. Для всех тренировок бассейн 25 м.")
+    assert memory.answered(_TAIL)
+
+
+def test_pool_and_equipment_need_two_answers():
+    question = "1) Длина дорожки? 2) Нужны ласты?"
+    assert _respond(question, "1) 25 м. 2) Да.").answered(question)
+    assert not _respond(question, "1) 25 м.").answered(question)
+    assert not _respond(question, "1) 25 или 50 м. 2) Да.").answered(question)
+
+
+def test_explicit_unnumbered_series_answer_requires_all_three_decisions():
+    question = "ДЗ 2: „3×300 м, кроль“. 1) Это номера повторов? 2) Что оставить у чётных? 3) Ритм на выбор?"
+    numbering = "Да, это номера отрезков в серии 3×300 м. "
+    odd = "На нечётных 100 м дыхание 2/2 или 3/3 и 200 м ровно, оставить выбор пловцу, как в исходнике. "
+    even = "На чётных оставить без указания схемы дыхания. Кроль ровно на технику."
+    assert _respond(question, numbering + odd + even).answered(question)
+    for partial in (numbering + odd, odd + even, numbering + even, numbering + "Возможно " + odd + even):
+        assert not _respond(question, partial).answered(question)
