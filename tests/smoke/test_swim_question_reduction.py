@@ -272,3 +272,14 @@ def test_numbered_scope_and_withdrawal():
     assert not cancelled.answered(_QUESTION)
     incomplete = "1) Нужны ласты? 2) Уточните упражнение."
     assert not _respond(incomplete, "1) Да.").answered(incomplete)
+
+
+def test_rest_policy_does_not_borrow_a_different_numbered_reply():
+    question = "1) В ДЗ 2, 12×100 м нужен отдых? 2) Что делать с дыханием?"
+    reply = "1) Да. 2) Сохранить дыхание через два гребка, включая последний."
+    assert not _respond(question, reply).rests
+    explicit = "1) В ДЗ 2, 12×100 м отдыхать и после последнего? 2) Что делать с дыханием?"
+    answer = "1) Только между повторами. 2) Сохранить дыхание через два гребка, включая последний."
+    memory = _respond(explicit, answer)
+    assert list(memory.rests.values()) == ["omit"]
+    assert memory.answered(explicit)
