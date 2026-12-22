@@ -15,6 +15,7 @@ from models.swim_coach_tools import (
 )
 from models.swim_program import canonical_json
 from models.swim_clarifications import SwimClarifications
+from models.swim_import_series import alternation_hints
 from models.swim_exercise_context import EXERCISE_GUIDANCE
 
 LABELS = {
@@ -236,6 +237,12 @@ def _run_tools(
     reminder = memory.rounds.reminder()
     if tools.initial["document"] is None:
         history = memory.history(history)
+        reminder += alternation_hints(tools.initial["source_text"])
+        reminder += (
+            "Если остались существенные неясности, вызови ask_swim_import_question один раз "
+            "с коротким списком до 500 символов. Пронумеруй вопросы (1), 2), …), попроси "
+            "ответить по номерам. Не угадывай пропущенные данные.\n"
+        )
         # Provider-only data, shared by both attempts but never stored in chat.
         if hints := tools.exercise_hints():
             reminder += EXERCISE_GUIDANCE
