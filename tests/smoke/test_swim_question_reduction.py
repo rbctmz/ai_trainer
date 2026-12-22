@@ -257,3 +257,18 @@ def test_numbered_decisions_need_clear_polarity():
 def test_explicit_tail_and_pool_lengths_in_different_workouts(reply):
     assert _respond(_TAIL, reply).answered(_TAIL)
     assert not _respond(_TAIL, reply.replace("один раз", "не один раз")).answered(_TAIL)
+
+
+def test_mixed_distances_cannot_override_a_conflicting_round_count():
+    reply = "ДЗ 1: 3 круга. 100 м купание после всех кругов. Для всех тренировок бассейн 25 м."
+    assert not _respond(_TAIL, reply).rounds.choices
+
+
+def test_numbered_scope_and_withdrawal():
+    assert not _respond(_QUESTION, _ANSWER.replace("оба варианта", "оба варианта для чётных")).answered(_QUESTION)
+    memory = _respond(_QUESTION, _ANSWER)
+    state = json.loads(json.dumps(memory.snapshot([])))
+    cancelled = SwimClarifications(_SOURCE, "bound", state, "Отзываю ответ про дыхание в ДЗ 3.")
+    assert not cancelled.answered(_QUESTION)
+    incomplete = "1) Нужны ласты? 2) Уточните упражнение."
+    assert not _respond(incomplete, "1) Да.").answered(incomplete)
