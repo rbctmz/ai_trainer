@@ -1,0 +1,175 @@
+"""One user decision per unresolved swim question, even across a retry."""
+
+import json
+
+import pytest
+
+from data import swim_import_store as store
+from models.swim_clarifications import SwimClarifications
+from tests.smoke._swim_import_fixtures import SERIES_WEEK, flat_series_week
+from tests.smoke.test_api_swim_coach import _ask, _series_dialog, call, setup as coach_setup  # noqa: F401
+from tests.smoke.test_swim_import_lifecycle import ROOT, command, setup as reparse_setup  # noqa: F401
+from tests.smoke.test_swim_import_store import capture, parse
+
+
+pytestmark = pytest.mark.smoke
+
+_SOURCE = SERIES_WEEK.replace("300 м на спине", "300 м (25 м на спине + 50 м кроль)")
+_HINT = "ДЗ 2, 300 м = 4 × (25 м + 50 м)"
+_QUESTION = (
+    "ДЗ 3, 4×400 м. 1) Считать по номерам повторов? 2) Что делать с дыханием на чётных? "
+    "3) Как выбрать ритм дыхания на нечётных?"
+)
+_ANSWER = (
+    "1) Да, по номерам повторов. 2) Оставить чётные без схемы дыхания. "
+    "3) Сохранить оба варианта по исходнику, дыхание через два или три гребка на выбор."
+)
+_MIXED = (
+    "ДЗ 1: 100 м купание один раз после всех четырёх кругов. "
+    "ДЗ 2: 12×100 м, отдых 3 выдоха после каждой сотни, включая последнюю."
+)
+_TAIL = "В ДЗ 1, 100 м купание — в каждом круге или после всех кругов?"
+
+
+def _check_result(result):
+    assert result["summary"]["distance_meters"] == 6800
+    first, second, third = result["document"]["workouts"]
+    assert first["steps"][-1]["quantity"]["meters"] == 100
+    assert second["steps"][2]["last_rest"] == "include"
+    assert second["steps"][2]["steps"][1]["breaths"]["minimum"] == 3
+    assert second["steps"][3]["quantity"]["meters"] == 300
+    assert "25 м на спине + 50 м кроль" in second["steps"][3]["instructions"]
+    assert third["steps"][2]["repeat"]["count"]["minimum"] == 4
+
+
+def test_initial_parse_with_grouped_answers(coach_setup, monkeypatch):  # noqa: F811
+    draft, turn, provider, parse_call = _series_dialog(coach_setup, monkeypatch, _SOURCE)
+    assert _QUESTION in turn("Разобрать", _ask(_QUESTION))
+    assert _TAIL in turn(_ANSWER, _ask(_TAIL))
+    reply = turn(_MIXED, _ask(_QUESTION), parse_call)
+    assert _QUESTION not in reply and _TAIL not in reply and "обновлён" in reply
+    assert _HINT in provider.calls[0][2]
+    assert _ANSWER not in provider.calls[-1][2]
+    saved = store.get_draft(coach_setup[1], draft["import_id"])
+    assert saved["revision"] == 1
+    _check_result(saved)
+
+
+def test_reparse_uses_hint_and_preserves_draft(reparse_setup):  # noqa: F811
+    client, db, provider = reparse_setup
+    draft = parse(db, capture(db, _SOURCE), **flat_series_week())
+    url = f"{ROOT}/{draft['import_id']}/reparse"
+    provider.rounds = [
+        _ask(_QUESTION), _ask(_TAIL), _ask(_QUESTION, "parse_swim_import"),
+        call("parse_swim_import", {"content": flat_series_week()}),
+    ]
+    first = client.post(url, json=command(1, message="Заново")).json()
+    assert first["message"] == _QUESTION
+    prompt = provider.calls[0][2].split("SOURCE_DATA_JSON")[0]
+    assert _HINT in prompt and "Не переспрашивай арифметику" in prompt
+    second = client.post(url, json=command(1, message=_ANSWER, chat_id=first["chat_id"])).json()
+    assert second["message"] == _TAIL
+    final = command(1, message=_MIXED, chat_id=first["chat_id"])
+    proposal = client.post(url, json=final).json()
+    _check_result(proposal)
+    assert client.post(url, json=final).json() == proposal
+    assert len(provider.calls) == 4
+    assert store.get_draft(db, draft["import_id"]) == draft
+
+
+@pytest.mark.parametrize("line", [
+    "310 м (25 м А + 50 м Б)", "300 м (25–50 м А + 50 м Б)",
+    "300 м (25 м А или Б + 50 м В)", "300 м (25 м А + 50 м Б) по желанию",
+    "300 м (0 м А + 50 м Б)", "300 м (25 м А + 50 м Б + 25 м В)",
+    "300 м (25 м А + 50 м Б?)", "300 м (25 м А + 50 м Б 2х)",
+    "3×300 м (25 м А + 50 м Б)", "300 м (25 м А + 50 м Б/В)",
+])
+def test_no_arithmetic_for_ambiguous_source(coach_setup, monkeypatch, line):  # noqa: F811
+    source = SERIES_WEEK.replace("300 м на спине", line)
+    _, turn, provider, _ = _series_dialog(coach_setup, monkeypatch, source)
+    assert _QUESTION in turn("Разобрать", _ask(_QUESTION))
+    assert "300 м =" not in provider.calls[0][2] and "310 м =" not in provider.calls[0][2]
+
+
+def test_repeated_block_stops_after_retry(coach_setup, monkeypatch):  # noqa: F811
+    draft, turn, provider, parse_call = _series_dialog(coach_setup, monkeypatch)
+    turn("Начать", _ask(_QUESTION))
+    start = len(provider.calls)
+    reply = turn(_ANSWER, _ask(_QUESTION), _ask(_QUESTION), parse_call)
+    assert len(provider.calls) - start == 2 and "вручную" in reply and _QUESTION not in reply
+    assert store.get_draft(coach_setup[1], draft["import_id"]) == draft
+
+
+def _respond(question, answer):
+    initial = SwimClarifications(_SOURCE, "bound", None, "")
+    previous = json.loads(json.dumps(initial.snapshot([question])))
+    return SwimClarifications(_SOURCE, "bound", previous, answer)
+
+
+@pytest.mark.parametrize("answer", [
+    _ANSWER, _ANSWER.replace(" или три", ""),
+    _ANSWER.replace("1)", "1.").replace("2)", "\n2.").replace("3)", "\n3:"),
+])
+def test_complete_numbered_answers(answer):
+    question = 'В ДЗ №3: «4×400 м, строка „1) или 2)?“». ' + _QUESTION
+    memory = _respond(question, answer)
+    assert memory.answered(question)
+    assert not memory.answered(question + " Нужны ли ласты?")
+    assert not memory.answered(question.replace("ДЗ 3", "ДЗ 1"))
+    assert not memory.answered(question.replace("4×400", "3×400"))
+    assert not SwimClarifications(_SOURCE, "changed", memory.snapshot([]), "").answered(question)
+
+
+@pytest.mark.parametrize("answer", [
+    _ANSWER.split("3)")[0], _ANSWER.replace("2)", "1)"), _ANSWER.replace("2)", "4)"),
+    _ANSWER.replace("2)", "2) Не уверен. "), _ANSWER.replace("Оставить", "Возможно оставить"),
+    _ANSWER.replace("Да,", "Да и нет,"), _ANSWER.replace("Да,", "В ДЗ 1 да,"),
+    _ANSWER.replace("Да,", "Для 6×50 м да,"), _ANSWER.replace("2)", "2) Или "),
+    _ANSWER.replace("Сохранить оба варианта по исходнику, ", ""),
+    _ANSWER.replace("Оставить чётные без схемы дыхания.", "Продолжить."),
+    _ANSWER.replace("Оставить чётные без схемы дыхания.", "Отдых 60 секунд."),
+    _ANSWER.replace("Оставить чётные без схемы дыхания.", "Да?"),
+])
+def test_do_not_silence_unclear_block(answer):
+    assert not _respond(_QUESTION, answer).answered(_QUESTION)
+
+
+def test_round_answer_does_not_hide_new_question():
+    memory = _respond(_TAIL, "После всех кругов.")
+    assert memory.answered(_TAIL)
+    assert not memory.answered(_TAIL + " Нужны ласты?")
+
+
+@pytest.mark.parametrize("message", [
+    _MIXED, _MIXED.replace("ДЗ 1:", "ДЗ №1: 3×50 м в ластах. Последние"),
+])
+def test_addressed_round_and_rest_in_one_reply(message):
+    memory = _respond(_TAIL, message)
+    assert memory.answered(_TAIL)
+    assert list(memory.rests.values()) == ["include"]
+    assert "ДЗ 1, последние 100 м" in memory.rounds.reminder()
+
+
+def test_neighbouring_equal_tails_and_correction():
+    head = _SOURCE.split("### ДЗ 2")[0]
+    source = head + head[head.index("###"):].replace("ДЗ 1", "ДЗ 2")
+    first = SwimClarifications(source, "b", None, _MIXED)
+    assert first.answered(_TAIL) and not first.answered(_TAIL.replace("ДЗ 1", "ДЗ 2"))
+    changed = SwimClarifications(
+        source, "b", first.snapshot([]), "Поправка: ДЗ 1: 100 м купание в каждом круге. ДЗ 2: 50 м легко."
+    )
+    assert list(changed.rounds.choices.values()) == ["each"]
+    withdrawn = SwimClarifications(
+        source, "b", changed.snapshot([]), "Отзываю ответ про 100 м купание в ДЗ 1. ДЗ 2: 50 м легко."
+    )
+    assert not withdrawn.rounds.choices
+
+
+@pytest.mark.parametrize("message", [
+    _MIXED.replace("ДЗ 1", "ДЗ 3"), _MIXED.replace("100 м купание", "50 м"),
+    _MIXED.replace("один раз", "в каждом круге или"), _MIXED.replace("один раз", "возможно"),
+    _MIXED + " ДЗ 1: 100 м купание в каждом круге.",
+    _MIXED.replace("четырёх", "трёх"), _MIXED.replace("кругов.", "кругов?"),
+])
+def test_mixed_round_decision_requires_one_clear_target(message):
+    assert not _respond(_TAIL, message).rounds.choices
