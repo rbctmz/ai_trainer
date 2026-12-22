@@ -86,10 +86,10 @@ class RoundClarifications:
             self._apply(_normalize(message), pending)
         self.pending = pending if pending not in self.choices else None
 
-    def _targets(self, text: str) -> list[str]:
+    def _targets(self, text: str, *, distances: str | None = None) -> list[str]:
         labels = set(_LABEL.findall(text))
         counts = set(re.findall(r"\b(\d+)\s+круг(?:а|ов)?\b", text))
-        meters = set(re.findall(r"\b(\d+)\s*(?:м(?:етров)?|m)\b", text))
+        meters = set(re.findall(r"\b(\d+)\s*(?:м(?:етров)?|m)\b", distances or text))
         return [
             key for key, block in self.blocks.items()
             if (not labels or labels == {block.workout})
@@ -118,11 +118,9 @@ class RoundClarifications:
                     part for part in re.findall(r"[^.!?;]+[.!?;]*", section)
                     if _EACH.search(part) or _AFTER.search(part) or _WITHDRAWAL.search(part)
                 ]
-                labels = set(_LABEL.findall(section))
                 targets = [
-                    k for k in self._targets(" ".join(parts))
-                    if (not labels or labels == {self.blocks[k].workout})
-                    and any(self.blocks[k].mentioned(part) for part in parts)
+                    k for k in self._targets(section, distances=" ".join(parts))
+                    if any(self.blocks[k].mentioned(part) for part in parts)
                 ]
             if len(targets) > 1 and pending in targets:
                 targets = [pending]

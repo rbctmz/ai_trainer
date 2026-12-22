@@ -240,7 +240,7 @@ def _run_tools(
         reminder += alternation_hints(tools.initial["source_text"])
         reminder += (
             "Если остались существенные неясности, вызови ask_swim_import_question один раз "
-            "с коротким списком до 500 символов. Пронумеруй вопросы (1), 2), …), попроси "
+            "с коротким списком до 500 символов. Пронумеруй вопросы по образцу «1) …? 2) …?», попроси "
             "ответить по номерам. Не угадывай пропущенные данные.\n"
         )
         # Provider-only data, shared by both attempts but never stored in chat.

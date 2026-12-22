@@ -116,11 +116,11 @@ def _explicit_part(question: str, reply: str) -> bool:
         return False
     if _POOL.search(question):
         return _length(reply) and not _different_topic(question, reply)
+    if (_EVEN.search(question) and _ODD.search(reply)) or (_ODD.search(question) and _EVEN.search(reply)):
+        return False
     if _KEEP_BOTH.search(reply) and re.search(r"\b(?:ритм|дыхан|выбор)\w*", question):
         return True
     if _different_topic(question, reply):
-        return False
-    if (_EVEN.search(question) and _ODD.search(reply)) or (_ODD.search(question) and _EVEN.search(reply)):
         return False
     if re.fullmatch(r"(?:да|нет)[.!]?", reply) and re.search(r"\b(?:что|как|како\w*|сколько)\b", question):
         return False
@@ -277,7 +277,7 @@ class SwimClarifications:
             if doses and set(_SERIES.findall(key)) != doses:
                 continue
             if key in text or (_POOL.search(text) and _POOL.search(key)) or (
-                doses and _BREATHING.search(text) and _BREATHING.search(key)
+                (doses or (labels and "?" in key)) and _BREATHING.search(text) and _BREATHING.search(key)
             ):
                 matches.append(key)
         if len(matches) == 1:
@@ -319,7 +319,7 @@ class SwimClarifications:
             return
         if not pending or len(message) > 1000:
             return
-        if pending.count("?") > 1:
+        if pending.count("?") > 1 or len(_list_parts(pending)[1]) > 1:
             if not self._complete_list(pending, text):
                 return
         else:

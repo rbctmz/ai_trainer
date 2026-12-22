@@ -60,7 +60,7 @@ def _lines(source: str) -> list[_Line]:
 
 
 _ALTERNATIVE = re.compile(
-    r"\b(?:или|либо|вместо|выбор\w*|примерно|около|до|от|кроме|затем|потом|часть|раз\w{0,1}|если|не)\b", re.I
+    r"\b(?:или|либо|вместо|выбор\w*|желани\w*|примерно|около|до|от|кроме|затем|потом|часть|раз\w{0,1}|если|не)\b", re.I
 )
 
 
@@ -73,11 +73,12 @@ def _alternation(text: str) -> str | None:
     if not re.fullmatch(r"[a-zа-яё\s,]*", description, re.I) or not body.endswith(")"):
         return None
     # A plus inside the name of the drill 2+1 is not an extra distance.
-    legs = re.split(r"\s*\+\s*(?=[0-9]{1,6}\s*[мm]\b)", body[:-1].strip(), flags=re.I)
+    legs = re.split(r"\+(?=\s*[0-9]{1,6}\s*[мm]\b)", body[:-1], flags=re.I)
     if len(legs) not in (2, 3):
         return None
     meters = []
     for leg in legs:
+        leg = leg.strip()
         match = _DOSE.match(leg)
         if not match or match[1] or not int(match[2]):
             return None
