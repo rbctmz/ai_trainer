@@ -209,3 +209,51 @@ def test_explicit_unnumbered_series_answer_requires_all_three_decisions():
     assert _respond(question, numbering + odd + even).answered(question)
     for partial in (numbering + odd, odd + even, numbering + even, numbering + "Возможно " + odd + even):
         assert not _respond(question, partial).answered(question)
+
+
+def test_quoted_series_header_is_context_not_another_question():
+    question = (
+        "ДЗ 2: „3х300 м, кроль. Нечётные дыхание 2/2 или 3/3, чётные 75 м + 75 м“. "
+        "Уточните: 1) „нечётные/чётные“ — это номер 300-метрового отрезка? "
+        "2) Для чётных какое дыхание на каждой части? "
+        "3) „2/2 или 3/3“ — выбор на усмотрение пловца?"
+    )
+    reply = (
+        "Да, это номера отрезков в серии 3×300 м. "
+        "Внутри 1-го и 3-го по два раза (75 м дыхание 2/2 или 3/3 + 75 м дыхание 4/4 или 5/5), "
+        "оставить выбор пловцу, как в исходнике. "
+        "Внутри 2-го по два раза (75 м + 75 м), оставить без указания схемы дыхания."
+    )
+    assert _respond(question, reply).answered(question)
+    assert _respond(question, _ANSWER).answered(question)
+    for partial in (
+        reply.replace("1-го и 3-го", "1-го"), reply.replace("3-го", "2-го"),
+        reply.replace("оставить выбор", "не оставлять выбор"),
+        reply.replace("300 м", "400 м"), reply + " Нет, это не номера отрезков.",
+        reply + " Может, другой вариант?", reply.replace("2-го", "4-го"),
+    ):
+        assert not _respond(question, partial).answered(question)
+
+
+def test_doubt_before_workout_is_not_a_decision():
+    assert not _respond(_TAIL, "Возможно, " + _MIXED).rounds.choices
+    assert not _respond(_TAIL, "Не уверен. " + _MIXED).rounds.choices
+
+
+def test_numbered_decisions_need_clear_polarity():
+    for reply in (
+        _ANSWER.replace("Оставить чётные без схемы дыхания.", "Да."),
+        _ANSWER.replace("Оставить чётные без схемы дыхания.", "Оставить и не оставлять."),
+        _ANSWER.replace("Оставить чётные без схемы дыхания.", "Оставить, наверное."),
+        _ANSWER.replace("Сохранить оба варианта", "Не сохранять оба варианта"),
+    ):
+        assert not _respond(_QUESTION, reply).answered(_QUESTION)
+
+
+@pytest.mark.parametrize("reply", [
+    "ДЗ 2: 300 м разминка. В ДЗ 1 последние 100 м купания выполняются один раз после всех четырёх кругов.",
+    "ДЗ 1: 100 м купание один раз после всех четырёх кругов. Для ДЗ1 бассейн 25 м, для ДЗ2 бассейн 25 м.",
+])
+def test_explicit_tail_and_pool_lengths_in_different_workouts(reply):
+    assert _respond(_TAIL, reply).answered(_TAIL)
+    assert not _respond(_TAIL, reply.replace("один раз", "не один раз")).answered(_TAIL)
