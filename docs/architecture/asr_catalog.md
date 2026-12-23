@@ -31,6 +31,14 @@ ASR в секции «ASR / risk traceability» и обновить здесь �
 | ASR-DEP-1 | `docker compose up` поднимает весь стек | High | compose + `/api/health` + healthcheck (уже реализованы) | самопроверка compose | ✅ |
 | ASR-DEP-2 | Обновление без потери данных | High | SQLite в named volume; append-only чекпойнты; stopped-service Backup API snapshot, integrity check, atomic restore и pre-restore rollback (#293) | `test_sqlite_backup_restore.py`: clean-volume domain drill + rollback/failure gates | ✅ |
 
+## Local launch boundary (#938)
+
+ASR-SEC-2 and ASR-DEP-1: the local Bash launcher and npm dev/start bind
+explicitly to IPv4 loopback; the Docker web image uses an explicit
+container-private listener behind authenticated Caddy. No LAN mode or data
+change. Candidate evidence is in [the #938 ExecPlan](../local_loopback_938_execplan.md);
+review and live rollout are separate.
+
 ## Source-bound swimming drafts (candidate #769, parent #762)
 
 This bounded Domain/API slice applies existing ASRs without promoting their global

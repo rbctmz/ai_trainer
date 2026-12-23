@@ -115,3 +115,33 @@ def test_dashboard_submits_incremental_and_explicit_reload(web_stack) -> None:
     finally:
         page.unroute(provider_route, configured_provider)
         page.unroute(sync_route, sync_success)
+
+
+def test_isolated_stack_listens_on_loopback_and_proxies_health(web_stack) -> None:
+    """Inspect only this fixture's local listeners; never probe the LAN."""
+    import json
+    import shutil
+    import subprocess
+    import urllib.request
+    from urllib.parse import urlsplit
+
+    for base in (web_stack.api_base, web_stack.web_base):
+        port = urlsplit(base).port
+        if shutil.which("ss"):
+            result = subprocess.run(
+                ["ss", "-H", "-ltn", f"sport = :{port}"],
+                check=True, capture_output=True, text=True, timeout=5,
+            )
+            addresses = [line.split()[3] for line in result.stdout.splitlines() if line.strip()]
+        elif shutil.which("lsof"):
+            result = subprocess.run(
+                ["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-Fn"],
+                check=True, capture_output=True, text=True, timeout=5,
+            )
+            addresses = [line[1:] for line in result.stdout.splitlines() if line.startswith("n")]
+        else:
+            pytest.skip("local socket inventory requires ss or lsof")
+        assert addresses, f"No local listener found on isolated port {port}"
+        assert set(addresses) == {f"127.0.0.1:{port}"}, addresses
+    with urllib.request.urlopen(f"{web_stack.web_base}/api/health", timeout=10) as response:
+        assert json.load(response) == {"status": "ok"}

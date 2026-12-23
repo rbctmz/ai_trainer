@@ -12,9 +12,11 @@ From the repo root:
 ./run_web.sh
 ```
 
-This starts FastAPI on `:8000` and Next.js on `:3000`, and installs web deps on
-first run. Open http://localhost:3000 (redirects to `/dashboard`).
-API docs: http://localhost:8000/docs.
+This starts FastAPI on `127.0.0.1:8000` and Next.js on `127.0.0.1:3000`, and installs web deps on
+first run. Open http://127.0.0.1:3000. API docs: http://127.0.0.1:8000/docs.
+The local npm dev/start scripts bind to IPv4 loopback. For access from other
+devices, use the separate authenticated Caddy deployment; the Docker web
+image has an explicit internal listener and does not use the local start script.
 
 If a port is already busy, the script exits before launching the stack and asks
 you to choose explicit ports:
@@ -29,7 +31,7 @@ API_PORT=8010 WEB_PORT=3010 ./run_web.sh
 # backend (repo root)
 pip install -r requirements.txt -r requirements-web.txt
 PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python \
-  uvicorn api.main:app --reload --port 8000
+  uvicorn api.main:app --reload --host 127.0.0.1 --port 8000
 
 # frontend (web/)
 npm install

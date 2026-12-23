@@ -87,8 +87,10 @@ USER_MAX_HR=185                        # Максимальный пульс (у
 Если скрипт не исполняется, сделайте его исполняемым: `chmod +x run_web.sh`.
 
 `run_web.sh` поднимает:
-- web UI: http://localhost:3000
-- FastAPI docs: http://localhost:8000/docs
+- web UI: http://127.0.0.1:3000
+- FastAPI docs: http://127.0.0.1:8000/docs
+
+Локальные FastAPI и Next.js (включая npm run dev/start) по умолчанию слушают только IPv4 loopback `127.0.0.1`, а не сеть. Для доступа с других устройств используйте отдельное self-hosted развёртывание с аутентификацией Caddy; не публикуйте локальные порты приложения.
 
 Рабочая SQLite по умолчанию хранится вне исходников: macOS —
 `~/Library/Application Support/ai_trainer/ai_trainer.db`, Linux —

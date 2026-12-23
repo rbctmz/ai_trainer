@@ -153,7 +153,7 @@ if ! python -c "import fastapi" >/dev/null 2>&1; then
 fi
 
 echo "→ Starting FastAPI on :$API_PORT"
-uvicorn api.main:app --reload --port "$API_PORT" &
+uvicorn api.main:app --reload --host 127.0.0.1 --port "$API_PORT" &
 API_PID=$!
 
 echo "→ Waiting for FastAPI health check…"
@@ -170,7 +170,7 @@ echo "→ Starting Next.js on :$WEB_PORT"
 WEB_PID=$!
 
 echo ""
-echo "AI Trainer web:  http://localhost:$WEB_PORT"
-echo "API docs:        http://localhost:$API_PORT/docs"
+echo "AI Trainer web:  http://127.0.0.1:$WEB_PORT"
+echo "API docs:        http://127.0.0.1:$API_PORT/docs"
 echo "Press Ctrl+C to stop."
 wait

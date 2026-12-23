@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev -p 3000",
+    "dev": "next dev --hostname 127.0.0.1 -p 3000",
     "build": "next build",
-    "start": "next start -p 3000",
+    "start": "next start --hostname 127.0.0.1 -p 3000",
     "lint": "next lint",
     "contract:inventory": "node scripts/inventory-api-calls.mjs",
     "contract:extract": "node scripts/extract-contract.mjs --out ../tests/contracts/ts_contract.json"

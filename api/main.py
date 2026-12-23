@@ -2,7 +2,7 @@
 
 Run locally with:
     PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python \
-        uvicorn api.main:app --reload --port 8000
+        uvicorn api.main:app --reload --host 127.0.0.1 --port 8000
 
 This API serves the Next.js frontend in ``web/``.
 """
