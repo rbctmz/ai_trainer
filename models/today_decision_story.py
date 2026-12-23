@@ -34,7 +34,7 @@ def compose_today_decision_story(
     """Compose a deterministic story without I/O, matching, or domain recalculation.
 
     An explicit current injury self-rating other than ``Нет`` prevents an
-    unqualified ``follow_plan`` action. Missing or stale self-report is not
+    unqualified ``follow_plan`` or proposal-review action. Missing or stale self-report is not
     treated as a negative answer and does not suppress the existing gate action;
     it is surfaced as an explicit caveat rather than clearance.
     """
@@ -73,7 +73,12 @@ def compose_today_decision_story(
     injury = _injury_evidence(wellness, anchor)
     action_kind = str(action.get("kind") or "inspect_evidence")
     action_reason = str(action.get("reason") or "Действие требует проверки доказательств.")
-    unobserved_plan = _is_unobserved_plan(session, anchor, action_kind)
+    unobserved_plan = _is_unobserved_plan(session, anchor)
+    # Expected absence changes only presentation of safe, read/review actions.
+    # It never enables a mutation or overrides the upstream action gate.
+    expected_absence = unobserved_plan and action_kind in {
+        "follow_plan", "review_proposal", "sync_or_wait", "inspect_evidence",
+    }
 
     if malformed_evidence:
         session_status = "data_gap"
@@ -105,7 +110,7 @@ def compose_today_decision_story(
     elif (
         session_projection is not None
         and session_status in {"unmatched", "data_gap"}
-        and not unobserved_plan
+        and not expected_absence
     ):
         interpretation_status = "data_gap"
         recommendation = {
@@ -119,11 +124,11 @@ def compose_today_decision_story(
             "changes_plan": False,
             "clearance_claim": False,
         }
-    elif injury["current_negative"] and action_kind == "follow_plan":
+    elif injury["current_negative"] and action_kind in {"follow_plan", "review_proposal"}:
         interpretation_status = "conflicting_evidence"
         recommendation = {
             "kind": "non_prescriptive_review",
-            "summary": "Свежая самооценка травмы расходится с сигналом готовности.",
+            "summary": "Свежая самооценка травмы требует внимания перед решением по нагрузке.",
             "rule_version": TODAY_DECISION_STORY_SCHEMA_VERSION,
         }
         next_action = {
@@ -146,6 +151,10 @@ def compose_today_decision_story(
             "changes_plan": action_kind in {"apply_plan_change", "deliver_workout"},
             "clearance_claim": False,
         }
+
+    if next_action["kind"] == "review_proposal" and isinstance(action.get("proposal_ref"), Mapping):
+        # Presentation provenance only, never a confirmation token.
+        next_action["proposal_ref"] = deepcopy(action["proposal_ref"])
 
     caveat = "no_current_injury_response" if not injury["current_response"] else None
     if caveat:
@@ -302,17 +311,19 @@ def _compose_parent_stories(
         result["recommendation"] = {"kind": "non_prescriptive_review", "summary": "Уточните связь активностей с планом."}
         result["next_action"].update(kind="inspect_evidence", summary="Проверьте сопоставление независимых сессий.",
                                      changes_plan=False, clearance_claim=False)
+        result["next_action"].pop("proposal_ref", None)
         if result["next_action"].get("caveat"):
             result["next_action"]["summary"] = _with_caveat(result["next_action"]["summary"])
     return result
 
 
-def _is_unobserved_plan(session: Mapping[str, Any], anchor: str | None, action_kind: str) -> bool:
+def _is_unobserved_plan(session: Mapping[str, Any], anchor: str | None) -> bool:
     """Distinguish an upcoming plan from an unmatched observed activity."""
-    if action_kind != "follow_plan" or session.get("projection_status") != "unmatched":
+    if session.get("projection_status") != "unmatched":
         return False
     plan_date = _date_text(_mapping(session.get("plan")).get("date"))
-    if not anchor or not plan_date or plan_date < anchor:
+    if (not anchor or not plan_date or plan_date < anchor
+            or _date_text(_mapping(session.get("evidence_revision")).get("as_of")) != anchor):
         return False
     fact = _mapping(session.get("fact"))
     if fact.get("completion_status") != "not_observed":

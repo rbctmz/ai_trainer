@@ -216,6 +216,8 @@ export interface DashboardSummary {
 export interface DashboardResponse {
   has_data: boolean;
   summary: DashboardSummary | null;
+  /** Canonical day action, even when activity history is empty. */
+  decision_story?: TodayDecisionStory;
   readiness_snapshot?: ReadinessSnapshot;
 }
 
@@ -2509,10 +2511,18 @@ export type TodayPrimaryActionKind =
   | "sync_or_wait"
   | "open_planning";
 
+export interface DecisionProposalRef {
+  id: number | null;
+  checkpoint_id: number | null;
+  evidence_fingerprint: string | null;
+  evidence_revision: number | null;
+}
+
 export interface TodayPrimaryAction {
   kind: TodayPrimaryActionKind | string;
   enabled: boolean;
   reason: string;
+  proposal_ref?: DecisionProposalRef;
 }
 
 /** One rendered readiness driver. The server emits exactly these fields (it is
@@ -2865,6 +2875,7 @@ export interface TodayDecisionStory {
     changes_plan: boolean;
     clearance_claim: false;
     caveat?: string;
+    proposal_ref?: DecisionProposalRef;
   };
   evidence: Array<Record<string, unknown>>;
 }

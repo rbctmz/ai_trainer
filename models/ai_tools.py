@@ -1129,6 +1129,17 @@ class AITools:
                         active_checkpoint_id = None
                     if base_checkpoint_id != active_checkpoint_id:
                         continue
+                if is_recovery and isinstance(today_context.get("story"), dict):
+                    # Respect the exact decision that was frozen for this turn.
+                    # Do not advertise a blocked or obsolete recovery card as
+                    # actionable via the separate pending-proposals tool.
+                    next_action = today_context["story"].get("next_action") or {}
+                    ref = next_action.get("proposal_ref") or {}
+                    if (next_action.get("kind") != "review_proposal" or not next_action.get("enabled")
+                            or ref.get("id") != item.get("id") or ref.get("checkpoint_id") != base_checkpoint_id
+                            or ref.get("evidence_fingerprint") != params.get("evidence_fingerprint")
+                            or ref.get("evidence_revision") != params.get("evidence_revision")):
+                        continue
             if (
                 item.get("action") == "create_plan_constraint"
                 and params.get("kind") == "manual_delete"

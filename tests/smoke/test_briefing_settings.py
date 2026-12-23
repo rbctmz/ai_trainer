@@ -223,10 +223,11 @@ def test_briefing_is_never_quiet_on_a_conflict_day(tmp_path, monkeypatch) -> Non
 def test_briefing_is_never_quiet_while_a_pending_proposal_survives_a_later_silent_loop(
     tmp_path, monkeypatch
 ) -> None:
-    """Mirrors test_today_keeps_current_pending_proposal_visible_when_latest_loop_is_silent
-    in tests/smoke/test_api_today.py: the gate itself now looks silent, but an
-    unresolved proposal from an earlier conflict is still pending — the day
-    must not read as quiet."""
+    """A surprising surviving pending card must not disappear as a quiet day.
+
+    #939: without current evidence identity the stale card is inspectable, not
+    actionable. Keep the original nonquiet invariant and forbid review controls.
+    """
     from api import today_snapshot as snapshot_module
     from api.routers.today import today_view
 
@@ -258,8 +259,11 @@ def test_briefing_is_never_quiet_while_a_pending_proposal_survives_a_later_silen
 
     payload = today_view(db=db)
 
-    assert payload["state"] == "conflict_actionable"
-    assert payload["pending_proposal"] is not None
+    assert payload["state"] == "conflict_unactionable"
+    assert payload["proposal"]["relation"] == "stale"
+    assert payload["proposal"]["proposal"]["status"] == "pending"
+    assert payload["pending_proposal"] is None
+    assert payload["decision_story"]["next_action"]["kind"] == "inspect_evidence"
     assert payload["briefing"]["is_quiet_day"] is False
 
 

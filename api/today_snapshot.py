@@ -23,7 +23,9 @@ from models.planning_checkpoints import (
     restore_goal_plan_from_checkpoint,
     summarize_checkpoint_provenance,
 )
-from models.readiness_conflicts import ROLE_LABELS_RU
+from models.readiness_conflicts import (
+    ROLE_LABELS_RU, READINESS_CONFLICT_RULE_VERSION, RECOVERY_EVIDENCE_COMPATIBLE_RULE_VERSIONS,
+)
 from models.plan_actual_reconciliation import iter_parent_sessions
 from models.today_decision_story import compose_today_decision_story
 from services.swim_calendar import read_calendar
@@ -179,7 +181,8 @@ def build_today_decision_snapshot(
     )
     briefing = {
         "frequency": get_briefing_frequency(db),
-        "is_quiet_day": is_quiet_day(gate, active_proposal),
+        "is_quiet_day": is_quiet_day(gate, proposal.get("proposal")
+            if (proposal.get("proposal") or {}).get("status") in _ACTIVE_PROPOSAL_STATUSES else None),
     }
     authored_review = report.get("authored_swim_review") or {}
     review_dates = authored_review.get("dates") if checkpoint and authored_review.get("checkpoint_id") == checkpoint.get("id") else None
@@ -281,6 +284,80 @@ def _feedback_block(
             "primary": None,
             "metrics": {},
         }
+
+
+def build_readonly_today_decision_story(
+    db: Database, *, as_of: date, readiness: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Overview projects the same gate without publishing recovery events/proposals.
+
+    A pending card is reviewable only on the persisted current evidence head,
+    matching the freshly evaluated report; otherwise route to Today to evaluate.
+    No caller of this read path may run the write-capable recovery loop.
+    """
+    from api import recovery_replan_loop as loop
+
+    anchor = as_of.isoformat()
+    try:
+        context, selected = current_plan_snapshot(db)
+        checkpoint = selected if actionable(context) else None
+        if checkpoint is None:
+            return compose_today_decision_story(
+                as_of=anchor, session_projection=None, readiness=readiness,
+                subjective_wellness=readiness.get("subjective_wellness"),
+                primary_action={"kind": "open_planning", "enabled": True, "reason": _NO_PLAN_REASON},
+                rule_versions={"readiness": readiness.get("rule_version")},
+            )
+        checkpoint_id = _checkpoint_id(checkpoint)
+        if checkpoint_id is None:
+            raise ValueError("Missing checkpoint identity")
+        goal_plan = restore_goal_plan_from_checkpoint(checkpoint)
+        if not isinstance(goal_plan, Mapping) or not goal_plan:
+            raise ValueError("Selected plan could not be restored")
+        report = loop.build_readiness_conflict_report(db, today=as_of, checkpoint=checkpoint)
+        if str(report.get("as_of") or "")[:10] != anchor:
+            raise ValueError("Recovery report belongs to another day")
+        outcome = loop._outcome(report)
+        fingerprint = loop._fingerprint(report, checkpoint_id)
+        head = db.get_recovery_evidence_head(checkpoint_id)
+        comparable = bool(head and head["fingerprint"] == fingerprint and head["outcome"] == outcome)
+        linked = db.get_coach_proposal(head["proposal_id"]) if comparable and head and head.get("proposal_id") else None
+        loop_result = {
+            "outcome": outcome,
+            "decision": {"fingerprint": fingerprint, "plan_checkpoint_id": checkpoint_id},
+            "evidence_revision": head["revision"] if comparable and head else None,
+            "proposal": linked,
+            "proposal_gap": "No evaluation of the current evidence" if not comparable else None,
+        }
+        proposal = _resolve_proposal(db, loop_result, checkpoint)
+        _state, _reason, action = _resolve_state(
+            checkpoint=checkpoint, report=report, outcome=outcome,
+            proposal=proposal, readiness_error=None if readiness else "Снимок готовности недоступен.",
+        )
+        session = _day_session(report, goal_plan, anchor)
+        story = build_today_decision_story_from_sources(
+            db, as_of=anchor, session_id=(session or {}).get("session_id"),
+            session_ids=day_parent_session_ids(goal_plan, anchor),
+            readiness=readiness, subjective_wellness=readiness.get("subjective_wellness"),
+            primary_action=action, expected_checkpoint_id=checkpoint_id,
+            rule_versions={"readiness": readiness.get("rule_version"), "gate": report.get("rule_version")},
+        )
+        # Do not publish an action composed across changed proposal/evidence or
+        # planning selection boundaries. Display the frozen explanation only
+        # when the relevant identity is still current.
+        if (db.get_recovery_evidence_head(checkpoint_id) != head
+                or _checkpoint_id(db.get_current_planning_checkpoint()) != checkpoint_id
+                or _resolve_proposal(db, loop_result, checkpoint) != proposal):
+            raise ValueError("Recovery or plan evidence changed during read")
+        return story
+    except Exception:
+        return compose_today_decision_story(
+            as_of=anchor, session_projection=None, readiness=readiness,
+            subjective_wellness=readiness.get("subjective_wellness"),
+            primary_action={"kind": "inspect_evidence", "enabled": True,
+                            "reason": "Не удалось подтвердить актуальное решение. Откройте Сегодня для проверки."},
+            rule_versions={"readiness": readiness.get("rule_version")},
+        )
 
 
 def build_today_decision_story_from_sources(
@@ -528,11 +605,20 @@ def _resolve_state(
             if readiness_error
             else "Недостаточно данных о восстановлении."
         )
+        reason = f"{reason.rstrip('. ')}. Синхронизируйте данные или дождитесь их появления."
         action = "sync_or_wait"
     elif relation == "current":
         state = "conflict_actionable"
         reason = report_reason or "Есть актуальное предложение по корректировке нагрузки."
         action = "review_proposal"
+    elif relation == "stale":
+        state = "conflict_unactionable"
+        reason = "Предложение относится к прежней ревизии. Проверьте текущее решение."
+        action = "inspect_evidence"
+    elif outcome not in {"conflict", "silence"}:
+        state = "conflict_unactionable"
+        reason = "Не удалось подтвердить актуальное решение. Проверьте данные на Сегодня."
+        action = "inspect_evidence"
     elif outcome == "conflict":
         if relation == "resolved" and proposal_status in _HANDLED_PROPOSAL_STATUSES:
             state = "silence"
@@ -546,7 +632,16 @@ def _resolve_state(
         state = "silence"
         reason = report_reason
         action = "follow_plan"
-    return state, reason, {"kind": action, "enabled": True, "reason": reason}
+    result = {"kind": action, "enabled": True, "reason": reason}
+    if action == "review_proposal":
+        item = proposal.get("proposal") or {}
+        params = item.get("params") or {}
+        result["proposal_ref"] = {
+            "id": item.get("id"), "checkpoint_id": proposal.get("active_checkpoint_id"),
+            "evidence_fingerprint": params.get("evidence_fingerprint"),
+            "evidence_revision": params.get("evidence_revision"),
+        }
+    return state, reason, result
 
 
 def _project_gate(
@@ -599,17 +694,49 @@ def _resolve_proposal(
         (
             item
             for item in active
-            if _coerce_int((item.get("params") or {}).get("base_checkpoint_id"))
-            == active_checkpoint_id
+            if active_checkpoint_id is not None
+            and _coerce_int((item.get("params") or {}).get("base_checkpoint_id")) == active_checkpoint_id
         ),
         None,
     )
-    if current:
-        return _proposal_block("current", current, active_checkpoint_id, "active checkpoint")
+    # A card on the same checkpoint can still be stale (readiness revision,
+    # outcome or rule changes). The publishing loop and read-only projection
+    # both provide the evaluated fingerprint and durable revision. Data-gap
+    # never enables the card, but keeps it inspectable as historical evidence.
+    decision = loop_result.get("decision") or {}
+    try:
+        head = (db.get_recovery_evidence_head(active_checkpoint_id)
+                if active_checkpoint_id is not None and loop_result.get("outcome") == "conflict" else None)
+    except Exception:
+        head = None
+
+    def matches_evidence(item: Mapping[str, Any]) -> bool:
+        params = item.get("params") or {}
+        return bool(
+            loop_result.get("outcome") == "conflict"
+            and head is not None
+            and head.get("outcome") == "conflict"
+            and head.get("fingerprint") == decision.get("fingerprint")
+            and head.get("revision") == loop_result.get("evidence_revision")
+            and head.get("proposal_id") == item.get("id")
+            and active_checkpoint_id is not None
+            and decision.get("plan_checkpoint_id") == active_checkpoint_id
+            and _coerce_int(params.get("base_checkpoint_id")) == active_checkpoint_id
+            and params.get("rule_version") in (READINESS_CONFLICT_RULE_VERSION, *RECOVERY_EVIDENCE_COMPATIBLE_RULE_VERSIONS)
+            and decision.get("fingerprint")
+            and params.get("evidence_fingerprint") == decision.get("fingerprint")
+            and type(loop_result.get("evidence_revision")) is int
+            and params.get("evidence_revision") == loop_result.get("evidence_revision")
+        )
+    valid = next((item for item in active if matches_evidence(item)), None)
+    if valid or (current and loop_result.get("outcome") == "data_gap"):
+        return _proposal_block("current", valid or current, active_checkpoint_id, "active checkpoint/evidence")
 
     stale = next(iter(active), None)
     loop_proposal = loop_result.get("proposal")
-    if isinstance(loop_proposal, Mapping) and loop_proposal.get("status") not in _ACTIVE_PROPOSAL_STATUSES:
+    if (isinstance(loop_proposal, Mapping) and loop_proposal.get("status") not in _ACTIVE_PROPOSAL_STATUSES
+            and (matches_evidence(loop_proposal)
+                 or loop_proposal.get("status") not in _HANDLED_PROPOSAL_STATUSES)):
         return _proposal_block(
             "resolved",
             dict(loop_proposal),
@@ -621,7 +748,7 @@ def _resolve_proposal(
             "stale",
             stale,
             active_checkpoint_id,
-            "proposal belongs to another planning checkpoint",
+            "proposal belongs to another planning checkpoint or evidence revision",
         )
     return {
         "relation": "none",

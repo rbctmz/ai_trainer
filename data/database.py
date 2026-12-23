@@ -2526,6 +2526,24 @@ class Database:
         conn.close()
         return self._deserialize_recovery_decision_row(row)
 
+    def get_recovery_evidence_head(self, checkpoint_id: int) -> dict[str, Any] | None:
+        """Current durable decision identity and linked proposal; read only."""
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                """SELECT h.revision, h.fingerprint, h.outcome, h.decision_id,
+                          d.proposal_id
+                   FROM recovery_evidence_heads h
+                   JOIN recovery_decisions d ON d.id = h.decision_id
+                   WHERE h.plan_checkpoint_id = ?""",
+                (int(checkpoint_id),),
+            ).fetchone()
+            if row is None:
+                return None
+            return dict(zip(("revision", "fingerprint", "outcome", "decision_id", "proposal_id"), row))
+        finally:
+            conn.close()
+
     def get_recovery_decisions(self, days=30, limit=100):
         """Возвращает recovery decisions за последние N дней, новые первыми."""
         cutoff_date = self._cutoff_date(days)

@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends
 from api.deps import get_database, get_headless_state
 from api.operational_state import build_operational_state, latest_iso_from_frame
 from api.readiness_snapshot import build_readiness_snapshot
+from api.today_snapshot import build_readonly_today_decision_story
 from data.database import Database
 from models.acwr import ACWR_MIN_HISTORY_DAYS
 from models.banister import tsb_zone
@@ -44,12 +45,14 @@ def dashboard_summary(
     """Command-center summary: today's state, workout, week load, next action."""
     metrics_anchor = athlete_local_date()
     readiness_snapshot = build_readiness_snapshot(db, as_of=metrics_anchor, prefer_persisted_load=True)
+    decision_story = build_readonly_today_decision_story(db, as_of=metrics_anchor, readiness=readiness_snapshot)
     load = readiness_snapshot.get("tsb") or {}
     activities_df = db.get_activities(30)
     if activities_df is None or activities_df.empty:
         return {
             "has_data": False,
             "summary": None,
+            "decision_story": decision_story,
             "readiness_snapshot": readiness_snapshot,
             "operational_state": build_operational_state(db, demo=demo, has_data=False),
         }
@@ -95,9 +98,15 @@ def dashboard_summary(
         activities_df,
         reference_date=metrics_anchor,
     )
+    action = decision_story["next_action"]
+    summary["next_action"] = {
+        "icon": "📋", "title": "Решение на сегодня", "button": "Открыть Сегодня",
+        "desc": action["summary"], "reason": action["summary"], "action": action["kind"],
+    }
     return {
         "has_data": True,
         "summary": summary,
+        "decision_story": decision_story,
         "signals": current_status.get("signals"),
         "readiness_snapshot": readiness_snapshot,
         "operational_state": build_operational_state(
@@ -223,9 +232,9 @@ def _generate_daily_outlook(
     zone = tsb_zone(tsb)
     resolved_phase = current_periodization_phase(goal_plan)
     if resolved_phase:
-        parts.append(f"Фаза «{resolved_phase['phase']}», {zone['clause']} (TSB {tsb:+.1f}).")
+        parts.append(f"Фаза «{resolved_phase['phase']}», {zone['label'].lower()} (TSB {tsb:+.1f}).")
     else:
-        clause = zone["clause"][0].upper() + zone["clause"][1:]
+        clause = zone["label"]
         parts.append(f"{clause} (TSB {tsb:+.1f}).")
 
     flags: list[str] = []
@@ -237,10 +246,10 @@ def _generate_daily_outlook(
         flags.append(f"низкая готовность ({int(readiness)})")
 
     if flags:
-        parts.append(f"Красные флаги: {', '.join(flags)}. Снизьте интенсивность.")
+        parts.append(f"Сигналы для проверки: {', '.join(flags)}.")
         flags_tone = "warning"
     else:
-        parts.append("Сигналы восстановления в норме — ограничений нет.")
+        parts.append("Дополнительные показатели не пересекли пороги виджета.")
         flags_tone = "neutral"
 
     # Card border reflects the worse of (TSB zone, red-flag severity) so it
@@ -249,9 +258,9 @@ def _generate_daily_outlook(
     tone = max((zone["tone"], flags_tone), key=lambda t: _TONE_SEVERITY[t])
 
     if ctl < 20:
-        parts.append("Идёт набор базовой формы — ключевое сейчас регулярность.")
+        parts.append("Низкая накопленная нагрузка (CTL).")
     elif ctl > 55:
-        parts.append("Высокая форма — следите за балансом нагрузки и восстановления.")
+        parts.append("Высокая накопленная нагрузка (CTL).")
 
     return {"text": " ".join(parts), "tone": tone}
 

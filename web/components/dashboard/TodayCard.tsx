@@ -35,7 +35,7 @@ export function TodayCard({
 
       {overreached ? (
         <div className="mt-3 rounded-lg bg-tone-danger/10 px-3 py-2 text-sm text-tone-danger">
-          TSB {today.tsb} — высокая усталость. Осторожнее с интенсивностью.
+          TSB {today.tsb} — высокая усталость.
         </div>
       ) : null}
 

@@ -61,6 +61,16 @@ export default function TodayPage() {
   const authoredSwim = data?.authored_swim;
   const trainerSessions = authoredSwim?.assignments ?? [];
   const proposal = data?.pending_proposal ?? null;
+  const proposalRef = decisionStory?.next_action.proposal_ref;
+  const proposalMatches = Boolean(proposal && (!proposalRef || (
+    proposal.id === proposalRef.id &&
+    proposal.params?.base_checkpoint_id === proposalRef.checkpoint_id &&
+    proposal.params?.evidence_fingerprint === proposalRef.evidence_fingerprint &&
+    proposal.params?.evidence_revision === proposalRef.evidence_revision
+  )));
+  const canReviewProposal = proposalMatches &&
+    (state === "conflict_actionable" || state === "conflict") &&
+    decisionStory?.next_action.kind === "review_proposal" && decisionStory.next_action.enabled;
   const forecast = data?.forecast?.prediction ?? null;
   const yesterday = data?.yesterday;
   const feedbackPrompt =
@@ -351,6 +361,7 @@ export default function TodayPage() {
               workout={workout}
               inlineMatch={inlineRows.length > 0}
               completionInWorkout={projectionSessionIds.length > 0}
+              proposalAvailable={Boolean(canReviewProposal)}
             />
           ) : (
             <section className="rounded-card border border-surface-border bg-surface p-5">
@@ -374,10 +385,8 @@ export default function TodayPage() {
             </div>
           ) : null}
 
-          {(state === "conflict_actionable" || state === "conflict") &&
-          proposal &&
-          decisionStory?.next_action.kind === "review_proposal" &&
-          decisionStory.next_action.enabled ? (
+          {canReviewProposal && proposal ? (
+            <div id="today-proposal" className="scroll-mt-4">
             <ProposalCard
               presentation="today"
               proposalId={proposal.id}
@@ -394,6 +403,7 @@ export default function TodayPage() {
                 void mutate();
               }}
             />
+            </div>
           ) : null}
 
           {state === "conflict_unactionable" ? (

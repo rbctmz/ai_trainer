@@ -1,7 +1,7 @@
 {
   "meta": {
     "source": "web/lib/types.ts",
-    "source_sha256": "0c65d22fc294f77fb19831f929d94a8367f0a3ba1b906e7672eac13853b57b48",
+    "source_sha256": "d57d7757cf74350c48016966507bf6ecb61073817f246e2dbd49ef5f9f8e1c20",
     "registry": "tests/contracts/registry.json",
     "registry_sha256": "391a09bcd8ba16b11a3c323d744730560027190958ec9500e3ab6155d3650c9f"
   },
@@ -11807,6 +11807,23 @@
       "widened": false,
       "items": null,
       "fields": {
+        "decision_story": {
+          "optional": true,
+          "spec": {
+            "kinds": [
+              "object"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": "TodayDecisionStory",
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
         "has_data": {
           "optional": false,
           "spec": {
@@ -12269,6 +12286,93 @@
       "widened": false,
       "items": null,
       "fields": null,
+      "ref": null,
+      "wildcard": false,
+      "variants": null,
+      "record_values": null,
+      "array_length": null
+    },
+    "DecisionProposalRef": {
+      "kinds": [
+        "object"
+      ],
+      "literals": [],
+      "widened": false,
+      "items": null,
+      "fields": {
+        "checkpoint_id": {
+          "optional": false,
+          "spec": {
+            "kinds": [
+              "null",
+              "number"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "evidence_fingerprint": {
+          "optional": false,
+          "spec": {
+            "kinds": [
+              "null",
+              "string"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "evidence_revision": {
+          "optional": false,
+          "spec": {
+            "kinds": [
+              "null",
+              "number"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "id": {
+          "optional": false,
+          "spec": {
+            "kinds": [
+              "null",
+              "number"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        }
+      },
       "ref": null,
       "wildcard": false,
       "variants": null,
@@ -45728,6 +45832,23 @@
                   "array_length": null
                 }
               },
+              "proposal_ref": {
+                "optional": true,
+                "spec": {
+                  "kinds": [
+                    "object"
+                  ],
+                  "literals": [],
+                  "widened": false,
+                  "items": null,
+                  "fields": null,
+                  "ref": "DecisionProposalRef",
+                  "wildcard": false,
+                  "variants": null,
+                  "record_values": null,
+                  "array_length": null
+                }
+              },
               "summary": {
                 "optional": false,
                 "spec": {
@@ -47218,6 +47339,23 @@
             "items": null,
             "fields": null,
             "ref": "TodayPrimaryActionKind",
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "proposal_ref": {
+          "optional": true,
+          "spec": {
+            "kinds": [
+              "object"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": "DecisionProposalRef",
             "wildcard": false,
             "variants": null,
             "record_values": null,

@@ -66,6 +66,16 @@ def test_daily_outlook_tone_reflects_worse_of_tsb_zone_and_flags():
     assert outlook["tone"] == "danger"
 
 
+def test_daily_outlook_is_diagnostic_not_a_second_training_decision():
+    outlook = _generate_daily_outlook(goal_plan=None, ctl=40, tsb=2,
+        hrv=30, sleep_hours=4.5, readiness=30)
+    assert "TSB +2.0" in outlook["text"]
+    assert "Снизьте интенсивность" not in outlook["text"]
+    assert "придерживайтесь плана" not in outlook["text"]
+    assert "ограничений нет" not in outlook["text"]
+    assert outlook["tone"] == "warning"
+
+
 def test_current_periodization_phase_none_without_active_plan():
     assert current_periodization_phase(None) is None
     assert current_periodization_phase({}) is None

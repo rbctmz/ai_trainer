@@ -6,7 +6,7 @@ import type { TodayDecisionStory, TodayReadiness } from "@/lib/types";
 import { decisionText, readinessLabels, workoutLabel } from "./displayText";
 
 type NextAction = TodayDecisionStory["next_action"];
-const actionNames: Record<string, string> = {
+export const actionNames: Record<string, string> = {
   inspect_evidence: "Нужно уточнить данные",
   confirm_match: "Уточните, какая тренировка выполнена",
   review_proposal: "Есть предложение изменить план",
@@ -88,13 +88,14 @@ export function TodayDecisionStoryCompact({ nextAction, sessionName, multiWorkou
   );
 }
 
-export function TodayDecisionStoryFull({ story, nextAction, workout, inlineMatch = false, completionInWorkout = false }: {
+export function TodayDecisionStoryFull({ story, nextAction, workout, inlineMatch = false, completionInWorkout = false, proposalAvailable = false }: {
   story: TodayDecisionStory;
   nextAction: NextAction;
   readiness?: TodayReadiness | null;
   workout?: ReactNode;
   inlineMatch?: boolean;
   completionInWorkout?: boolean;
+  proposalAvailable?: boolean;
 }) {
   const notice = actionNotice(nextAction);
   const needsAttention = nextAction.kind !== "follow_plan";
@@ -114,6 +115,11 @@ export function TodayDecisionStoryFull({ story, nextAction, workout, inlineMatch
         <div className="mb-5 rounded-xl border border-tone-warning/30 bg-tone-warning/10 p-4">
           <h2 className="text-lg font-semibold text-ink">{actionNames[nextAction.kind] ?? "Требуется внимание"}</h2>
           {notice ? <p className="mt-2 break-words text-sm leading-relaxed text-ink-soft">{notice}</p> : null}
+          {nextAction.kind === "review_proposal" && proposalAvailable ? (
+            <a href="#today-proposal" className="mt-3 inline-block rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground">Рассмотреть предложение</a>
+          ) : nextAction.kind === "review_proposal" && nextAction.enabled ? (
+            <p role="status" className="mt-2 text-sm text-ink-soft">Предложение не подтверждено текущим снимком. Обновите данные.</p>
+          ) : null}
           {!inlineMatch && nextAction.kind === "confirm_match" && nextAction.enabled ? (
             <Link href={story.fact.session_id ? `/planning?session_id=${encodeURIComponent(story.fact.session_id)}` : "/planning"} className="mt-3 inline-block rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground">Уточнить выполненную тренировку</Link>
           ) : null}

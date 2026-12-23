@@ -17,6 +17,8 @@ import { SleepWidget } from "@/components/dashboard/SleepWidget";
 import { RaceProjection } from "@/components/dashboard/RaceProjection";
 import { AthleteProfileCard } from "@/components/dashboard/AthleteProfileCard";
 import { SyncControl } from "@/components/sync/SyncControl";
+import { actionNames } from "@/components/today/TodayDecisionStory";
+import { decisionText } from "@/components/today/displayText";
 
 export default function DashboardPage() {
   const { data, error, isLoading, mutate } = useSWR<DashboardResponse>(
@@ -42,6 +44,14 @@ export default function DashboardPage() {
           <SyncControl onDone={() => mutate()} />
         </div>
       </header>
+
+      {data?.decision_story ? (
+        <section aria-label="Решение на сегодня" className="rounded-card border border-surface-border bg-surface p-4 shadow-card">
+          <h2 className="text-lg font-semibold text-ink">{actionNames[data.decision_story.next_action.kind] ?? "Сегодня по плану"}</h2>
+          <p className="mt-2 text-sm text-ink-soft break-words">{decisionText(data.decision_story.next_action.summary)}</p>
+          <Link href="/today" className="mt-3 inline-block rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground">Открыть решение на Сегодня</Link>
+        </section>
+      ) : null}
 
       {data?.has_data ? (
         <details className="rounded-card border border-surface-border bg-surface p-4 shadow-card">
