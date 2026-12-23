@@ -183,3 +183,16 @@ jobs:
           docker compose ps api
           docker compose exec -T api python -c \
             'from data.database import Database; assert Database("/data/ai_trainer.db").get_user_setting("eol_ci_probe") == "persisted"'
+          # The production web command must bind to the private Compose network,
+          # not to the loopback-only local npm start script (#938).
+          docker compose build web
+          docker compose up -d --no-deps web
+          ready=0
+          for attempt in $(seq 1 30); do
+            if docker compose exec -T api python -c 'import urllib.request; assert urllib.request.urlopen("http://web:3000/", timeout=3).status == 200'; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" -eq 1

@@ -105,3 +105,29 @@ def test_caddy_authenticates_every_request_without_short_upstream_timeout() -> N
     assert "response_header_timeout" not in caddyfile, (
         "the edge must not terminate long-running Garmin sync requests prematurely"
     )
+
+
+def test_local_npm_entry_points_bind_only_loopback() -> None:
+    import json
+    import shlex
+
+    scripts = json.loads(_read("web/package.json"))["scripts"]
+    for name in ("dev", "start"):
+        args = shlex.split(scripts[name])
+        assert args[:2] == ["next", name]
+        assert args[args.index("--hostname") + 1] == "127.0.0.1"
+
+
+def test_local_launcher_api_host_is_explicit_loopback() -> None:
+    launcher = _read("run_web.sh")
+    assert re.search(r'^uvicorn api\.main:app .*--host 127\.0\.0\.1(?:\s|$)', launcher, re.MULTILINE)
+
+
+def test_container_web_entry_point_does_not_inherit_local_host() -> None:
+    import json
+
+    line = next(line for line in _read("web/Dockerfile").splitlines() if line.startswith("CMD "))
+    cmd = json.loads(line.removeprefix("CMD "))
+    assert cmd[:2] == ["./node_modules/.bin/next", "start"]
+    assert cmd[cmd.index("--hostname") + 1] == "0.0.0.0"
+    assert cmd[cmd.index("--port") + 1] == "3000"
