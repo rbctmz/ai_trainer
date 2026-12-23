@@ -116,6 +116,8 @@ def _explicit_part(question: str, reply: str) -> bool:
         return False
     if _POOL.search(question):
         return _length(reply) and not _different_topic(question, reply)
+    if _REST_TOPIC.search(question) and _policy(reply):
+        return not _different_topic(question, reply)
     if (_EVEN.search(question) and _ODD.search(reply)) or (_ODD.search(question) and _EVEN.search(reply)):
         return False
     if _KEEP_BOTH.search(reply) and re.search(r"\b(?:ритм|дыхан|выбор)\w*", question):
@@ -290,15 +292,19 @@ class SwimClarifications:
             if not _POOL.search(key) or _length(text):
                 self.answers[key] = (question, message)
 
-    def _complete_list(self, pending: str, text: str) -> bool:
-        header, questions = _list_parts(pending)
-        if len(questions) < 2 or "?" in header or any(q.count("?") != 1 for q in questions):
-            return False
-        prefix, replies = _list_parts(text)
-        if not replies:
-            return bool(prefix) and _same_ids(pending, text) and _series_reply(header, questions, text)
-        if len(questions) != len(replies) or prefix.strip():
-            return False
+    def _apply_list(self, header: str, questions: list[str], text: str) -> bool:
+        prefix, replies = _list_parts(text) if len(text) <= 1000 else ("", [])
+        valid = len(questions) >= 2 and "?" not in header and all(q.count("?") == 1 for q in questions)
+        if not valid or len(questions) != len(replies) or prefix.strip():
+            # Only self-contained choices may survive a missing list mapping.
+            self._apply_rest(text, "")
+            return bool(
+                valid and prefix and not replies and _same_ids(header, text) and _series_reply(header, questions, text)
+            )
+        # Never borrow a different item's rest policy, even when only one
+        # of the questions names a repeated distance.
+        for question, reply in zip(questions, replies):
+            self._apply_rest(reply, header + question)
         for question, reply in zip(questions, replies):
             scoped = header + question
             if not _same_ids(scoped, reply) or not _explicit_part(question, reply):
@@ -313,16 +319,20 @@ class SwimClarifications:
     def _apply(self, message: str) -> None:
         text = _normalize(message)
         pending = _normalize(self.pending)
-        self._apply_rest(text, pending)
+        header, questions = _list_parts(pending)
+        grouped = pending.count("?") > 1 or len(questions) > 1
+        if grouped:
+            complete = self._apply_list(header, questions, text)
+        else:
+            self._apply_rest(text, pending)
         if _CORRECTION.search(text) or _WITHDRAWAL.search(text):
             self._correct(text, message)
             return
         if not pending or len(message) > 1000:
             return
-        if pending.count("?") > 1 or len(_list_parts(pending)[1]) > 1:
-            if not self._complete_list(pending, text):
-                return
-        else:
+        if grouped and not complete:
+            return
+        if not grouped:
             if not _explicit(text) or _different_topic(pending, text) or not _same_ids(pending, text):
                 return
             if _POOL.search(pending) and not _length(text):
