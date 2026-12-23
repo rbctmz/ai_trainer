@@ -20,7 +20,9 @@ from api.routers import coach  # noqa: E402
 from fastapi import Depends  # noqa: E402
 from data.database import Database  # noqa: E402
 from uuid import UUID  # noqa: E402
-from tests.e2e import swim_clarification_scenario, swim_exercise_scenario, swim_question_scenario  # noqa: E402
+from tests.e2e import (  # noqa: E402
+    swim_clarification_scenario, swim_exercise_scenario, swim_question_scenario, swim_series_repair_scenario,
+)
 from tests.smoke._swim_import_fixtures import (  # noqa: E402
     CUE_SOURCE, SERIES_WEEK, coach_cue_content, exact_program_v2, flat_series_week,
 )
@@ -43,6 +45,8 @@ class SyntheticNativeProvider:
             return {"text": "UNTRUSTED_PROVIDER_CANARY", "tool_calls": [], "provider_error": "payment_required"}
         if draft["source_text"] in (swim_exercise_scenario.INITIAL, swim_exercise_scenario.REPARSE):
             return swim_exercise_scenario.respond(draft["source_text"], messages)
+        if draft["source_text"] in swim_series_repair_scenario.SOURCES:
+            return swim_series_repair_scenario.respond(draft["source_text"], messages, system_prompt)
         if draft["source_text"] == swim_question_scenario.SOURCE:
             return swim_question_scenario.respond(messages, system_prompt)
         if draft["source_text"] == swim_clarification_scenario.SOURCE:
