@@ -187,9 +187,10 @@ jobs:
           # not to the loopback-only local npm start script (#938).
           docker compose build web
           docker compose up -d --no-deps web
+          # Probe the actual page: / redirects to /today (HTTP 307).
           ready=0
           for attempt in $(seq 1 30); do
-            if docker compose exec -T api python -c 'import urllib.request; assert urllib.request.urlopen("http://web:3000/", timeout=3).status == 200'; then
+            if docker compose exec -T api python -c 'import urllib.request; assert urllib.request.urlopen("http://web:3000/today", timeout=3).status == 200'; then
               ready=1
               break
             fi

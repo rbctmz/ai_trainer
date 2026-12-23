@@ -1,7 +1,7 @@
 # Local loopback-only launch — #938
 
 - Issue: #938; author: Dot; independent checker and merge owner: pending owner review; date 2026-12-23; candidate head: pending.
-- Class A (security boundary); review budget 0/2; automatic native review, no manual duplicate; acceptance head pending.
+- Class A (security boundary); review budget 0/2; native maintainer-triggered review after stable CI per loop_engineering_instruction.md, no duplicate; external independent checker may review but does not replace native gate; acceptance head pending.
 
 ## Scope / non-goals
 

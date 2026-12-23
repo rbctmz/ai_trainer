@@ -11,12 +11,14 @@ An athlete running AI Trainer locally should be able to open the existing web UI
 - [x] (2026-12-23) Inspect baseline f175432 and create isolated branch without untracked personal files.
 - [x] (2026-12-23) RED: three expected failures in deployment config tests.
 - [x] (2026-12-23) Implement explicit binds; focused checks 11 passed, Ruff green, Next lint/build green, isolated web E2E 3 passed (including both listener addresses and same-origin health).
-- [ ] Remote CI, including private Docker web startup from API container; Docker daemon unavailable on Mac.
+- [ ] Remote CI, including private Docker web startup from API container; Docker daemon unavailable on Mac. Initial run: web image built, private root request returned HTTP 307, probe failed; corrected probe to `/today`; locally confirmed production Next returns HTTP 200 without a redirect; current-head Docker CI pending.
 - [ ] Prepare candidate for independent review; no merge or real restart.
 
 ## Surprises & Discoveries
 
 Observed: local audit found Next on wildcard :3000 and FastAPI on loopback; web/next.config.mjs proxies /api/* to backend. Inferred: the local web process can expose API if reachable from the LAN; not verified against a remote machine. Verified by: existing listener metadata and launch config. Do not probe a real network or claim disclosure.
+
+Observed: GitHub CI run 51340636068 built the web image and started the container, but `urllib.request` reported HTTP 307 on `/`. `web/app/page.tsx` explicitly redirects to `/today`. Verified by: production Next build/start on isolated IPv4 loopback, Python urllib request to `/today` returned 200 directly (no redirect); YAML parsed. Retain the exact 200 check; private Compose reachability awaits CI.
 
 ## Decision Log
 
@@ -45,7 +47,7 @@ Expect new tests red before code and green afterward. Run web lint/build, then t
 
 ## Validation and Acceptance
 
-The local separate API and web should listen only on 127.0.0.1; same-origin web and /api/health should respond; existing preflight and E2E pass. Caddy remains the only host-published Docker entry point. The existing Docker CI job now builds web and makes a read-only HTTP request from the private API container, proving the container-only wildcard entry point can be reached over Compose DNS, in addition to the pre-existing API persistence and topology checks. No Docker daemon was running locally. Review acceptance and actual update of the user's running server are not part of this candidate.
+The local separate API and web should listen only on 127.0.0.1; same-origin web and /api/health should respond; existing preflight and E2E pass. Caddy remains the only host-published Docker entry point. The existing Docker CI job now builds web and makes a read-only HTTP request to `/today` from the private API container and requires HTTP 200, proving the container-only wildcard entry point can be reached over Compose DNS, in addition to the pre-existing API persistence and topology checks. No Docker daemon was running locally. Review acceptance and actual update of the user's running server are not part of this candidate.
 
 ## Idempotence and Recovery
 
