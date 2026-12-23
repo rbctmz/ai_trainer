@@ -366,6 +366,8 @@ def test_today_data_gap_names_reason_without_proposal(tmp_path, monkeypatch) -> 
     assert payload["session"]["role"] == "quality"
     assert payload["session"]["session_id"]
     assert payload["primary_action"]["kind"] == "sync_or_wait"
+    assert payload["decision_story"]["next_action"]["kind"] == "sync_or_wait"
+    assert "Синхронизируйте" in payload["decision_story"]["next_action"]["summary"]
 
 
 def test_today_silence_projects_day_session_and_canonical_readiness(
@@ -692,6 +694,87 @@ def test_today_conflict_exposes_pending_proposal_idempotently(tmp_path, monkeypa
     assert first["pending_proposal"]["status"] == "pending"
     assert second["pending_proposal"]["id"] == first["pending_proposal"]["id"]
     assert len(db.get_coach_proposals(days=36500)) == 1
+
+
+def test_readonly_overview_today_and_coach_share_current_proposal_story(tmp_path, monkeypatch) -> None:
+    from api import today_snapshot as snapshot_module
+    from api.routers import dashboard
+    from api.routers.today import today_view
+    from utils.app_state import make_headless_state
+
+    today = date(2026, 7, 10)
+    pin_day(monkeypatch, today)
+    # Dashboard and Today must use one athlete-local date in this historical fixture.
+    monkeypatch.setattr(dashboard, "athlete_local_date", lambda: today)
+    db = Database(str(tmp_path / "shared-story.db"))
+    checkpoint = seed_checkpoint(db, build_planning_checkpoint(_goal_plan(today)))
+    db.save_activities([{"activity_id": "previous", "date": (today - timedelta(days=1)).isoformat(),
+                         "sport": "running", "duration_minutes": 30, "tss": 20}])
+    session = _session(today, days_until=0, role="quality", tss=60.0)
+    report = _report(today, sessions=[session], conflicts=[_conflict_for(session)], score=35.0, status="low")
+    from api import recovery_replan_loop as loop_module
+    monkeypatch.setattr(loop_module, "build_readiness_conflict_report", lambda _db, **_kw: report)
+    snapshot = _snapshot(score=35.0, status="low")
+    # Real gate publishes a synthetic durable proposal and reconciliation reads
+    # the actual isolated plan; only the recovery measurements are fixtures.
+    from tests.smoke.test_today_decision_story import _readiness, _wellness
+    snapshot.update(_readiness(), as_of_date=today.isoformat(), subjective_wellness=_wellness(day=today.isoformat()))
+    snapshot["freshness"]["anchor"] = today.isoformat()
+    snapshot["score"] = 35.0
+    snapshot["status"] = "low"
+    snapshot["intervention_score"] = 35.0
+    _patch_snapshot(monkeypatch, snapshot)
+    monkeypatch.setattr(dashboard, "build_readiness_snapshot", lambda _db, **_kw: snapshot)
+
+    actual_loop = snapshot_module._run_loop
+    captured = {}
+    def capture_loop(*args, **kwargs):
+        result = actual_loop(*args, **kwargs)
+        captured.update(result)
+        return result
+    monkeypatch.setattr(snapshot_module, "_run_loop", capture_loop)
+    payload = today_view(db=db)
+    assert payload["decision_story"]["next_action"]["kind"] == "review_proposal", payload["decision_story"]
+    assert payload["pending_proposal"]["status"] == "pending"
+    expected = payload["decision_story"]["next_action"]
+    assert expected["proposal_ref"]["id"] == payload["pending_proposal"]["id"]
+    assert expected["proposal_ref"]["evidence_revision"] == db.get_recovery_evidence_head(checkpoint["id"])["revision"]
+    from api.routers.coach import _resolve_coach_today_action
+    coach_action = _resolve_coach_today_action(db, checkpoint=checkpoint, loop_result=captured)
+    coach_story = snapshot_module.build_today_decision_story_from_sources(
+        db, as_of=today.isoformat(), session_id=payload["session"]["session_id"],
+        session_ids=snapshot_module.day_parent_session_ids(snapshot_module.restore_goal_plan_from_checkpoint(checkpoint), today.isoformat()),
+        readiness=snapshot, subjective_wellness=snapshot["subjective_wellness"],
+        primary_action=coach_action, expected_checkpoint_id=checkpoint["id"],
+        rule_versions={"readiness": snapshot.get("rule_version"), "gate": report.get("rule_version")},
+    )
+    assert coach_story["next_action"] == expected
+    assert coach_story["fact"] == payload["decision_story"]["fact"]
+    # Same checkpoint+fingerprint is not enough if evidence revision changed.
+    stale_gate = _resolve_coach_today_action(db, checkpoint=checkpoint,
+        loop_result={**captured, "evidence_revision": captured["evidence_revision"] + 1})
+    assert stale_gate["kind"] == "inspect_evidence"
+    before = db.get_recovery_decisions(days=36500), db.get_coach_proposals(days=36500)
+    # Reading Overview must not run a new recovery evaluation or write proposals.
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Overview must not publish the recovery loop")
+    monkeypatch.setattr(snapshot_module, "run_recovery_replan_loop", forbidden)
+    monkeypatch.setattr(db, "save_recovery_decision", forbidden)
+    get_activities = db.get_activities
+    monkeypatch.setattr(db, "get_activities", lambda _days: get_activities(36500))
+    overview = dashboard.dashboard_summary(db=db, state=make_headless_state(db))
+    assert overview["decision_story"]["next_action"] == payload["decision_story"]["next_action"]
+    assert overview["decision_story"]["fact"] == payload["decision_story"]["fact"]
+    assert overview["summary"]["next_action"]["action"] == "review_proposal"
+    assert (db.get_recovery_decisions(days=36500), db.get_coach_proposals(days=36500)) == before
+    assert db.get_current_planning_checkpoint()["id"] == checkpoint["id"]
+
+    # Changed report, with the old durable proposal still pending, cannot be
+    # presented as the current next action in a read-only surface.
+    report["readiness"]["score"] = 34.0
+    changed = dashboard.dashboard_summary(db=db, state=make_headless_state(db))
+    assert changed["decision_story"]["next_action"]["kind"] == "inspect_evidence"
+    assert (db.get_recovery_decisions(days=36500), db.get_coach_proposals(days=36500)) == before
 
 
 def test_today_conflict_without_safe_proposal_is_explicitly_unactionable(

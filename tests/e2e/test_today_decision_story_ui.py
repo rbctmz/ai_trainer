@@ -173,6 +173,61 @@ def test_today_story_owns_compact_and_full_action_at_mobile_and_desktop(web_stac
         page.unroute("**/api/today?demo=1", serve_today)
 
 
+def test_overview_points_to_same_today_proposal_without_mutation(web_stack) -> None:
+    page = web_stack.page
+    today = _today_payload(web_stack.api_base)
+    with urlopen(f"{web_stack.api_base}/api/dashboard/summary?demo=1", timeout=60) as response:
+        overview = json.load(response)
+    checkpoint = 17
+    ref = {"id": 42, "checkpoint_id": checkpoint, "evidence_fingerprint": "synthetic", "evidence_revision": 3}
+    reason = "Рассмотрите предложение по корректировке."
+    today["state"] = "conflict_actionable"
+    today["pending_proposal"] = {
+        "id": ref["id"], "date": today["date"], "action": "recovery_replan", "status": "pending",
+        "params": {"base_checkpoint_id": checkpoint, "evidence_fingerprint": ref["evidence_fingerprint"],
+                   "evidence_revision": ref["evidence_revision"]}, "preview": {},
+    }
+    today["decision_story"]["next_action"].update(kind="review_proposal", summary=reason,
+        enabled=True, changes_plan=False, proposal_ref=ref)
+    overview["decision_story"] = deepcopy(today["decision_story"])
+    writes = []
+    def capture_request(request):
+        if request.method == "POST" and "/proposals/" in request.url:
+            writes.append(request.url)
+    page.on("request", capture_request)
+    overview_pat = "**/api/dashboard/summary?demo=1"
+    today_pat = "**/api/today?demo=1"
+    page.route(overview_pat, lambda route: route.fulfill(json=overview))
+    page.route(today_pat, lambda route: route.fulfill(json=today))
+    try:
+        for width in (1280, 390):
+            page.set_viewport_size({"width": width, "height": 900})
+            page.goto(f"{web_stack.web_base}/dashboard", wait_until="domcontentloaded")
+            region = page.get_by_role("region", name="Решение на сегодня")
+            region.get_by_text(reason, exact=True).wait_for(timeout=60_000)
+            assert region.get_by_role("heading", name="Есть предложение изменить план").is_visible()
+            assert not _has_horizontal_overflow(page)
+            region.get_by_role("link", name="Открыть решение на Сегодня").click()
+            summary = page.get_by_role("region", name="Сводка на сегодня")
+            summary.get_by_text(reason, exact=True).wait_for(timeout=60_000)
+            summary.get_by_role("link", name="Рассмотреть предложение").click()
+            assert page.locator("#today-proposal").is_visible()
+            assert page.get_by_text("Изменение попадёт в активный план только после подтверждения.").is_visible()
+            assert not _has_horizontal_overflow(page)
+            assert not writes
+            # A stale/mismatched reference cannot expose a confirmation card.
+            today["pending_proposal"]["params"]["evidence_revision"] = 2
+            page.reload(wait_until="domcontentloaded")
+            page.get_by_text("Предложение не подтверждено текущим снимком.", exact=False).wait_for(timeout=60_000)
+            assert page.locator("#today-proposal").count() == 0
+            today["pending_proposal"]["params"]["evidence_revision"] = 3
+        assert not writes
+    finally:
+        page.unroute(overview_pat)
+        page.unroute(today_pat)
+        page.remove_listener("request", capture_request)
+
+
 def test_today_loading_empty_error_and_stale_states_are_accessible(web_stack) -> None:
     page = web_stack.page
     url = f"{web_stack.web_base}/today"

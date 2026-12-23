@@ -997,3 +997,7 @@ ASR-REL-3/DEP-2 evidence и ограничения отражены в
 stale/degraded видимы. RTO измерен на текущем dataset/сети, не на всех масштабах.
 Cloud prune отсутствует, стоимость контролирует владелец; bucket privacy
 сообщена владельцем, отдельного policy audit нет. Native Windows/ACL не проверены.
+
+## Daily decision alignment (#939 candidate)
+
+ASR-REL-1/2 and ASR-MOD-2: expected not-observed session is distinct from a missing or ambiguous fact; shared gate/story preserves nonmutating review/sync actions and fences proposal checkpoint, fingerprint, rule version and evidence revision. Overview reads report and current durable head without publishing a recovery decision or calling a provider, then rechecks identities. ASR-PERF-1: existing Today performance contour retained; separate readonly Overview acceptance in `test_api_today.py`; UI shared action/navigation test in `test_today_decision_story_ui.py`. [Slice spec](../daily_decision_939_slice_spec.md), [ExecPlan](../daily_decision_939_execplan.md). No live rollout or review acceptance yet.

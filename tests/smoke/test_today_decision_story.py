@@ -236,16 +236,58 @@ def test_current_injury_overrides_unobserved_planned_session() -> None:
     assert story["next_action"]["kind"] == "inspect_evidence"
 
 
-def test_unobserved_plan_does_not_override_proposal_gate() -> None:
+@pytest.mark.parametrize("action_kind", ["review_proposal", "sync_or_wait"])
+def test_unobserved_plan_preserves_non_mutating_gate_action(action_kind: str) -> None:
     inputs = _inputs(session=_unobserved_planned_session())
-    inputs["primary_action"] = {
-        "kind": "review_proposal", "enabled": True, "reason": "Проверьте предложение."
-    }
+    inputs["primary_action"] = {"kind": action_kind, "enabled": True, "reason": "Причина гейта."}
+
+    story = _compose(**inputs)
+
+    assert story["next_action"]["kind"] == action_kind
+    assert story["next_action"]["summary"] == "Причина гейта."
+    assert story["next_action"]["changes_plan"] is False
+    assert story["next_action"]["clearance_claim"] is False
+    assert story["fact"]["completion_status"] == "not_observed"
+    assert story["fact"]["actual"]["activity_ids"] == []
+
+
+def test_unobserved_plan_with_review_does_not_bypass_actual_candidates() -> None:
+    session = _unobserved_planned_session()
+    session["fact"]["candidate_activity_ids"] = ["candidate-1"]
+    inputs = _inputs(session=session)
+    inputs["primary_action"] = {"kind": "review_proposal", "enabled": True, "reason": "Рассмотрите предложение."}
 
     story = _compose(**inputs)
 
     assert story["next_action"]["kind"] == "inspect_evidence"
     assert story["next_action"]["changes_plan"] is False
+
+
+def test_current_negative_wellness_blocks_proposal_review_action() -> None:
+    inputs = _inputs(session=_unobserved_planned_session(), wellness=_wellness(injury=2))
+    inputs["primary_action"] = {"kind": "review_proposal", "enabled": True, "reason": "Рассмотрите предложение."}
+
+    story = _compose(**inputs)
+
+    assert story["next_action"]["kind"] == "inspect_evidence"
+    assert story["interpretation"]["status"] == "conflicting_evidence"
+    assert story["next_action"]["changes_plan"] is False
+
+
+def test_unobserved_plan_with_stale_projection_cannot_unlock_proposal() -> None:
+    session = _unobserved_planned_session()
+    session["evidence_revision"]["as_of"] = "2026-09-22"
+    inputs = _inputs(session=session)
+    inputs["primary_action"] = {"kind": "review_proposal", "enabled": True, "reason": "Рассмотрите предложение."}
+
+    assert _compose(**inputs)["next_action"]["kind"] == "inspect_evidence"
+
+
+def test_unobserved_plan_does_not_allow_mutation_action() -> None:
+    inputs = _inputs(session=_unobserved_planned_session())
+    inputs["primary_action"] = {"kind": "apply_plan_change", "enabled": True, "reason": "Применить."}
+
+    assert _compose(**inputs)["next_action"]["kind"] == "inspect_evidence"
 
 
 def test_today_story_separates_fact_interpretation_and_recommendation() -> None:
@@ -496,6 +538,24 @@ def test_pending_proposals_omit_stale_recovery_checkpoint(tmp_path) -> None:
     result = tool.get_pending_proposals()
 
     assert [row["id"] for row in result["pending_proposals"]] == [2]
+
+
+def test_coach_pending_recovery_tool_respects_exact_story_proposal_ref() -> None:
+    from models.ai_tools import AITools
+    class Reader:
+        def get_coach_proposals(self, **kwargs):
+            return [{"id": n, "action": "recovery_replan", "status": "pending",
+                     "params": {"base_checkpoint_id": 7, "evidence_fingerprint": "f", "evidence_revision": revision}}
+                    for n, revision in [(1, 4), (2, 5)]] + [{"id": 3, "action": "plan_build", "status": "pending", "params": {"base_checkpoint_id": 7}}]
+    tool = object.__new__(AITools)
+    tool.db = Reader()
+    tool.today_decision_context = {"checkpoint_id": 7, "story": {"next_action": {
+        "kind": "review_proposal", "enabled": True,
+        "proposal_ref": {"id": 2, "checkpoint_id": 7, "evidence_fingerprint": "f", "evidence_revision": 5},
+    }}}
+    assert [row["id"] for row in tool.get_pending_proposals()["pending_proposals"]] == [2, 3]
+    tool.today_decision_context["story"]["next_action"]["kind"] = "inspect_evidence"
+    assert [row["id"] for row in tool.get_pending_proposals()["pending_proposals"]] == [3]
 
 
 def test_pending_build_proposal_keeps_zero_checkpoint_sentinel() -> None:
