@@ -67,7 +67,7 @@ def _normalize(text: str) -> str:
 class RoundClarifications:
     """Never infer answers from assistant text, history or a proposed document."""
 
-    def __init__(self, source: str, binding: str, previous: Any, message: str):
+    def __init__(self, source: str, binding: str, previous: Any):
         self.blocks = _boundaries(source)
         self.binding = binding
         self.choices: dict[str, str] = {}
@@ -82,9 +82,25 @@ class RoundClarifications:
             ):
                 self.choices = choices.copy()
                 pending = expected
-        if self.blocks:
-            self._apply(_normalize(message), pending)
         self.pending = pending if pending not in self.choices else None
+
+    def apply_message(self, message: str) -> None:
+        if self.blocks:
+            self._apply(_normalize(message), self.pending)
+            if self.pending in self.choices:
+                self.pending = None
+
+    def apply_numbered(self, replies: list[tuple[str, str]]) -> bool:
+        """Only fresh choices for the exact question may complete the list."""
+        decisions: dict[str, set[str | None]] = {}
+        for key, reply in replies:
+            text = _normalize(reply)
+            if key not in self._targets(text):
+                return False
+            choice = self._pending_choice(text) or self._choice(text, self.blocks[key])
+            decisions.setdefault(key, set()).add(choice)
+        self._record(decisions)
+        return all(key in self.choices for key in decisions)
 
     def _targets(self, text: str, *, distances: str | None = None) -> list[str]:
         labels = set(_LABEL.findall(text))
@@ -97,9 +113,13 @@ class RoundClarifications:
             and (not meters or meters == {str(block.meters)})
         ]
 
+    @staticmethod
+    def _pending_choice(text: str) -> str | None:
+        return "after" if re.fullmatch(r"один раз (?:как заминка )?в конце[.!]?", text) else None
+
     def _apply(self, text: str, pending: str | None) -> None:
-        if pending and re.fullmatch(r"один раз (?:как заминка )?в конце[.!]?", text):
-            self.choices[pending] = "after"
+        if pending and (choice := self._pending_choice(text)):
+            self.choices[pending] = choice
             return
         # A workout heading governs its own section only. Collect all
         # statements before applying choices, including conflicting ones.
@@ -139,6 +159,9 @@ class RoundClarifications:
             if _EACH.search(section) or _AFTER.search(section) or block.mentioned(section):
                 decisions.setdefault(key, set()).add(self._choice(section.strip(), block))
 
+        self._record(decisions)
+
+    def _record(self, decisions: dict[str, set[str | None]]) -> None:
         for key, choices in decisions.items():
             self.choices.pop(key, None)
             if len(choices) == 1 and (choice := choices.pop()):

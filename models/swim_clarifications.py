@@ -92,6 +92,12 @@ def _list_parts(text: str) -> tuple[str, list[str]]:
     return visible[:markers[0].start()], [visible[m.end():end].strip() for m, end in zip(markers, ends)]
 
 
+def _scopes(question: str) -> list[str]:
+    """Keep the workout, series and topic of each item together."""
+    header, parts = _list_parts(question)
+    return [header + part for part in parts] if len(parts) > 1 else [question]
+
+
 def _same_ids(question: str, answer: str) -> bool:
     for pattern in (_LABEL, _SERIES):
         asked, given = set(pattern.findall(question)), set(pattern.findall(answer))
@@ -190,7 +196,7 @@ class SwimClarifications:
     """Bounded server state. Never reconstruct decisions from unbound history."""
 
     def __init__(self, source: str, binding: str, previous: Any, message: str):
-        self.rounds = RoundClarifications(source, binding, previous, message)
+        self.rounds = RoundClarifications(source, binding, previous)
         self.answers: dict[str, tuple[str, str]] = {}
         self.rests: dict[str, str] = {}
         self.series = _rest_series(source)
@@ -256,7 +262,7 @@ class SwimClarifications:
             # the provider in a later parse. The original pause still exists.
             self.rests[key] = "unspecified"
             for q in list(self.answers):
-                if _REST_TOPIC.search(q) and self._target(q) == key:
+                if any(_REST_TOPIC.search(item) and self._target(item) == key for item in _scopes(q)):
                     del self.answers[q]
             line = self.series[key]
             if any(
@@ -272,16 +278,19 @@ class SwimClarifications:
         # Structural rest choices are already handled by _apply_rest.
         labels = set(_LABEL.findall(text))
         doses = set(_SERIES.findall(text))
-        matches = []
-        for key in self.answers:
-            if labels and set(_LABEL.findall(key)) != labels:
-                continue
-            if doses and set(_SERIES.findall(key)) != doses:
-                continue
-            if key in text or (_POOL.search(text) and _POOL.search(key)) or (
-                (doses or (labels and "?" in key)) and _BREATHING.search(text) and _BREATHING.search(key)
-            ):
-                matches.append(key)
+
+        def matches_item(item: str, grouped: bool) -> bool:
+            if labels and set(_LABEL.findall(item)) != labels:
+                return False
+            if doses and set(_SERIES.findall(item)) != doses:
+                return False
+            return bool(item in text or (_POOL.search(text) and _POOL.search(item)) or (
+                (doses or (labels and grouped)) and _BREATHING.search(text) and _BREATHING.search(item)
+            ))
+
+        matches = [
+            key for key in self.answers if any(matches_item(item, "?" in key) for item in _scopes(key))
+        ]
         if len(matches) == 1:
             key = matches[0]
             question, _ = self.answers.pop(key)
@@ -297,19 +306,32 @@ class SwimClarifications:
         valid = len(questions) >= 2 and "?" not in header and all(q.count("?") == 1 for q in questions)
         if not valid or len(questions) != len(replies) or prefix.strip():
             # Only self-contained choices may survive a missing list mapping.
-            self._apply_rest(text, "")
+            if prefix and not replies:
+                self.rounds.apply_message(text)
+                self._apply_rest(text, "")
             return bool(
                 valid and prefix and not replies and _same_ids(header, text) and _series_reply(header, questions, text)
             )
         # Never borrow a different item's rest policy, even when only one
         # of the questions names a repeated distance.
-        for question, reply in zip(questions, replies):
-            self._apply_rest(reply, header + question)
+        rounds = []
+        other = []
         for question, reply in zip(questions, replies):
             scoped = header + question
-            if not _same_ids(scoped, reply) or not _explicit_part(question, reply):
+            if not _same_ids(scoped, reply):
                 return False
-            if self.rounds._question(scoped) and not self.rounds.answered(scoped):
+            if key := self.rounds._question(scoped):
+                if not _decision(reply):
+                    return False
+                rounds.append((key, reply))
+            else:
+                self._apply_rest(reply, scoped)
+                other.append((question, reply))
+        if not self.rounds.apply_numbered(rounds):
+            return False
+        for question, reply in other:
+            scoped = header + question
+            if not _explicit_part(question, reply):
                 return False
             if _REST_TOPIC.search(scoped) and ("последн" in scoped or _OMIT.search(scoped)):
                 if self.rests.get(self._target(scoped)) not in ("include", "omit"):
@@ -321,10 +343,17 @@ class SwimClarifications:
         pending = _normalize(self.pending)
         header, questions = _list_parts(pending)
         grouped = pending.count("?") > 1 or len(questions) > 1
+        previous = self.rounds.choices.copy()
         if grouped:
             complete = self._apply_list(header, questions, text)
         else:
+            self.rounds.apply_message(message)
             self._apply_rest(text, pending)
+        changed = {key for key, value in previous.items() if self.rounds.choices.get(key) != value}
+        if changed:
+            for key in list(self.answers):
+                if any(self.rounds._question(item) in changed for item in _scopes(key)):
+                    del self.answers[key]
         if _CORRECTION.search(text) or _WITHDRAWAL.search(text):
             self._correct(text, message)
             return

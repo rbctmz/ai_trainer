@@ -283,3 +283,66 @@ def test_rest_policy_does_not_borrow_a_different_numbered_reply():
     memory = _respond(explicit, answer)
     assert list(memory.rests.values()) == ["omit"]
     assert memory.answered(explicit)
+
+
+_ROUND_POOL = f"1) {_TAIL} 2) Длина дорожки?"
+
+
+def _next(memory, message, questions=()):
+    state = json.loads(json.dumps(memory.snapshot(list(questions))))
+    return SwimClarifications(_SOURCE, "bound", state, message)
+
+
+@pytest.mark.parametrize("reply", ["После всех кругов.", "Один раз как заминка в конце."])
+def test_numbered_round_choice_and_pool_are_independent(reply):
+    memory = _respond(_ROUND_POOL, f"1) {reply} 2) 25 м.")
+    assert list(memory.rounds.choices.values()) == ["after"]
+    assert memory.answered(_ROUND_POOL) and memory.answered(_TAIL)
+    withdrawn = _next(memory, "Отзываю ответ про 100 м купание в ДЗ 1.")
+    assert not withdrawn.answered(_TAIL)
+    assert not withdrawn.answered(_ROUND_POOL) and not withdrawn.history([])
+    changed = _next(memory, "Поправка: в каждом круге.")
+    assert list(changed.rounds.choices.values()) == ["each"]
+    assert not changed.answered(_ROUND_POOL) and not changed.history([])
+
+
+@pytest.mark.parametrize("reply", [
+    "1) Да. 2) 25 м.", "1) В ДЗ 2 после всех кругов. 2) 25 м.",
+    "1) После всех трёх кругов. 2) 25 м.", "1) В каждом круге или после всех кругов. 2) 25 м.",
+    "1) Да. 2) ДЗ 1: 100 м купание после всех кругов. Бассейн 25 м.",
+])
+def test_numbered_round_requires_a_fresh_matching_choice(reply):
+    old = _respond(_TAIL, "В каждом круге.")
+    assert not _next(old, reply, [_ROUND_POOL]).answered(_ROUND_POOL)
+    assert not _respond(_ROUND_POOL, reply).rounds.choices
+
+
+def test_numbered_rounds_with_identical_tails_are_bound_per_question():
+    head = _SOURCE.split("### ДЗ 2")[0]
+    source = head + head[head.index("###"):].replace("ДЗ 1", "ДЗ 2")
+    question = f"1) {_TAIL} 2) {_TAIL.replace('ДЗ 1', 'ДЗ 2')}"
+    reply = "1) После всех кругов. 2) В каждом круге."
+    memory = SwimClarifications(source, "b", {"binding": "b", "question": question}, reply)
+    assert memory.answered(question)
+    assert list(memory.rounds.choices.values()) == ["after", "each"]
+    conflict = _respond(f"1) {_TAIL} 2) {_TAIL}", reply)
+    assert not conflict.rounds.choices and not conflict.answers
+
+
+def test_withdrawal_matches_one_numbered_workout_and_dose_together():
+    question = "1) ДЗ 1, 4×100 м, оставить дыхание? 2) ДЗ 2, 6×50 м, оставить дыхание?"
+    memory = _respond(question, "1) Да. 2) Нет.")
+    assert memory.answered(question)
+    unrelated = _next(memory, "Отзываю ответ про дыхание в ДЗ 2, 4×100 м.")
+    assert unrelated.answered(question) and unrelated.history([])
+    withdrawn = _next(memory, "Отзываю ответ про дыхание в ДЗ 1, 4×100 м.")
+    assert not withdrawn.answered(question) and not withdrawn.history([])
+
+
+def test_withdrawal_matches_one_numbered_rest_policy():
+    question = "1) ДЗ 2, 12×100 м, отдых после последнего? 2) ДЗ 3, 6×50 м, отдых после последнего?"
+    memory = _respond(question, "1) Только между повторами. 2) Включая последний.")
+    assert memory.answered(question)
+    withdrawn = _next(memory, "Отзываю ответ об отдыхе в ДЗ 2, 12×100 м.")
+    assert not withdrawn.answered(question) and not withdrawn.history([])
+    assert list(withdrawn.rests.values()) == ["unspecified", "include"]
