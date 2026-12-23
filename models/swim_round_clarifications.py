@@ -67,7 +67,7 @@ def _normalize(text: str) -> str:
 class RoundClarifications:
     """Never infer answers from assistant text, history or a proposed document."""
 
-    def __init__(self, source: str, binding: str, previous: Any, message: str):
+    def __init__(self, source: str, binding: str, previous: Any):
         self.blocks = _boundaries(source)
         self.binding = binding
         self.choices: dict[str, str] = {}
@@ -82,14 +82,30 @@ class RoundClarifications:
             ):
                 self.choices = choices.copy()
                 pending = expected
-        if self.blocks:
-            self._apply(_normalize(message), pending)
         self.pending = pending if pending not in self.choices else None
 
-    def _targets(self, text: str) -> list[str]:
+    def apply_message(self, message: str) -> None:
+        if self.blocks:
+            self._apply(_normalize(message), self.pending)
+            if self.pending in self.choices:
+                self.pending = None
+
+    def apply_numbered(self, replies: list[tuple[str, str]]) -> bool:
+        """Only fresh choices for the exact question may complete the list."""
+        decisions: dict[str, set[str | None]] = {}
+        for key, reply in replies:
+            text = _normalize(reply)
+            if key not in self._targets(text):
+                return False
+            choice = self._pending_choice(text) or self._choice(text, self.blocks[key])
+            decisions.setdefault(key, set()).add(choice)
+        self._record(decisions)
+        return all(key in self.choices for key in decisions)
+
+    def _targets(self, text: str, *, distances: str | None = None) -> list[str]:
         labels = set(_LABEL.findall(text))
         counts = set(re.findall(r"\b(\d+)\s+круг(?:а|ов)?\b", text))
-        meters = set(re.findall(r"\b(\d+)\s*(?:м(?:етров)?|m)\b", text))
+        meters = set(re.findall(r"\b(\d+)\s*(?:м(?:етров)?|m)\b", distances or text))
         return [
             key for key, block in self.blocks.items()
             if (not labels or labels == {block.workout})
@@ -97,42 +113,75 @@ class RoundClarifications:
             and (not meters or meters == {str(block.meters)})
         ]
 
+    @staticmethod
+    def _pending_choice(text: str) -> str | None:
+        return "after" if re.fullmatch(r"один раз (?:как заминка )?в конце[.!]?", text) else None
+
     def _apply(self, text: str, pending: str | None) -> None:
-        if pending and re.fullmatch(r"один раз (?:как заминка )?в конце[.!]?", text):
-            self.choices[pending] = "after"
+        if pending and (choice := self._pending_choice(text)):
+            self.choices[pending] = choice
             return
-        each, after = _EACH.search(text), _AFTER.search(text)
-        if not (each or after or _WITHDRAWAL.search(text)):
-            return
-        targets = self._targets(text)
-        if len(targets) > 1 and pending in targets:
-            targets = [pending]
-        if len(targets) != 1:
-            return
-        key = targets[0]
-        block = self.blocks[key]
-        if not (each or after) and not block.mentioned(text):
-            return
-        if _OTHER_TOPIC.search(text) and not any(
-            not _OTHER_TOPIC.search(part)
-            and (_EACH.search(part) or _AFTER.search(part) or (_WITHDRAWAL.search(part) and block.mentioned(part)))
-            for part in re.split(r"[.!?;]", text)
+        # A workout heading governs its own section only. Collect all
+        # statements before applying choices, including conflicting ones.
+        sections = re.split(r"(?<=[.!?;])\s*(?=(?:(?:в|для) )?дз\s*№?\s*\d)", text)
+        if len(sections) > 1 and not _LABEL.search(sections[0]):
+            sections[:2] = [" ".join(sections[:2])]
+        decisions: dict[str, set[str | None]] = {}
+        for section in sections:
+            if not (_EACH.search(section) or _AFTER.search(section) or _WITHDRAWAL.search(section)):
+                continue
+            targets = self._targets(section)
+            if not targets:
+                # A different sentence may name another distance. Keep
+                # workout identity and require the actual tail in the answer.
+                parts = [
+                    part for part in re.findall(r"[^.!?;]+[.!?;]*", section)
+                    if _EACH.search(part) or _AFTER.search(part) or _WITHDRAWAL.search(part)
+                ]
+                targets = [
+                    k for k in self._targets(section, distances=" ".join(parts))
+                    if any(self.blocks[k].mentioned(part) for part in parts)
+                ]
+            if len(targets) > 1 and pending in targets:
+                targets = [pending]
+            if len(targets) != 1:
+                continue
+            key = targets[0]
+            block = self.blocks[key]
+            if len(sections) > 1 and not (_LABEL.search(section) or block.mentioned(section)):
+                continue
+            if _OTHER_TOPIC.search(section) and not any(
+                not _OTHER_TOPIC.search(part)
+                and (_EACH.search(part) or _AFTER.search(part) or (_WITHDRAWAL.search(part) and block.mentioned(part)))
+                for part in re.split(r"[.!?;]", section)
+            ):
+                continue
+            if _EACH.search(section) or _AFTER.search(section) or block.mentioned(section):
+                decisions.setdefault(key, set()).add(self._choice(section.strip(), block))
+
+        self._record(decisions)
+
+    def _record(self, decisions: dict[str, set[str | None]]) -> None:
+        for key, choices in decisions.items():
+            self.choices.pop(key, None)
+            if len(choices) == 1 and (choice := choices.pop()):
+                self.choices[key] = choice
+
+    @staticmethod
+    def _choice(text: str, block: _Boundary) -> str | None:
+        if (_EACH.search(text) and _AFTER.search(text)) or _WITHDRAWAL.search(text) or re.search(
+            r"\?|\b(?:или|возможно|наверное|в конце)\b", text
         ):
-            return
-        # A question or a contradiction withdraws an earlier answer for this
-        # boundary. Never let the old answer turn uncertainty into a write.
-        self.choices.pop(key, None)
-        if (each and after) or _WITHDRAWAL.search(text) or re.search(r"\?|\b(?:или|возможно|в конце)\b", text):
-            return
+            return None
         text = re.sub(r"^(?:поправка|исправление|исправляю|уточнение)\s*[:,—-]\s*", "", text)
         text = re.sub(r"^(?:в )?дз\s*№?\s*\d+\s*[:,—-]?\s*", "", text)
-        if choice := _scope(text, block.rounds, block.meters):
-            self.choices[key] = choice
+        text = re.sub(r"\b(купани[ея]) выполня(?:ется|ются)\b", r"\1", text)
+        return _scope(text, block.rounds, block.meters)
 
     def _question(self, question: str) -> str | None:
         text = _normalize(question)
         each, after = _EACH.search(text), _AFTER.search(text)
-        if not (each or after) or _OTHER_TOPIC.search(text):
+        if text.count("?") > 1 or not (each or after) or _OTHER_TOPIC.search(text):
             return None
         targets = self._targets(text)
         if len(targets) != 1:

@@ -59,6 +59,61 @@ def _lines(source: str) -> list[_Line]:
     return rows
 
 
+_ALTERNATIVE = re.compile(
+    r"\b(?:или|либо|вместо|выбор\w*|желани\w*|примерно|около|до|от|кроме|затем|потом|часть|раз\w{0,1}|если|не)\b", re.I
+)
+
+
+def _alternation(text: str) -> str | None:
+    """One exact distance with a flat parenthesized breakdown, never a series."""
+    dose = _DOSE.match(text)
+    if not dose or dose[1] or _ALTERNATIVE.search(text):
+        return None
+    description, _, body = text[dose.end():].partition("(")
+    if not re.fullmatch(r"[a-zа-яё\s,]*", description, re.I) or not body.endswith(")"):
+        return None
+    # A plus inside the name of the drill 2+1 is not an extra distance.
+    legs = re.split(r"\+(?=\s*[0-9]{1,6}\s*[мm]\b)", body[:-1], flags=re.I)
+    if len(legs) not in (2, 3):
+        return None
+    meters = []
+    for leg in legs:
+        leg = leg.strip()
+        match = _DOSE.match(leg)
+        if not match or match[1] or not int(match[2]):
+            return None
+        name = re.sub(r"\b2\+1\b", " ", leg[match.end():])
+        if not re.fullmatch(r"[a-zа-яё\s]*", name, re.I):
+            return None
+        meters.append(int(match[2]))
+    total = int(dose[2])
+    count, remainder = divmod(total, sum(meters))
+    if not count or remainder:
+        return None
+    parts = " + ".join(f"{n} м" for n in meters)
+    return f"{total} м = {count} × ({parts})"
+
+
+def alternation_hints(source: str) -> str:
+    """Send only verified numbers to the system prompt, never source text."""
+    hints = []
+    prefix = ""
+    for line in _lines(source):
+        if header := _WORKOUT.fullmatch(line.text):
+            prefix = f"ДЗ {header[1]}, "
+        elif fact := _alternation(line.text):
+            hints.append(prefix + fact)
+            if len(hints) >= 30:
+                break
+    if not hints:
+        return ""
+    return (
+        "Не переспрашивай арифметику этих чередований. Для каждой строки сохрани один шаг "
+        "с общей дистанцией и исходным чередованием в instructions:\n"
+        + "\n".join(hints) + "\n"
+    )
+
+
 def _count(n: int) -> IntegerRange:
     return IntegerRange(minimum=n, maximum=n)
 

@@ -59,6 +59,109 @@ def _explicit(text: str) -> bool:
     )
 
 
+_NUMBER = re.compile(r"(?<!\S)([0-9]{1,3})[).:](?=\s|$)")
+_QUOTES = {"«": "»", "„": "“", "“": "”", '"': '"'}
+_KEEP_BOTH = re.compile(
+    r"\b(?:остав\w*|сохран\w*) (?:оба варианта|обе схемы|выбор (?:пловцу|за пловцом)|варианты)\b"
+)
+_NUMBERS = re.compile(r"\bномер\w* (?:\d+-метров\w* )?(?:отрезк|повтор)\w*")
+_EVEN = re.compile(r"\bчетн\w*")
+_ODD = re.compile(r"\bнечетн\w*")
+
+
+def _list_parts(text: str) -> tuple[str, list[str]]:
+    """Only top-level list markers count. Preserve quoted workout and series IDs."""
+    closing = []
+    masked = []
+    for char in text:
+        if closing and closing[-1] == char:
+            closing.pop()
+        elif char in _QUOTES:
+            closing.append(_QUOTES[char])
+        masked.append("_" if closing and char in ").:?" else char)
+    visible = "".join(masked)
+    markers = [
+        match for match in _NUMBER.finditer(visible)
+        if not re.search(r"\bдз\s*№?\s*$", visible[:match.start()])
+    ]
+    if not markers:
+        return text, []
+    if closing or any(m[1] != str(i) for i, m in enumerate(markers, 1)):
+        return "", []
+    ends = [m.start() for m in markers[1:]] + [len(visible)]
+    return visible[:markers[0].start()], [visible[m.end():end].strip() for m, end in zip(markers, ends)]
+
+
+def _scopes(question: str) -> list[str]:
+    """Keep the workout, series and topic of each item together."""
+    header, parts = _list_parts(question)
+    return [header + part for part in parts] if len(parts) > 1 else [question]
+
+
+def _same_ids(question: str, answer: str) -> bool:
+    for pattern in (_LABEL, _SERIES):
+        asked, given = set(pattern.findall(question)), set(pattern.findall(answer))
+        if asked and given and asked != given:
+            return False
+    return True
+
+
+def _decision(reply: str) -> bool:
+    if re.search(r"\bне (?:остав|сохран)|\b(?:вроде|вероятно|кажется|пожалуй|либо)\b", reply):
+        return False
+    if re.search(r"\bда\b", reply) and re.search(r"\bнет\b", reply):
+        return False
+    if _KEEP_BOTH.search(reply) and _BREATHING.search(reply):
+        # A retained list of breathing rhythms is a decision, not uncertainty.
+        reply = re.sub(r"\b(\d+|два|три|четыре) или (?=\d+|два\b|три\b|четыре\b)", r"\1 и ", reply)
+    return _explicit(reply)
+
+
+def _explicit_part(question: str, reply: str) -> bool:
+    if not _decision(reply):
+        return False
+    if _POOL.search(question):
+        return _length(reply) and not _different_topic(question, reply)
+    if _REST_TOPIC.search(question) and _policy(reply):
+        return not _different_topic(question, reply)
+    if (_EVEN.search(question) and _ODD.search(reply)) or (_ODD.search(question) and _EVEN.search(reply)):
+        return False
+    if _KEEP_BOTH.search(reply) and re.search(r"\b(?:ритм|дыхан|выбор)\w*", question):
+        return True
+    if _different_topic(question, reply):
+        return False
+    if re.fullmatch(r"(?:да|нет)[.!]?", reply) and re.search(r"\b(?:что|как|како\w*|сколько)\b", question):
+        return False
+    return bool(re.search(
+        r"\b(?:да|нет|остав\w*|сохран\w*|счита\w*|использ\w*|запис\w*|"
+        r"не (?:добавл|допис|додумыв)\w*|без (?:схемы|указания)|по исходнику)\b", reply
+    ))
+
+
+def _series_reply(header: str, questions: list[str], text: str) -> bool:
+    """Without matching numbers require all three distinct series decisions."""
+    if not (len(questions) == 3 and _NUMBERS.search(questions[0]) and _EVEN.search(questions[1])
+            and re.search(r"\b(?:ритм|дыхан|выбор)\w*", questions[2]) and _decision(text)):
+        return False
+    doses = set(_SERIES.findall(header))
+    if len(doses) != 1 or set(_SERIES.findall(text)) != doses:
+        return False
+    count = int(next(iter(doses))[0])
+
+    def assigned(sentence: str, odd: bool) -> bool:
+        numbers = {int(n) for n in re.findall(r"\b(\d{1,3})-го\b", sentence)}
+        if numbers:
+            return numbers == set(range(1 if odd else 2, count + 1, 2))
+        return bool((_ODD if odd else _EVEN).search(sentence))
+
+    sentences = [s.strip() for s in re.split(r"[.!;]", text) if s.strip()]
+    return (
+        any(s.startswith("да") and _NUMBERS.search(s) for s in sentences)
+        and any(assigned(s, True) and _KEEP_BOTH.search(s) and _BREATHING.search(s) for s in sentences)
+        and any(assigned(s, False) and "без" in s and _BREATHING.search(s) for s in sentences)
+    )
+
+
 @dataclass(frozen=True)
 class _Series:
     workout: str
@@ -93,7 +196,7 @@ class SwimClarifications:
     """Bounded server state. Never reconstruct decisions from unbound history."""
 
     def __init__(self, source: str, binding: str, previous: Any, message: str):
-        self.rounds = RoundClarifications(source, binding, previous, message)
+        self.rounds = RoundClarifications(source, binding, previous)
         self.answers: dict[str, tuple[str, str]] = {}
         self.rests: dict[str, str] = {}
         self.series = _rest_series(source)
@@ -159,7 +262,7 @@ class SwimClarifications:
             # the provider in a later parse. The original pause still exists.
             self.rests[key] = "unspecified"
             for q in list(self.answers):
-                if _REST_TOPIC.search(q) and self._target(q) == key:
+                if any(_REST_TOPIC.search(item) and self._target(item) == key for item in _scopes(q)):
                     del self.answers[q]
             line = self.series[key]
             if any(
@@ -175,48 +278,101 @@ class SwimClarifications:
         # Structural rest choices are already handled by _apply_rest.
         labels = set(_LABEL.findall(text))
         doses = set(_SERIES.findall(text))
-        matches = []
-        for key in self.answers:
-            if labels and set(_LABEL.findall(key)) != labels:
-                continue
-            if doses and set(_SERIES.findall(key)) != doses:
-                continue
-            if key in text or (_POOL.search(text) and _POOL.search(key)) or (
-                doses and _BREATHING.search(text) and _BREATHING.search(key)
-            ):
-                matches.append(key)
+
+        def matches_item(item: str, grouped: bool) -> bool:
+            if labels and set(_LABEL.findall(item)) != labels:
+                return False
+            if doses and set(_SERIES.findall(item)) != doses:
+                return False
+            return bool(item in text or (_POOL.search(text) and _POOL.search(item)) or (
+                (doses or (labels and grouped)) and _BREATHING.search(text) and _BREATHING.search(item)
+            ))
+
+        matches = [
+            key for key in self.answers if any(matches_item(item, "?" in key) for item in _scopes(key))
+        ]
         if len(matches) == 1:
             key = matches[0]
             question, _ = self.answers.pop(key)
+            if question.count("?") > 1:
+                return  # A single correction cannot confirm the rest of a block.
             if not _explicit(text) or len(message) > 1000 or _different_topic(key, text):
                 return
             if not _POOL.search(key) or _length(text):
                 self.answers[key] = (question, message)
 
+    def _apply_list(self, header: str, questions: list[str], text: str) -> bool:
+        prefix, replies = _list_parts(text) if len(text) <= 1000 else ("", [])
+        valid = len(questions) >= 2 and "?" not in header and all(q.count("?") == 1 for q in questions)
+        if not valid or len(questions) != len(replies) or prefix.strip():
+            # Only self-contained choices may survive a missing list mapping.
+            if prefix and not replies:
+                self.rounds.apply_message(text)
+                self._apply_rest(text, "")
+            return bool(
+                valid and prefix and not replies and _same_ids(header, text) and _series_reply(header, questions, text)
+            )
+        # Never borrow a different item's rest policy, even when only one
+        # of the questions names a repeated distance.
+        rounds = []
+        other = []
+        for question, reply in zip(questions, replies):
+            scoped = header + question
+            if not _same_ids(scoped, reply):
+                return False
+            if key := self.rounds._question(scoped):
+                # The round classifier clears a withdrawn choice and keeps the list open.
+                withdrawn = _WITHDRAWAL.search(reply) and not _different_topic(scoped, reply)
+                if not withdrawn and not _decision(reply):
+                    return False
+                rounds.append((key, reply))
+            else:
+                self._apply_rest(reply, scoped)
+                other.append((question, reply))
+        if not self.rounds.apply_numbered(rounds):
+            return False
+        for question, reply in other:
+            scoped = header + question
+            if not _explicit_part(question, reply):
+                return False
+            if _REST_TOPIC.search(scoped) and ("последн" in scoped or _OMIT.search(scoped)):
+                if self.rests.get(self._target(scoped)) not in ("include", "omit"):
+                    return False
+        return True
+
     def _apply(self, message: str) -> None:
         text = _normalize(message)
         pending = _normalize(self.pending)
-        self._apply_rest(text, pending)
+        header, questions = _list_parts(pending)
+        grouped = pending.count("?") > 1 or len(questions) > 1
+        previous = self.rounds.choices.copy()
+        if grouped:
+            complete = self._apply_list(header, questions, text)
+        else:
+            self.rounds.apply_message(message)
+            self._apply_rest(text, pending)
+        changed = {key for key, value in previous.items() if self.rounds.choices.get(key) != value}
+        if changed:
+            for key in list(self.answers):
+                if any(self.rounds._question(item) in changed for item in _scopes(key)):
+                    del self.answers[key]
         if _CORRECTION.search(text) or _WITHDRAWAL.search(text):
             self._correct(text, message)
             return
-        if not pending or len(message) > 1000 or not _explicit(text):
+        if not pending or len(message) > 1000:
             return
-        if pending.count("?") > 1 or _different_topic(pending, text):
+        if grouped and not complete:
             return
-        if _POOL.search(pending) and not _length(text):
-            return
-        if self.rounds._question(self.pending):
-            return  # Round scope has a stricter, source-aware classifier.
-        if _REST_TOPIC.search(pending) and ("последн" in pending or _OMIT.search(pending)):
-            if self.rests.get(self._target(pending)) not in ("include", "omit"):
+        if not grouped:
+            if not _explicit(text) or _different_topic(pending, text) or not _same_ids(pending, text):
                 return
-        labels = set(_LABEL.findall(pending))
-        doses = set(_SERIES.findall(pending))
-        if labels and _LABEL.findall(text) and set(_LABEL.findall(text)) != labels:
-            return
-        if doses and _SERIES.findall(text) and set(_SERIES.findall(text)) != doses:
-            return
+            if _POOL.search(pending) and not _length(text):
+                return
+            if self.rounds._question(self.pending):
+                return  # Round scope has a stricter, source-aware classifier.
+            if _REST_TOPIC.search(pending) and ("последн" in pending or _OMIT.search(pending)):
+                if self.rests.get(self._target(pending)) not in ("include", "omit"):
+                    return
         self.answers[_key(pending)] = (self.pending, message)
         self.pending = ""
 
