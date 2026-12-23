@@ -15,6 +15,7 @@ from threading import Lock, Thread
 import uuid
 from typing import Any, Callable, Protocol
 
+from api import today_sync_policy
 from api.operational_state import build_operational_state, latest_iso_from_database
 from models.coach_decisions import NO_REVISIT_REQUIRED
 from services.agent_log import (
@@ -61,13 +62,36 @@ class SyncJobManager:
         db: Any | None = None,
         demo: bool = False,
         source: str = "garmin",
+        auto_today: bool = False,
+        configured: bool = True,
     ) -> dict[str, Any]:
+        if auto_today and days is not None:
+            raise ValueError("Today auto sync is incremental only")
         with self._lock:
+            policy = None
+            if auto_today:
+                policy = today_sync_policy.evaluate(db, source, configured=configured, demo=demo)
+                if policy["decision"] not in {"due", "recent", "cooldown", "backoff"}:
+                    return self._today_snapshot_locked(policy, db=db, demo=demo)
             if self._job.get("sync_state") == "running":
                 # Single-flight across ALL providers: a second request (any source)
                 # returns the RUNNING job's snapshot with reused=True — it does NOT
                 # start a second job and does NOT change the running job's source.
+                if policy is not None:
+                    return self._today_snapshot_locked(policy, db=db, demo=demo)
                 return self._public_snapshot_locked(db=db, demo=demo, reused=True)
+            if policy is not None and policy["decision"] != "due":
+                return self._today_snapshot_locked(policy, db=db, demo=demo)
+
+            started_at = today_sync_policy.utc_now()
+            receipt_started = False
+            if db is not None and not demo:
+                try:
+                    today_sync_policy.record_started(db, source, started_at, repair=not auto_today)
+                    receipt_started = True
+                except Exception:
+                    if policy is not None:
+                        return self._today_snapshot_locked({**policy, "decision": "unavailable"}, db=db, demo=demo)
 
             job_id = str(uuid.uuid4())[:8]
             capture_run_id = str(uuid.uuid4())
@@ -91,12 +115,39 @@ class SyncJobManager:
 
             thread = Thread(
                 target=self._run_job,
-                args=(job_id, capture_run_id, run_sync, source, days, db),
+                args=(job_id, capture_run_id, run_sync, source, days, db, started_at if receipt_started else None),
                 name=f"sync-{source}-{job_id}",
                 daemon=True,
             )
-            thread.start()
+            try:
+                thread.start()
+            except Exception:
+                self._job = self._idle_snapshot()
+                if policy is not None:
+                    return self._today_snapshot_locked({**policy, "decision": "unavailable"}, db=db, demo=demo)
+                raise
+            if policy is not None:
+                return {**self._public_snapshot_locked(db=db, demo=demo, reused=False),
+                        "today_sync": {**policy, "decision": "running"}}
             return self._public_snapshot_locked(db=db, demo=demo, reused=False)
+
+    def today_status(self, *, db: Any, source: str, configured: bool, demo: bool = False) -> dict[str, Any]:
+        with self._lock:
+            policy = today_sync_policy.evaluate(db, source, configured=configured, demo=demo)
+            return self._today_snapshot_locked(policy, db=db, demo=demo)
+
+    def set_today_enabled(self, *, db: Any, enabled: bool, source: str, configured: bool, demo: bool = False) -> dict[str, Any]:
+        with self._lock:
+            if not today_sync_policy.policy_disabled(db, demo=demo):
+                db.set_user_setting(today_sync_policy.PREFERENCE_KEY, "1" if enabled else "0")
+            policy = today_sync_policy.evaluate(db, source, configured=configured, demo=demo)
+            return self._today_snapshot_locked(policy, db=db, demo=demo)
+
+    def _today_snapshot_locked(self, policy: dict[str, Any], *, db: Any, demo: bool) -> dict[str, Any]:
+        if policy["decision"] in {"due", "recent", "cooldown", "backoff", "manual_required"} and self._job.get("sync_state") == "running":
+            return {**self._public_snapshot_locked(db=db, demo=demo, reused=True),
+                    "today_sync": {**policy, "decision": "running"}}
+        return {**self._idle_snapshot(), "today_sync": policy}
 
     def status(self, db: Any | None = None, demo: bool = False) -> dict[str, Any]:
         with self._lock:
@@ -114,6 +165,7 @@ class SyncJobManager:
         source: str,
         days: int | None,
         db: Any | None,
+        receipt_started_at: datetime | None,
     ) -> None:
         def on_progress(update: SyncProgressUpdate) -> None:
             with self._lock:
@@ -148,6 +200,13 @@ class SyncJobManager:
         with self._lock:
             if self._job.get("job_id") != job_id:
                 return
+            if receipt_started_at is not None:
+                try:
+                    today_sync_policy.record_finished(db, source, receipt_started_at,
+                                                     today_sync_policy.utc_now(), sync_state)
+                except Exception:
+                    # Persisted running receipt still throttles the next automatic attempt.
+                    pass
             self._job.update({
                 "sync_state": sync_state, "status": sync_state,
                 "finished_at": _now_iso(), "result": result, "error": error,

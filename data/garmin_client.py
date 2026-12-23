@@ -125,10 +125,14 @@ class GarminClient:
         self.last_error = None
         return error
     
-    def authenticate(self, email, password):
+    def authenticate(self, email, password, *, noninteractive=False):
         """Authenticate through garminconnect. garth remains diagnostics-only."""
         try:
-            self.client = Garmin(email, password)
+            def refuse_mfa():
+                raise RuntimeError("Garmin MFA requires manual login")
+
+            self.client = (Garmin(email, password, prompt_mfa=refuse_mfa)
+                           if noninteractive else Garmin(email, password))
             self.client.login()
             self.is_authenticated = True
             self.auth_error = None

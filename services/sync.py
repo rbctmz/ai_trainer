@@ -19,7 +19,7 @@ from data.data_processor_phase1 import Phase1DataProcessor
 from models.activity_intervals import normalize_garmin_splits_payload
 from services.activity_ingest import ingest_provider_activity, normalize_provider_activity
 from services.swim_workout_fact import sync_garmin_swim_references
-from services.sync_cursor import resolve_window_from_cursor
+from services.sync_cursor import bounded_cursor_date, resolve_window_from_cursor
 from utils.app_state import HeadlessState
 
 from . import garmin as garmin_service
@@ -142,6 +142,8 @@ def resolve_sync_window(
     database: Any,
     days: int | None = None,
     now: datetime | None = None,
+    *,
+    max_cursor_age_days: int | None = None,
 ) -> SyncWindow:
     """Pick the date range to sync.
 
@@ -154,6 +156,8 @@ def resolve_sync_window(
     end_date = now or datetime.now()
 
     if days is not None:
+        if max_cursor_age_days is not None:
+            raise ValueError("bounded incremental sync cannot reload history")
         days = max(1, int(days))
         return SyncWindow(end_date - timedelta(days=days), end_date, days, "full")
 
@@ -162,17 +166,19 @@ def resolve_sync_window(
     # re-syncs the boundary day (overlap 1); a corrupt cursor fails closed; only
     # an ABSENT cursor falls back to the legacy per-table latest dates below.
     get_cursor = getattr(database, "get_sync_cursor", None)
-    if callable(get_cursor):
-        cursor_value = get_cursor("garmin", "activities")
-        if cursor_value:
-            start_date, resolved_end, _bootstrapped = resolve_window_from_cursor(
-                cursor_value,
-                now=end_date,
-                overlap_days=1,
-                bootstrap_days=DEFAULT_SYNC_DAYS,
-            )
-            gap_days = max(1, int((resolved_end.date() - start_date.date()).days))
-            return SyncWindow(start_date, resolved_end, gap_days, "incremental")
+    cursor_value = get_cursor("garmin", "activities") if callable(get_cursor) else None
+    if max_cursor_age_days is not None:
+        bounded_cursor_date(cursor_value, day=end_date.date(), max_age_days=max_cursor_age_days)
+    if cursor_value:
+        start_date, resolved_end, _bootstrapped = resolve_window_from_cursor(
+            cursor_value,
+            now=end_date,
+            overlap_days=1,
+            bootstrap_days=DEFAULT_SYNC_DAYS,
+            max_cursor_age_days=max_cursor_age_days,
+        )
+        gap_days = max(1, int((resolved_end.date() - start_date.date()).days))
+        return SyncWindow(start_date, resolved_end, gap_days, "incremental")
 
     get_latest = getattr(database, "get_latest_data_dates", None)
     latest_dates: dict[str, str | None] = {}
@@ -318,6 +324,8 @@ def sync_garmin_data(
     days: int | None = None,
     on_progress: SyncProgressCallback | None = None,
     capture_run_id: str | None = None,
+    *,
+    max_cursor_age_days: int | None = None,
 ) -> GarminSyncResult:
     """Synchronize Garmin activities and related health metrics into local storage.
 
@@ -329,7 +337,7 @@ def sync_garmin_data(
 
     client = garmin_service.get_client(state)
     database = state.database
-    window = resolve_sync_window(database, days)
+    window = resolve_sync_window(database, days, max_cursor_age_days=max_cursor_age_days)
     result = GarminSyncResult(mode=window.mode, days=window.days)
 
     # Refresh the athlete's FTP/weight/LTHR from Intervals.icu (issue #102) before

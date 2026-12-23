@@ -1,9 +1,9 @@
 {
   "meta": {
     "source": "web/lib/types.ts",
-    "source_sha256": "d57d7757cf74350c48016966507bf6ecb61073817f246e2dbd49ef5f9f8e1c20",
+    "source_sha256": "1a7b140a3ae2ca385e022d9d9a3b331a5feef9d2ada9db3c30a153abc14236d2",
     "registry": "tests/contracts/registry.json",
-    "registry_sha256": "391a09bcd8ba16b11a3c323d744730560027190958ec9500e3ab6155d3650c9f"
+    "registry_sha256": "935c532840c9c37372f4cc9cae08d97b3c2f940178119f569e32888ef6ec352a"
   },
   "roots": [
     "ActivitiesResponse",
@@ -44000,6 +44000,23 @@
             "array_length": null
           }
         },
+        "today_sync": {
+          "optional": true,
+          "spec": {
+            "kinds": [
+              "object"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": "TodaySyncPolicy",
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
         "warning_codes": {
           "optional": true,
           "spec": {
@@ -49298,6 +49315,121 @@
             "items": null,
             "fields": null,
             "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        }
+      },
+      "ref": null,
+      "wildcard": false,
+      "variants": null,
+      "record_values": null,
+      "array_length": null
+    },
+    "TodaySyncPolicy": {
+      "kinds": [
+        "object"
+      ],
+      "literals": [],
+      "widened": false,
+      "items": null,
+      "fields": {
+        "decision": {
+          "optional": false,
+          "spec": {
+            "kinds": [
+              "string"
+            ],
+            "literals": [
+              "backoff",
+              "cooldown",
+              "disabled",
+              "due",
+              "manual_required",
+              "recent",
+              "running",
+              "unavailable",
+              "unconfigured"
+            ],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "enabled": {
+          "optional": false,
+          "spec": {
+            "kinds": [
+              "boolean"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "last_success_at": {
+          "optional": false,
+          "spec": {
+            "kinds": [
+              "null",
+              "string"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "retry_at": {
+          "optional": false,
+          "spec": {
+            "kinds": [
+              "null",
+              "string"
+            ],
+            "literals": [],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": null,
+            "wildcard": false,
+            "variants": null,
+            "record_values": null,
+            "array_length": null
+          }
+        },
+        "source": {
+          "optional": false,
+          "spec": {
+            "kinds": [
+              "string"
+            ],
+            "literals": [
+              "garmin",
+              "intervals"
+            ],
+            "widened": false,
+            "items": null,
+            "fields": null,
+            "ref": "SyncSource",
             "wildcard": false,
             "variants": null,
             "record_values": null,
