@@ -321,7 +321,9 @@ class SwimClarifications:
             if not _same_ids(scoped, reply):
                 return False
             if key := self.rounds._question(scoped):
-                if not _decision(reply):
+                # The round classifier clears a withdrawn choice and keeps the list open.
+                withdrawn = _WITHDRAWAL.search(reply) and not _different_topic(scoped, reply)
+                if not withdrawn and not _decision(reply):
                     return False
                 rounds.append((key, reply))
             else:

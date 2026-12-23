@@ -329,6 +329,23 @@ def test_numbered_rounds_with_identical_tails_are_bound_per_question():
     assert not conflict.rounds.choices and not conflict.answers
 
 
+def test_numbered_withdrawal_reopens_only_the_addressed_round():
+    head = _SOURCE.split("### ДЗ 2")[0]
+    source = head + head[head.index("###"):].replace("ДЗ 1", "ДЗ 2")
+    other = _TAIL.replace("ДЗ 1", "ДЗ 2")
+    first = SwimClarifications(source, "b", None, "ДЗ 2: 100 м купание в каждом круге.")
+    memory = SwimClarifications(source, "b", first.snapshot([_ROUND_POOL]), "1) После всех кругов. 2) 25 м.")
+    assert memory.answered(_ROUND_POOL) and memory.answered(other)
+    question = f"1) {_TAIL} 2) Нужны ласты?"
+    state = json.loads(json.dumps(memory.snapshot([question])))
+    withdrawn = SwimClarifications(source, "b", state, "1) Отзываю ответ про 100 м купание в ДЗ 1. 2) Да.")
+    assert not withdrawn.answered(_TAIL) and withdrawn.answered(other)
+    assert not withdrawn.answered(_ROUND_POOL) and not withdrawn.history([])
+    assert not withdrawn.answered(question)
+    unsure = SwimClarifications(source, "b", state, "1) Возможно, в каждом круге. 2) Да.")
+    assert not unsure.answered(question) and unsure.answered(other)
+
+
 def test_withdrawal_matches_one_numbered_workout_and_dose_together():
     question = "1) ДЗ 1, 4×100 м, оставить дыхание? 2) ДЗ 2, 6×50 м, оставить дыхание?"
     memory = _respond(question, "1) Да. 2) Нет.")
