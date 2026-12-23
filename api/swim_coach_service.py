@@ -35,15 +35,17 @@ INITIAL_PARSE_TOOLS = frozenset({"parse_swim_import", "ask_swim_import_question"
 EXISTING_DRAFT_RECOVERY_TOOLS = frozenset(
     {"patch_swim_import", "ask_swim_import_question"}
 )
+_SERIES_MISMATCH = "swim_import_series_mismatch"
+_SERIES_STOP = (
+    "Коуч не смог восстановить серии по исходнику. Исходник сохранён. "
+    "Черновик не изменён. Проверьте программу и исправьте структуру вручную."
+)
 PARSE_CLARIFICATIONS = {
     SWIM_COACH_CONTEXT_REQUIRED: (
         "Где проходит тренировка: бассейн или открытая вода? Для бассейна укажите "
         "длину дорожки в метрах. Ответьте в поле «Запрос Коучу»."
     ),
-    "swim_import_series_mismatch": (
-        "Не удалось сопоставить все задания и отдых со строками программы. "
-        "Уточните отрезки и повторы в поле «Запрос Коучу». Исходник сохранён."
-    ),
+    _SERIES_MISMATCH: _SERIES_STOP,
     "swim_import_cue_scope_unclear": (
         "К какой серии или отрезку относится указание тренера по темпу или усилию? "
         "Уточните в поле «Запрос Коучу» или внесите указание в структуру вручную."
@@ -79,11 +81,11 @@ _BROKEN_ARGUMENT_ERRORS = frozenset({"invalid_json", "non_object_arguments"})
 # Responses `incomplete` without a max-output-tokens reason does not
 # (Codex review round 1, PR #891).
 _TRUNCATED_FINISH_REASONS = frozenset({"length", "max_tokens"})
-_RECOVERABLE_REASONS = frozenset({"truncated", "invalid_json", "answered"})
 _REPEAT_STOP = (
     "Ответ уже получен. Коуч повторил вопрос, поэтому разбор остановлен. "
     "Черновик не изменён. Продолжите разбор вручную или уточните другое задание."
 )
+_TURN_STOPS = frozenset({_SERIES_STOP, _REPEAT_STOP})
 PARSE_FAILURE_CODES = {
     "truncated": "swim_coach_parse_truncated",
     "invalid_json": "swim_coach_parse_invalid_json",
@@ -96,6 +98,12 @@ RECOVERY_MESSAGE = (
     "с полными, корректными аргументами по исходнику и диалогу, не сокращая "
     "содержание: все тренировки, серии и виды отдыха должны быть на месте."
 )
+_RECOVERY_MESSAGES = {
+    "truncated": RECOVERY_MESSAGE,
+    "invalid_json": RECOVERY_MESSAGE,
+    "answered": "Продолжи разбор с учётом полученного ответа. Задавай только новые вопросы.",
+    _SERIES_MISMATCH: "Повтори разбор всей недели по исходнику и ответам, по одному шагу на строку с дистанцией.",
+}
 RECOVERY_NOTE = "Предыдущий ответ не был принят. Черновик не изменён."
 
 
@@ -233,7 +241,7 @@ def _run_tools(
     history: list,
     memory: SwimClarifications,
 ) -> tuple[list[dict[str, Any]], str | None, str | None]:
-    """Shared bounded native execution, including the single #891 recovery attempt."""
+    """Share two native rounds across parsing and all recovery paths."""
     reminder = memory.rounds.reminder()
     if tools.initial["document"] is None:
         history = memory.history(history)
@@ -258,8 +266,7 @@ def _run_tools(
     token_cap = _swim_output_token_cap()
     rounds_left = 2
     round_failure = None
-    in_recovery = False
-    retrying_answered = False
+    recovery = None
 
     def already_answered(call: dict[str, Any]) -> bool:
         args = call.get("arguments")
@@ -278,7 +285,7 @@ def _run_tools(
             calls, finish_reason,
             expecting_parse=(
                 not tools.mutated and not tools.questions
-                and (tools.initial["document"] is None or in_recovery)
+                and (tools.initial["document"] is None or recovery is not None)
             ),
         )
         if not round_failure and calls and not tools.mutated and all(map(already_answered, calls)):
@@ -297,7 +304,7 @@ def _run_tools(
             accept_round=accept_round,
             stop_on_tool_error=True,
             required_first_tool_names=required,
-            system_prompt_override=reminder + tools.system_prompt(),
+            system_prompt_override=reminder + tools.system_prompt(flat_series=recovery == _SERIES_MISMATCH),
             raise_provider_errors=True,
             max_tokens_override=token_cap,
         )
@@ -307,11 +314,18 @@ def _run_tools(
     try:
         _untrusted_text, attempt_results = run_attempt(request.message, history, required_tools)
         results.extend(attempt_results)
-        if rounds_left and round_failure in _RECOVERABLE_REASONS and not tools.mutated:
-            # Issue #890: exactly one recovery attempt, and only after a
-            # readback proves the draft revision is still the expected one —
-            # a destroyed-arguments call wrote nothing, and a moved revision
-            # means someone else wrote in the meantime.
+        attempt_start = 0
+        recoverable = round_failure
+        # A series mismatch is reported by the executor, unlike malformed
+        # arguments. Count runtime results too: unavailable tools may bypass the adapter.
+        if (
+            tools.initial["document"] is None and len(attempt_results) == len(tools.calls) == 1
+            and tools.calls[0]["tool_name"] == "parse_swim_import"
+            and not tools.calls[0]["success"] and tools.calls[0]["code"] == _SERIES_MISMATCH
+        ):
+            recoverable = _SERIES_MISMATCH
+        if rounds_left and recoverable in _RECOVERY_MESSAGES and not tools.mutated:
+            # All recovery paths share one budget and one fresh revision check.
             try:
                 unchanged = (
                     drafts.get_draft(db, str(request.import_id))["revision"]
@@ -320,8 +334,8 @@ def _run_tools(
             except Exception:
                 unchanged = False
             if unchanged:
-                in_recovery = True
-                retrying_answered = round_failure == "answered"
+                recovery = recoverable
+                attempt_start = len(tools.calls)
                 recovery_required = (
                     (
                         INITIAL_PARSE_TOOLS
@@ -331,10 +345,9 @@ def _run_tools(
                     if getattr(provider, "supports_required_tool_choice", False) is True
                     else None
                 )
-                note = "Ответ уже получен. Черновик не изменён." if retrying_answered else RECOVERY_NOTE
+                note = "Ответ уже получен. Черновик не изменён." if recovery == "answered" else RECOVERY_NOTE
                 _untrusted_text, attempt_results = run_attempt(
-                    ("Продолжи разбор с учётом полученного ответа. Задавай только новые вопросы."
-                     if retrying_answered else RECOVERY_MESSAGE),
+                    _RECOVERY_MESSAGES[recovery],
                     [
                         *history,
                         {"role": "user", "content": request.message},
@@ -344,12 +357,15 @@ def _run_tools(
                 )
                 results.extend(attempt_results)
         tools.questions = [q for q in tools.questions if not memory.answered(q)]
-        if round_failure == "answered" or (retrying_answered and not attempt_results and not round_failure):
+        if round_failure == "answered" or (recovery == "answered" and not attempt_results and not round_failure):
             return results, None if tools.questions else _REPEAT_STOP, None
         failed = [result for result in attempt_results if not result["success"]]
-        # Recovery is only possible after a rejected first round, so none
-        # of its calls reached the executor or entered tools.calls.
-        rejected = [call["code"] for call in tools.calls if not call["success"]]
+        if (
+            recovery == _SERIES_MISMATCH and not tools.mutated and not tools.questions
+            and not failed and not round_failure
+        ):
+            return results, _SERIES_STOP, None
+        rejected = [call["code"] for call in tools.calls[attempt_start:] if not call["success"]]
         if not tools.mutated and len(failed) == len(rejected) and len(set(rejected)) == 1:
             clarification = (
                 tools.round_question if rejected[0] == "swim_import_round_scope_unclear"
@@ -452,8 +468,8 @@ def _stream_turn(
                 text += " Черновик уже обновился. Проверьте изменения перед повтором."
     elif tools.mutated:
         text = "Черновик обновлён. Проверьте программу и подтвердите сохранение."
-    elif questions == [_REPEAT_STOP]:
-        text, questions = _REPEAT_STOP, []
+    elif len(questions) == 1 and questions[0] in _TURN_STOPS:
+        text, questions = questions[0], []
     elif questions:
         text = "Нужно уточнить задание тренера."
     else:
@@ -522,7 +538,7 @@ def propose_reparse(
         questions.extend(draft_questions(proposal["document"]))
     if questions:
         result = {"message": "\n".join(questions[:10]), "document": None, "summary": None}
-        result["swim_rounds"] = memory.snapshot([] if clarification == _REPEAT_STOP else questions[:10])
+        result["swim_rounds"] = memory.snapshot([] if clarification in _TURN_STOPS else questions[:10])
         return result
     if not proposal:
         raise SwimCoachTurnError("swim_coach_no_change", 422, request)

@@ -47,6 +47,7 @@ def _check_prompt(provider):
     messages, schemas, system = second
     guidance, data = system.split("\nSOURCE_DATA_JSON\n")
     assert _MARKER in guidance and "repeat.kind=count" not in guidance and "last_rest=" not in guidance
+    assert "quantity=attempts" not in guidance and "quantity.meters" in guidance
     assert "ДЗ 1: 400, 850, 100, 50, 50, 100" in guidance
     assert "ДЗ 2: 400, 100, 100, 300, 100" in guidance
     assert "ДЗ 3: 500, 50, 400" in guidance
@@ -187,3 +188,23 @@ def test_correct_first_attempt_needs_no_repair(coach_setup, monkeypatch):  # noq
     events(client.post(_URL, json=request(empty, intent="parse", message=_ANSWER)))
     assert len(provider.calls) == 1 and _MARKER not in provider.calls[0][2]
     _check_result(store.get_draft(db, empty["import_id"]))
+
+
+@pytest.mark.parametrize("final", [
+    {"text": "PRIVATE_CANARY", "tool_calls": []}, call("get_swim_import", {}),
+])
+def test_unproductive_retry_stops_safely(coach_setup, monkeypatch, final):  # noqa: F811
+    client, db, _ = coach_setup
+    empty = capture(db, _SOURCE)
+    provider = Provider([_attempt(wrong=True), final])
+    monkeypatch.setattr(coach, "resolve_provider", lambda _: provider)
+    out = events(client.post(_URL, json=request(empty, message=_ANSWER)))
+    assert "вручную" in str(out) and "PRIVATE_CANARY" not in str(out)
+    assert store.get_draft(db, empty["import_id"]) == empty
+
+
+@pytest.mark.parametrize("row", ["текст 100м", "3х50м и 75м", "3х50м + 4х25м"])
+def test_hints_never_suggest_partial_alignment(row):
+    from models.swim_import_series import flat_series_hints
+
+    assert not flat_series_hints(_SOURCE.replace("3х50м в ластах", row))
