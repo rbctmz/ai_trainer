@@ -1286,12 +1286,13 @@ def test_series_week_refuses_to_hide_missing_lines_or_guess_scope(setup, monkeyp
         one["steps"].insert(0, two["steps"].pop(0))
     else:
         answer = "Не знаю, в каждом круге или после всех кругов?"
-    provider = Provider([call("parse_swim_import", {"content": raw})])
+    attempt = call("parse_swim_import", {"content": raw})
+    provider = Provider([attempt, attempt])
     monkeypatch.setattr(coach, "resolve_provider", lambda _: provider)
     out = events(client.post("/api/coach/swim-import", json=request(empty, message=answer)))
     assert drafts.get_draft(db, empty["import_id"]) == empty
     assert "подтвердите сохранение" not in str(out)
-    assert len(provider.calls) == 1
+    assert len(provider.calls) == (1 if damage == "ambiguous_answer" else 2)
 
 
 def test_series_week_does_not_infer_scope_from_unbound_chat_history(setup, monkeypatch):

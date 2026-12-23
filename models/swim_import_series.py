@@ -205,16 +205,20 @@ def _rest(line: _Line, start: int, pause: RestStepV2 | None) -> RestStepV2 | Non
     )
 
 
-def _series(
-    line: _Line, match: re.Match[str], node: SwimNodeV2, pause: RestStepV2 | None,
-) -> list[SwimNodeV2]:
-    repeats, meters = match.groups()
+def _check_single_dose(line: _Line, match: re.Match[str]) -> None:
     # Ignore a parenthesized breakdown within the declared metres, never
     # consume a second prescription by covering the whole source line.
     suffix = line.text[match.end():]
     outside = re.sub(r"\([^()]*\)", "", suffix)
     if _DOSE.search(PACE_RATE.sub("", outside)) or re.search(r"\d\s*[xх×]\s*\d", suffix, re.I):
         raise SeriesMismatch
+
+
+def _series(
+    line: _Line, match: re.Match[str], node: SwimNodeV2, pause: RestStepV2 | None,
+) -> list[SwimNodeV2]:
+    repeats, meters = match.groups()
+    _check_single_dose(line, match)
     if isinstance(node, SwimGroupV2):
         if not repeats or len(node.steps) > 2:
             raise SeriesMismatch
@@ -298,9 +302,9 @@ def boundary_key(workout: _Line, header: _Line, tail: _Line) -> str:
     return f"{workout.span.start}:{header.span.start}:{tail.span.start}"
 
 
-def _align_workout(workout: SwimWorkoutV2, rows: list[_Line], answer: str | dict[str, str]) -> bool:
-    """Return whether this workout needed the user's answer to resolve a boundary."""
-    workout.source_spans = [rows[0].span]
+def _workout_layout(
+    rows: list[_Line],
+) -> tuple[list[tuple[_Line, re.Match[str], list[_Line]]], tuple[int, _Line, int] | None]:
     doses = []
     header = None
     for line in rows[1:]:
@@ -315,6 +319,13 @@ def _align_workout(workout: SwimWorkoutV2, rows: list[_Line], answer: str | dict
         else:
             raise SeriesMismatch
 
+    return doses, header
+
+
+def _align_workout(workout: SwimWorkoutV2, rows: list[_Line], answer: str | dict[str, str]) -> bool:
+    """Return whether this workout needed the user's answer to resolve a boundary."""
+    workout.source_spans = [rows[0].span]
+    doses, header = _workout_layout(rows)
     notes = [note for _, _, dose_notes in doses for note in dose_notes]
     workout.steps = _drop_note_unresolved(workout.steps, notes)
     nodes = _with_rests(workout.steps)
@@ -379,16 +390,47 @@ def _align_workout(workout: SwimWorkoutV2, rows: list[_Line], answer: str | dict
     return used_answer
 
 
-def reconcile_series(source: str, content: InitialContent, *, answer: str | dict[str, str] = "") -> InitialContent:
-    """Match only numbered Markdown homework weeks. No source or model inputs are mutated."""
+def _week_rows(source: str) -> tuple[list[_Line], list[int]]:
     rows = _lines(source)
     if not rows or not _WEEK.fullmatch(rows[0].text):
-        return content
+        return [], []
     starts = [i for i, row in enumerate(rows) if _WORKOUT.fullmatch(row.text)]
     if not starts or not any(
         _ROUNDS.fullmatch(row.text) or (match := _DOSE.match(row.text)) and match[1]
         for row in rows
     ):
+        return [], []
+    return rows, starts
+
+
+def flat_series_hints(source: str) -> str:
+    """Only numeric row distances from the same layout used for reconciliation."""
+    rows, starts = _week_rows(source)
+    if not starts or starts[0] != 1 or len(starts) > 30:
+        return ""
+    hints = []
+    total = 0
+    try:
+        for start, end in zip(starts, [*starts[1:], len(rows)]):
+            label = _WORKOUT.fullmatch(rows[start].text)[1]
+            doses, _ = _workout_layout(rows[start:end])
+            total += len(doses)
+            if not doses or len(doses) > 100 or total > 1000 or len(label) > 6:
+                return ""
+            meters = []
+            for line, dose, _ in doses:
+                _check_single_dose(line, dose)
+                meters.append(str(int(dose[2])))
+            hints.append(f"ДЗ {int(label)}: " + ", ".join(meters))
+    except SeriesMismatch:
+        return ""
+    return "Метры шагов в порядке строк:\n" + "\n".join(hints) + "\n"
+
+
+def reconcile_series(source: str, content: InitialContent, *, answer: str | dict[str, str] = "") -> InitialContent:
+    """Match only numbered Markdown homework weeks. No source or model inputs are mutated."""
+    rows, starts = _week_rows(source)
+    if not starts:
         return content
     if starts[0] != 1 or len(starts) != len(content.workouts):
         raise SeriesMismatch
