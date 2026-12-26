@@ -707,7 +707,10 @@ def get_activity_power_curve(activity_id: str) -> List[Mapping[str, Any]]:
 def _cycling_sport_settings(raw: Mapping[str, Any]) -> Mapping[str, Any]:
     """Pick the cycling entry from sportSettings by capability, not by index —
     Intervals.icu does not document index 0 as a stable "this is cycling" slot."""
-    for entry in raw.get("sportSettings") or []:
+    settings = raw.get("sportSettings")
+    if not isinstance(settings, list):
+        settings = []
+    for entry in settings:
         if isinstance(entry, dict) and entry.get("eFTPSupported"):
             return entry
     return {}
@@ -716,11 +719,14 @@ def _cycling_sport_settings(raw: Mapping[str, Any]) -> Mapping[str, Any]:
 def _running_sport_settings(raw: Mapping[str, Any]) -> Mapping[str, Any]:
     """Return the one exact Run settings entry, or fail closed on ambiguity."""
     matches: list[Mapping[str, Any]] = []
-    for entry in raw.get("sportSettings") or []:
+    settings = raw.get("sportSettings")
+    if not isinstance(settings, list):
+        return {}
+    for entry in settings:
         if not isinstance(entry, Mapping):
             continue
         types = entry.get("types")
-        if isinstance(types, list) and "Run" in types:
+        if isinstance(types, list) and any(isinstance(kind, str) and kind == "Run" for kind in types):
             matches.append(entry)
     return matches[0] if len(matches) == 1 else {}
 
@@ -747,13 +753,61 @@ def _running_threshold_pace_seconds_per_km(value: Any) -> float | None:
 def _swimming_sport_settings(raw: Mapping[str, Any]) -> Mapping[str, Any]:
     """Return the one exact Swim settings entry, or fail closed on ambiguity."""
     matches: list[Mapping[str, Any]] = []
-    for entry in raw.get("sportSettings") or []:
+    settings = raw.get("sportSettings")
+    if not isinstance(settings, list):
+        return {}
+    for entry in settings:
         if not isinstance(entry, Mapping):
             continue
         types = entry.get("types")
-        if isinstance(types, list) and "Swim" in types:
+        if isinstance(types, list) and any(isinstance(kind, str) and kind == "Swim" for kind in types):
             matches.append(entry)
     return matches[0] if len(matches) == 1 else {}
+
+
+def _lthr_by_sport(raw: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """Normalize exact Ride/Run/Swim settings without resolving conflicts by order."""
+    from models.sport_lthr import valid_lthr_bpm
+
+    sport_types = {"Ride": "bike", "Run": "run", "Swim": "swim"}
+    matches: dict[str, list[Any]] = {sport: [] for sport in sport_types.values()}
+    settings = raw.get("sportSettings")
+    if not isinstance(settings, list):
+        settings = []
+    for entry in settings:
+        if not isinstance(entry, Mapping):
+            continue
+        types = entry.get("types")
+        if not isinstance(types, list):
+            continue
+        found = {
+            sport_types[kind]
+            for kind in types
+            if isinstance(kind, str) and kind in sport_types
+        }
+        for sport in found:
+            matches[sport].append(entry)
+            if len(found) > 1:
+                matches[sport].append(entry)
+
+    result: dict[str, dict[str, Any]] = {}
+    for sport, entries in matches.items():
+        if not entries:
+            result[sport] = {"status": "missing", "bpm": None}
+        elif len(entries) != 1:
+            result[sport] = {"status": "ambiguous", "bpm": None}
+        else:
+            value = entries[0].get("lthr")
+            if value is None:
+                result[sport] = {"status": "missing", "bpm": None}
+            elif valid_lthr_bpm(value):
+                result[sport] = {"status": "valid", "bpm": value}
+            else:
+                result[sport] = {"status": "invalid", "bpm": None}
+
+    # Legacy profiles sometimes carry eFTPSupported without a type list. Keep
+    # the old scalar for TSS, but do not claim a sport was identified.
+    return result
 
 
 def _swim_threshold_pace_seconds_per_100m(value: Any) -> float | None:
@@ -790,6 +844,7 @@ def normalize_athlete_profile(raw: Mapping[str, Any]) -> Dict[str, Any]:
             "ftp": None,
             "weight_kg": None,
             "lthr": None,
+            "lthr_by_sport": None,
             "threshold_pace_seconds_per_km": None,
             "swim_threshold_pace_seconds_per_100m": None,
         }
@@ -799,20 +854,21 @@ def normalize_athlete_profile(raw: Mapping[str, Any]) -> Dict[str, Any]:
     swimming = _swimming_sport_settings(raw)
 
     def _positive_number(value: Any) -> float | None:
+        if isinstance(value, bool):
+            return None
         try:
             number = float(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
-        return number if number > 0 else None
+        return number if math.isfinite(number) and number > 0 else None
 
     return {
         "ftp": _positive_number(cycling.get("ftp")),
         "weight_kg": _positive_number(raw.get("icu_weight")),
-        # Intervals.icu keeps a single lthr per athlete today (repeated across
-        # every sportSettings entry rather than varying per sport), so reading
-        # it from the cycling entry alongside ftp is equivalent to reading it
-        # from any other entry.
+        # Preserve the bike-associated legacy scalar for existing TSS
+        # consumers. Sport-scoped prescription input lives in lthr_by_sport.
         "lthr": _positive_number(cycling.get("lthr")),
+        "lthr_by_sport": _lthr_by_sport(raw),
         "threshold_pace_seconds_per_km": (
             _running_threshold_pace_seconds_per_km(
                 running.get("threshold_pace")

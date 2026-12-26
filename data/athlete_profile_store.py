@@ -7,6 +7,7 @@ public methods as thin facades, so existing importers keep working unchanged.
 from __future__ import annotations
 
 import sqlite3
+import json
 from datetime import datetime
 from typing import Any, Callable, Dict, Mapping, Optional
 
@@ -21,6 +22,7 @@ _PACE_COLUMN_TYPES = {
     "swim_threshold_pace_seconds_per_100m": "REAL",
     "swim_threshold_pace_source": "TEXT",
     "swim_threshold_pace_synced_at": "TIMESTAMP",
+    "lthr_by_sport_json": "TEXT",
 }
 
 
@@ -39,6 +41,7 @@ def create_athlete_profile_table(conn: sqlite3.Connection) -> None:
             swim_threshold_pace_seconds_per_100m REAL,
             swim_threshold_pace_source TEXT,
             swim_threshold_pace_synced_at TIMESTAMP,
+            lthr_by_sport_json TEXT,
             source TEXT,
             synced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
@@ -85,6 +88,14 @@ class AthleteProfileStore:
         swim_threshold_pace = self._clean_value(
             profile.get('swim_threshold_pace_seconds_per_100m')
         )
+        lthr_by_sport = profile.get("lthr_by_sport")
+        lthr_json = None
+        if isinstance(lthr_by_sport, Mapping):
+            lthr_json = json.dumps(
+                {sport: lthr_by_sport.get(sport) for sport in ("bike", "run", "swim")},
+                allow_nan=False,
+                separators=(",", ":"),
+            )
         self._conn.execute(
             '''
             INSERT INTO athlete_profile (
@@ -97,6 +108,7 @@ class AthleteProfileStore:
                 swim_threshold_pace_seconds_per_100m,
                 swim_threshold_pace_source,
                 swim_threshold_pace_synced_at,
+                lthr_by_sport_json,
                 source
             )
             VALUES (
@@ -109,7 +121,7 @@ class AthleteProfileStore:
                     WHEN ? IS NOT NULL THEN COALESCE(?, CURRENT_TIMESTAMP)
                     ELSE NULL
                 END,
-                ?
+                ?, ?
             )
             ''',
             (
@@ -124,6 +136,7 @@ class AthleteProfileStore:
                 profile.get('swim_threshold_pace_source'),
                 swim_threshold_pace,
                 profile.get('swim_threshold_pace_synced_at'),
+                lthr_json,
                 profile.get('source'),
             ),
         )
@@ -143,6 +156,7 @@ class AthleteProfileStore:
                 swim_threshold_pace_seconds_per_100m,
                 swim_threshold_pace_source,
                 swim_threshold_pace_synced_at,
+                lthr_by_sport_json,
                 source,
                 synced_at
             FROM athlete_profile
@@ -153,6 +167,7 @@ class AthleteProfileStore:
         row = cursor.fetchone()
         if row is None:
             return None
+        lthr_by_sport = self._read_lthr_by_sport(row[9], row[10], row[11])
         return {
             'ftp': row[0],
             'weight_kg': row[1],
@@ -163,9 +178,42 @@ class AthleteProfileStore:
             'swim_threshold_pace_seconds_per_100m': row[6],
             'swim_threshold_pace_source': row[7],
             'swim_threshold_pace_synced_at': row[8],
-            'source': row[9],
-            'synced_at': row[10],
+            'lthr_by_sport': lthr_by_sport,
+            'source': row[10],
+            'synced_at': row[11],
         }
+
+    @staticmethod
+    def _read_lthr_by_sport(raw: Any, source: Any, synced_at: Any) -> Optional[Dict[str, Any]]:
+        if raw is None:
+            return None
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(parsed, dict) or set(parsed) != {"bike", "run", "swim"}:
+            return None
+        from models.sport_lthr import valid_lthr_bpm
+
+        result: Dict[str, Any] = {}
+        for sport in ("bike", "run", "swim"):
+            slot = parsed.get(sport)
+            if not isinstance(slot, dict) or set(slot) != {"status", "bpm"}:
+                return None
+            status, bpm = slot.get("status"), slot.get("bpm")
+            if status == "valid" and valid_lthr_bpm(bpm):
+                result[sport] = {
+                    "status": "valid", "bpm": bpm,
+                    "source": source, "observed_at": synced_at,
+                }
+            elif status in {"missing", "invalid", "ambiguous"} and bpm is None:
+                result[sport] = {
+                    "status": status, "bpm": None,
+                    "source": None, "observed_at": None,
+                }
+            else:
+                return None
+        return result
 
     def ftp_history(self) -> list[tuple]:
         """Return [(sync_date, ftp), ...] sorted ascending, non-NULL ftp only.
