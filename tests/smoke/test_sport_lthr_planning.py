@@ -45,7 +45,7 @@ def test_invalid_missing_and_pace_first():
 def test_recovery_rejects_mismatched_leg_and_keeps_legacy_values():
     evidence = {"kind": "lthr", "value": 175, "sport": "run", "source": "athlete_profile.lthr_by_sport.run", "profile_source": "intervals_icu", "observed_at": "2026-12-26 09:00:00"}
     result = extract_zone_snapshot([{"legs": [{"sport": "bike", "target_provenance": evidence}]}, {"target_provenance": {"kind": "ftp", "value": "240"}}])
-    assert result["lthr_by_sport"] == {}
+    assert "lthr_by_sport" not in result
     assert result["ftp"] == 240
 
 

@@ -5,7 +5,7 @@ import logging
 from typing import Optional
 
 from config.settings import Settings
-from models.sport_lthr import valid_lthr_bpm
+from models.sport_lthr import sport_lthr
 from utils.product_semantics import normalize_sport_key
 
 logger = logging.getLogger(__name__)
@@ -104,12 +104,7 @@ def resolve_threshold_contexts(
         planning_value, planning_source = None, None
 
     if field == "lthr":
-        slot = (snapshot.get("lthr_by_sport") or {}).get(discipline) or {}
-        planning_value = slot.get("bpm") if (
-            slot.get("status") == "valid"
-            and valid_lthr_bpm(slot.get("bpm"))
-            and slot.get("source") and slot.get("observed_at")
-        ) else None
+        planning_value = sport_lthr(snapshot, discipline).get("bpm")
         planning_source = "profile" if planning_value is not None else None
 
     return {

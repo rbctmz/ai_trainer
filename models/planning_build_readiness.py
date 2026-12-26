@@ -14,6 +14,7 @@ from models.planning_build_confirmation import (
     PlanningBuildPreviewError,
     PreparedPlanBuild,
 )
+from models.sport_lthr import matches_lthr_target
 from models.workout_catalog import (
     RPE_POLICY_VERSION,
     planned_bike_tss_from_steps,
@@ -316,6 +317,9 @@ def assess_plan_build_readiness(
                 and set(policy) == {"warmup", "cooldown", "stage", "work", "recovery"}
                 and policy.get(stage) == (low, high)
             )
+        elif kind == "lthr":
+            reference = provenance.get("value")
+            valid = valid and matches_lthr_target(provenance, leaf.get("sport"))
         else:
             reference = _num(provenance.get("value"))
             valid = (
@@ -325,16 +329,10 @@ def assess_plan_build_readiness(
                 and provenance.get("source")
                 in {
                     "ftp": ("athlete_profile.ftp", "manual.ftp"),
-                    "lthr": (f"athlete_profile.lthr_by_sport.{leaf.get('sport')}",),
                     "threshold_pace": ("athlete_profile.threshold_pace_seconds_per_km",),
                     "css": ("athlete_profile.css",),
                 }.get(kind, ())
             )
-        if kind == "lthr":
-            valid = (valid and provenance.get("sport") == leaf.get("sport")
-                     and leaf.get("sport") in ("bike", "run", "swim")
-                     and bool(provenance.get("profile_source")) and bool(provenance.get("observed_at"))
-                     and reference <= 250)
         if kind != "relative_rpe" and valid:
             a, b = _num(value.get("relative_low")), _num(value.get("relative_high"))
             if a is None or b is None or not 0 < a <= b:
