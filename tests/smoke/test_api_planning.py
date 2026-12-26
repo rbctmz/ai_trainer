@@ -234,28 +234,26 @@ def test_explicit_plan_build_prefers_running_pace_then_lthr_then_rpe(
     lthr,
     expected_kind,
     expected_target_type,
-    monkeypatch,
 ):
     from api import planning_service as ps
+    from services.intervals_icu import normalize_athlete_profile
 
     db = Database(str(tmp_path / f"run-target-{expected_kind}.db"))
+    imported = normalize_athlete_profile({"sportSettings": [
+        {"types": ["Ride"], "eFTPSupported": True, "lthr": 155},
+        {"types": ["Run"], "lthr": lthr},
+    ]})
     db.save_athlete_profile(
         {
             "ftp": 200.0,
             "weight_kg": 80.0,
-            "lthr": lthr,
+            "lthr": imported["lthr"],
+            "lthr_by_sport": imported["lthr_by_sport"],
             "threshold_pace_seconds_per_km": threshold_pace,
             "threshold_pace_source": "intervals_icu" if threshold_pace else None,
             "source": "test",
         }
     )
-
-    original_get = db._get_athlete_profile
-    def profile_with_sport(conn):
-        profile = original_get(conn)
-        profile["lthr_by_sport"] = {"run": {"status": "valid", "bpm": lthr, "source": "test", "observed_at": "2026-12-26 09:00:00"}} if lthr is not None else None
-        return profile
-    monkeypatch.setattr(db, "_get_athlete_profile", profile_with_sport)
 
     fixture_build_plan(
         db,

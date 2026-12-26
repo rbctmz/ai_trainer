@@ -74,3 +74,23 @@ def test_brick_run_uses_run_threshold_and_bike_ftp():
     assert brick["legs"][0]["target_provenance"]["kind"] == "ftp"
     assert brick["legs"][1]["target_provenance"]["sport"] == "run"
     assert brick["legs"][1]["target_provenance"]["value"] == 175
+
+
+def test_restores_run_from_secondary_session_in_saved_day():
+    run = next(d for d in _CATALOG if d.template_key == "run_aerobic_endurance")
+    zones = {"lthr_by_sport": {"run": _entry(175)}}
+    evidence = _resolve_provenance(run, zones)
+    day = {"sport": "bike", "sessions": [
+        {"sport": "bike"},
+        {"sport": "run", "target_provenance": evidence},
+    ]}
+    assert extract_zone_snapshot([day]) == zones
+
+
+def test_unusable_sport_provenance_is_not_a_heart_rate_target():
+    run = next(d for d in _CATALOG if d.template_key == "run_aerobic_endurance")
+    for bad in [{"bpm": 10**1000}, {"observed_at": "yesterday"}, {"source": " "}]:
+        zones = {"lthr": 155, "lthr_by_sport": {"run": {**_entry(175), **bad}}}
+        proof = _resolve_provenance(run, zones)
+        assert proof["kind"] == "relative_rpe"
+        assert proof["lthr_status"] == "invalid"
