@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { fetcher, postJSON } from "@/lib/api";
+import { useTodayAutoSync, todayPolicyMessage, formatSourceCheck } from "./useTodayAutoSync";
 import { syncSourceLabel } from "@/lib/sourceLabels";
 import {
   RecoveryCapture,
@@ -25,6 +26,7 @@ const SYNC_RANGE_OPTIONS = [7, 14, 30, 60, 90] as const;
 
 export function SyncControl({ onDone, detailed = false, placement }: SyncControlProps) {
   const today = placement === "today";
+  const automatic = useTodayAutoSync(today);
   const { data, error } = useSWR<SyncProvidersResponse>("/api/sync/providers", fetcher);
   const { mutate } = useSWRConfig();
   const [chosenSource, setChosenSource] = useState<SyncSource | null>(null);
@@ -45,10 +47,10 @@ export function SyncControl({ onDone, detailed = false, placement }: SyncControl
     [data, selectedSource],
   );
   const hasConfiguredProvider = Boolean(data?.providers.some((provider) => provider.configured));
-  const canSync = Boolean(selectedProvider?.configured && !busy);
+  const canSync = Boolean(selectedProvider?.configured && !busy && !automatic.busy);
 
   async function sync() {
-    if (!selectedSource || !canSync) return;
+    if (!selectedSource || !canSync || (today && !automatic.claimManual())) return;
     setBusy(true);
     setMessage(today ? "Запускаем синхронизацию…" : null);
     try {
@@ -69,7 +71,8 @@ export function SyncControl({ onDone, detailed = false, placement }: SyncControl
       setMessage(caught instanceof Error ? caught.message : "Ошибка синхронизации");
     } finally {
       setBusy(false);
-      if (!today) window.setTimeout(() => setMessage(null), 6000);
+      if (today) void automatic.refreshStatus();
+      else window.setTimeout(() => setMessage(null), 6000);
     }
   }
 
@@ -96,13 +99,26 @@ export function SyncControl({ onDone, detailed = false, placement }: SyncControl
           disabled={!canSync}
           className="min-h-10 rounded-lg border border-surface-border bg-surface px-3 py-1.5 text-sm font-medium text-ink transition hover:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60"
         >
-          {busy ? "Синхронизация…" : "Обновить данные"}
+          {busy || automatic.busy ? "Синхронизация…" : "Обновить данные"}
         </button>
         {selectedProvider?.configured ? (
           <span className="text-xs text-ink-soft">{selectedProvider.label}</span>
         ) : null}
+        {automatic.policy ? (
+          <label className="flex min-h-10 items-center gap-1.5 text-xs text-ink-soft">
+            <input type="checkbox" checked={automatic.policy.enabled}
+              onChange={event => void automatic.setEnabled(event.target.checked)}
+              disabled={automatic.saving || automatic.busy || busy} />
+            Автообновление
+          </label>
+        ) : null}
+        {automatic.policy?.last_success_at ? (
+          <span className="text-xs text-ink-soft">
+            Последняя успешная проверка {syncSourceLabel(automatic.policy.source)}: {formatSourceCheck(automatic.policy.last_success_at)}
+          </span>
+        ) : null}
         <p role="status" className="basis-full text-sm text-ink-soft empty:absolute sm:basis-auto">
-          {message ?? (error
+          {message ?? automatic.message ?? todayPolicyMessage(automatic.policy) ?? (error
             ? "Не удалось проверить настройки источников."
             : data && !selectedProvider?.configured ? "Источник данных не настроен." : null)}
         </p>

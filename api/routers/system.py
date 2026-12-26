@@ -22,6 +22,7 @@ from api.deps import get_database
 from api.operational_state import build_operational_state, latest_iso_from_database
 from api.session_quality_forecast import record_shadow_session_quality_forecast
 from api.sync_jobs import sync_job_manager
+from api.today_sync_policy import MAX_CURSOR_AGE_DAYS
 from config.settings import Settings
 from services import demo_mode as demo_service
 from services import garmin as garmin_service
@@ -46,6 +47,7 @@ class SyncRequest(BaseModel):
     # (absent field = as before). An unknown value is rejected with 422 by the
     # Literal (fail-fast, not guess) — symmetric with PRIMARY_ACTIVITY_SOURCE.
     source: Literal["garmin", "intervals"] = "garmin"
+    trigger: Literal["manual", "today_open"] = "manual"
 
 
 class CoverageDays(IntEnum):
@@ -124,10 +126,44 @@ def sync_status(
     return sync_job_manager.status(db=db, demo=demo)
 
 
+class TodaySyncPreference(BaseModel):
+    enabled: bool
+
+
+def _recommended_source() -> tuple[str, bool]:
+    overview = sync_provider_service.connection_overview()
+    source = overview["recommended_source"]
+    configured = any(item["source"] == source and item["configured"] for item in overview["providers"])
+    return source, configured
+
+
+@router.get("/sync/today")
+def today_sync_status(demo: bool = False, db=Depends(get_database)) -> Dict[str, Any]:
+    source, configured = _recommended_source()
+    return sync_job_manager.today_status(db=db, source=source, configured=configured, demo=demo)
+
+
+@router.put("/sync/today")
+def update_today_sync(payload: TodaySyncPreference, demo: bool = False, db=Depends(get_database)) -> Dict[str, Any]:
+    source, configured = _recommended_source()
+    return sync_job_manager.set_today_enabled(db=db, enabled=payload.enabled, source=source, configured=configured, demo=demo)
+
+
 @router.post("/sync")
-def sync(payload: SyncRequest | None = None, days: int | None = None) -> Dict[str, Any]:
+def sync(payload: SyncRequest | None = None, days: int | None = None, demo: bool = False) -> Dict[str, Any]:
     requested_days = days if days is not None else (payload.days if payload else None)
+    auto_today = payload is not None and payload.trigger == "today_open"
     source = payload.source if payload else "garmin"
+    if auto_today:
+        if requested_days is not None:
+            raise HTTPException(status_code=422, detail="Today auto sync is incremental only")
+        source, configured = _recommended_source()
+        if demo:
+            return sync_job_manager.today_status(db=None, source=source, configured=configured, demo=True)
+        db = real_database()
+        run_sync = _build_run_sync(source, None, db, background=True)
+        return sync_job_manager.start_or_get(days=None, run_sync=run_sync, db=db, source=source,
+                                            auto_today=True, configured=configured)
     db = real_database()
 
     run_sync = _build_run_sync(source, requested_days, db)
@@ -140,25 +176,31 @@ def sync(payload: SyncRequest | None = None, days: int | None = None) -> Dict[st
     )
 
 
-def _build_run_sync(source: str, requested_days: int | None, db) -> "Callable[..., Dict[str, Any]]":
+def _build_run_sync(source: str, requested_days: int | None, db, *, background: bool = False) -> "Callable[..., Dict[str, Any]]":
     """Pick the provider runner. Both branches flow the result payload through the
     SAME operational-state + shadow-forecast helpers (review P5), so the snapshot
     shape and side-effects are identical regardless of source."""
     if source == "intervals":
-        return _run_intervals_sync(db, requested_days)
-    return _run_garmin_sync(db, requested_days)
+        return _run_intervals_sync(db, requested_days, background=background)
+    return _run_garmin_sync(db, requested_days, background=background)
 
 
-def _run_garmin_sync(db, requested_days: int | None):
+def _run_garmin_sync(db, requested_days: int | None, *, background: bool = False):
     def run_sync(on_progress, *, capture_run_id: str):
         if not (Settings.GARMIN_EMAIL and Settings.GARMIN_PASSWORD):
             raise RuntimeError("GARMIN_EMAIL/GARMIN_PASSWORD не заданы в .env")
 
+        if background:
+            # Refuse a bootstrap even if an administrator reset the cursor
+            # between admission and the worker's first provider call.
+            sync_service.resolve_sync_window(db, max_cursor_age_days=MAX_CURSOR_AGE_DAYS)
         state = _state_with_db(db)
         try:
-            authed = garmin_service.authenticate(
-                state, Settings.GARMIN_EMAIL, Settings.GARMIN_PASSWORD
-            )
+            if background:
+                authed = garmin_service.authenticate(state, Settings.GARMIN_EMAIL, Settings.GARMIN_PASSWORD,
+                                                     noninteractive=True)
+            else:
+                authed = garmin_service.authenticate(state, Settings.GARMIN_EMAIL, Settings.GARMIN_PASSWORD)
         except Exception as exc:  # network / 429 / auth changes
             raise RuntimeError(f"Garmin login failed: {exc}") from exc
         if not authed:
@@ -170,6 +212,7 @@ def _run_garmin_sync(db, requested_days: int | None):
                 days=requested_days,
                 on_progress=on_progress,
                 capture_run_id=capture_run_id,
+                **({"max_cursor_age_days": MAX_CURSOR_AGE_DAYS} if background else {}),
             )
         except Exception as exc:
             raise RuntimeError(f"Sync failed: {exc}") from exc
@@ -183,7 +226,7 @@ def _run_garmin_sync(db, requested_days: int | None):
     return run_sync
 
 
-def _run_intervals_sync(db, requested_days: int | None):
+def _run_intervals_sync(db, requested_days: int | None, *, background: bool = False):
     """Intervals sync is NOT Garmin-gated (slice-spec §3): the only gate is a
     configured INTERVALS_ICU_API_KEY, enforced by ``sync_intervals_data``'s
     preflight (``IntervalsICUConfigurationError``). A missing key surfaces as a
@@ -200,6 +243,7 @@ def _run_intervals_sync(db, requested_days: int | None):
                 days=requested_days,
                 on_progress=on_progress,
                 capture_run_id=capture_run_id,
+                **({"max_cursor_age_days": MAX_CURSOR_AGE_DAYS} if background else {}),
             )
         except IntervalsICUConfigurationError as exc:
             raise RuntimeError(str(exc)) from exc

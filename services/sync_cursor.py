@@ -16,7 +16,7 @@ which is idempotent (M0 ``UNIQUE`` + upsert).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Callable
 
 from data.database import parse_cursor_date
@@ -69,12 +69,21 @@ def _to_date(value: datetime) -> str:
     return value.strftime(DATE_FMT)
 
 
+def bounded_cursor_date(value: Any, *, day: date, max_age_days: int) -> date:
+    """Reject absent, corrupt, future or too-old cursor before automatic I/O."""
+    anchor = parse_cursor_date(value)
+    if not 0 <= (day - anchor).days <= max_age_days:
+        raise ValueError("cursor is outside the bounded incremental window")
+    return anchor
+
+
 def resolve_window_from_cursor(
     cursor_value: str | None,
     *,
     now: datetime,
     overlap_days: int,
     bootstrap_days: int,
+    max_cursor_age_days: int | None = None,
 ) -> tuple[datetime, datetime, bool]:
     """Resolve the sync window from the persistent cursor.
 
@@ -90,6 +99,8 @@ def resolve_window_from_cursor(
     than returning a false clean no-op (its window would be ``end < start`` → zero chunks,
     a "successful" sync that reads nothing). Only an ABSENT cursor bootstraps.
     """
+    if max_cursor_age_days is not None:
+        bounded_cursor_date(cursor_value, day=now.date(), max_age_days=max_cursor_age_days)
     if not cursor_value:
         return now - timedelta(days=max(1, bootstrap_days)), now, True
     anchor = parse_cursor_date(cursor_value)  # invalid persisted cursor → invariant error
@@ -133,6 +144,7 @@ def run_windowed_sync(
     chunk_days: int = 90,
     primary_source: str | None = None,
     window_days: int | None = None,
+    max_cursor_age_days: int | None = None,
 ) -> WindowedSyncResult:
     """Resolve the window from the persistent cursor, process it in chronological chunks,
     and advance the cursor to a chunk's end ONLY after that chunk's whole batch ingests.
@@ -159,6 +171,8 @@ def run_windowed_sync(
     """
     now = now or datetime.now()
     if window_days is not None:
+        if max_cursor_age_days is not None:
+            raise ValueError("bounded incremental sync cannot reload history")
         # Enforce the contract at the runner boundary (review P1.3): a bool is an int
         # subclass and is rejected explicitly; a non-int or non-positive int would
         # otherwise compute end<start → 0 chunks → a silent no-op "success".
@@ -188,7 +202,8 @@ def run_windowed_sync(
     else:
         cursor_value = db.get_sync_cursor(provider, domain)
         start, end, bootstrapped = resolve_window_from_cursor(
-            cursor_value, now=now, overlap_days=overlap_days, bootstrap_days=bootstrap_days
+            cursor_value, now=now, overlap_days=overlap_days, bootstrap_days=bootstrap_days,
+            max_cursor_age_days=max_cursor_age_days,
         )
     result = WindowedSyncResult(
         window_start=_to_date(start),

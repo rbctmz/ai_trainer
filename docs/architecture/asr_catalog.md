@@ -31,6 +31,19 @@ ASR в секции «ASR / risk traceability» и обновить здесь �
 | ASR-DEP-1 | `docker compose up` поднимает весь стек | High | compose + `/api/health` + healthcheck (уже реализованы) | самопроверка compose | ✅ |
 | ASR-DEP-2 | Обновление без потери данных | High | SQLite в named volume; append-only чекпойнты; stopped-service Backup API snapshot, integrity check, atomic restore и pre-restore rollback (#293) | `test_sqlite_backup_restore.py`: clean-volume domain drill + rollback/failure gates | ✅ |
 
+## Today auto-sync (#944)
+
+Candidate reuses ASR-PERF-1/3, REL-2/3, MOD-2/3, SEC-1: the Today read stays
+provider-free and the UI opens from the local snapshot; a separate local status
+read and bounded incremental job use the existing single-process manager.
+Per-source persisted attempt receipts and opt-out use `user_settings` (full
+reset removes them); no new measurement timestamps, historical overrides, or
+credential prompts. Provider window readers reject missing/old cursors even if
+reset after admission. Evidence: [slice spec](../today_auto_sync_944_slice_spec.md),
+`test_today_auto_sync.py` (smoke and E2E), existing cursor/recovery-capture,
+contract, and Today performance gates. CI, independent review and live rollout
+remain separate.
+
 ## Local launch boundary (#938)
 
 ASR-SEC-2 and ASR-DEP-1: the local Bash launcher and npm dev/start bind

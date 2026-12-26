@@ -150,10 +150,13 @@ def sync_intervals_wellness(
     now: datetime,
     window_days: int | None = None,
     chunk_days: int = 90,
+    max_cursor_age_days: int | None = None,
 ) -> WellnessSyncResult:
     """Synchronize Intervals recovery metrics with an independent clean cursor."""
     cursor_value = database.get_sync_cursor("intervals", "wellness")
     if window_days is not None:
+        if max_cursor_age_days is not None:
+            raise ValueError("bounded incremental sync cannot reload history")
         if (
             isinstance(window_days, bool)
             or not isinstance(window_days, int)
@@ -171,6 +174,7 @@ def sync_intervals_wellness(
             now=now,
             overlap_days=1,
             bootstrap_days=90,
+            max_cursor_age_days=max_cursor_age_days,
         )
 
     result = WellnessSyncResult(
