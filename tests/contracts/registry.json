@@ -356,6 +356,13 @@
         {"state": "demo", "expect": 200}
       ]
     },
+    "/api/sync/today": {
+      "interface": "SyncJobResponse",
+      "scenarios": [
+        {"state": "empty", "expect": 200},
+        {"state": "demo", "expect": 200}
+      ]
+    },
     "/api/sync": {
       "interface": "SyncJobResponse",
       "scenarios": [

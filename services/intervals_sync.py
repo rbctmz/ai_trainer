@@ -63,6 +63,7 @@ from services.sync_contracts import SyncProgressCallback, SyncProgressUpdate
 from services.sync_cursor import (
     ChunkFetch,
     WindowedSyncResult,
+    bounded_cursor_date,
     run_windowed_sync,
 )
 from services.wellness_ingest import sync_intervals_wellness
@@ -172,6 +173,7 @@ def sync_intervals_data(
     client: IntervalsICUClient | None = None,
     chunk_days: int = CHUNK_DAYS,
     capture_run_id: str | None = None,
+    max_cursor_age_days: int | None = None,
 ) -> IntervalsSyncResult:
     """Synchronize Intervals.icu activities into local storage (M1-T4).
 
@@ -202,6 +204,11 @@ def sync_intervals_data(
     """
     window_days = _validate_days(days)
     anchor = now or datetime.now()
+    if max_cursor_age_days is not None:
+        if window_days is not None:
+            raise ValueError("bounded incremental sync cannot reload history")
+        for domain in ("activities", "wellness"):
+            bounded_cursor_date(database.get_sync_cursor("intervals", domain), day=anchor.date(), max_age_days=max_cursor_age_days)
 
     # Preflight (refinement): resolve the client, then fail fast on a missing
     # key BEFORE any fetch or cursor work. athlete_id="0" (the default) is valid.
@@ -232,6 +239,7 @@ def sync_intervals_data(
         chunk_days=chunk_days,
         primary_source=Settings.PRIMARY_ACTIVITY_SOURCE,
         window_days=window_days,
+        max_cursor_age_days=max_cursor_age_days,
     )
     sync_garmin_swim_references(database, as_of=anchor.date())
 
@@ -250,6 +258,7 @@ def sync_intervals_data(
         now=anchor,
         window_days=window_days,
         chunk_days=chunk_days,
+        max_cursor_age_days=max_cursor_age_days,
     )
 
     if on_progress is not None:

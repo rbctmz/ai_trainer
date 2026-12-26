@@ -12,11 +12,13 @@ def get_client(state: HeadlessState):
     return state.garmin_client
 
 
-def authenticate(state: HeadlessState, email: str, password: str) -> bool:
+def authenticate(state: HeadlessState, email: str, password: str, *, noninteractive: bool = False) -> bool:
     """Authenticate the Garmin client with provided credentials."""
     client = get_client(state)
     if not email or not password:
         return False
+    if noninteractive:
+        return client.authenticate(email, password, noninteractive=True)
     return client.authenticate(email, password)
 
 

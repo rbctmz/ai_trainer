@@ -904,7 +904,16 @@ export interface SyncProgress {
   stats_message?: string | null;
 }
 
+export interface TodaySyncPolicy {
+  decision: "due" | "running" | "recent" | "cooldown" | "backoff" | "manual_required" | "disabled" | "unconfigured" | "unavailable";
+  source: SyncSource;
+  enabled: boolean;
+  last_success_at: string | null;
+  retry_at: string | null;
+}
+
 export interface SyncJobResponse {
+  today_sync?: TodaySyncPolicy;
   backup?: BackupStatus;
   warning_codes?: string[];
   job_id: string | null;
