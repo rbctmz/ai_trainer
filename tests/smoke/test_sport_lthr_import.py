@@ -1,7 +1,9 @@
 """RED coverage for sport-scoped Intervals.icu LTHR import and storage."""
 from __future__ import annotations
 
+import json
 import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -84,7 +86,7 @@ def test_normalize_rejects_malformed_legacy_lthr_without_exception(legacy_value)
         ([_entry(["Run"], True)], "invalid"),
         ([_entry(["Run"], 10**10000)], "invalid"),
         ([_entry(["Run", "Swim"], 170)], "ambiguous"),
-        ([_entry(["Run", "VirtualRide"], 170)], "valid"),
+        ([_entry(["Run", "VirtualRun"], 170)], "valid"),
         ([_entry(["Run"], 170), _entry(["Run", "VirtualRun"], 170)], "ambiguous"),
     ],
 )
@@ -163,3 +165,59 @@ def test_full_database_reset_clears_the_sport_lthr_snapshot(tmp_path):
     assert db.get_athlete_profile()["lthr_by_sport"]["run"]["bpm"] == 175
     db.clear_all_data()
     assert db.get_athlete_profile() is None
+
+
+@pytest.mark.parametrize("types", [["Run", "VirtualRide"], ["Ride", "VirtualRun"], ["Swim", "Run"]])
+def test_mixed_sports_do_not_supply_a_confirmed_value(types):
+    slots = normalize_athlete_profile(_raw([_entry(types, 175)]))["lthr_by_sport"]
+    for kind in types:
+        sport = {"Ride": "bike", "Run": "run", "Swim": "swim"}[kind.removeprefix("Virtual")]
+        assert slots[sport] == {"status": "ambiguous", "bpm": None}
+
+
+def test_legacy_scalar_does_not_depend_on_which_duplicate_arrives_first():
+    settings = [{"types": ["Ride"], "eFTPSupported": True, "lthr": bpm} for bpm in (155, 160)]
+    for entries in (settings, settings[::-1]):
+        profile = normalize_athlete_profile(_raw(entries))
+        assert profile["lthr_by_sport"]["bike"]["status"] == "ambiguous"
+        assert profile["lthr"] is None
+
+
+@pytest.mark.parametrize("bad", ["155", True, 251])
+def test_invalid_ride_is_not_relabelled_as_valid_scalar(bad):
+    profile = normalize_athlete_profile(_raw([{"types": ["Ride"], "eFTPSupported": True, "lthr": bad}]))
+    assert profile["lthr_by_sport"]["bike"]["status"] == "invalid"
+    assert profile["lthr"] is None
+
+
+def test_read_back_saves_only_canonical_pairs(tmp_path):
+    with closing(sqlite3.connect(tmp_path / "roundtrip.db")) as conn:
+        create_athlete_profile_table(conn)
+        store = AthleteProfileStore(conn, _clean)
+        profile = normalize_athlete_profile(_raw([_entry(["Run"], 175)]))
+        store.save({**profile, "source": "intervals_icu"})
+        current = store.get()
+        current["lthr_by_sport"]["run"]["extra"] = "ignored"
+        store.save(current)
+        raw = conn.execute("SELECT lthr_by_sport_json FROM athlete_profile ORDER BY id DESC LIMIT 1").fetchone()[0]
+        assert json.loads(raw) == profile["lthr_by_sport"]
+        assert store.get()["lthr_by_sport"]["run"]["bpm"] == 175
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"source": None}, {"source": " "}, {"synced_at": "bad"}, {"status": []}, {"status": "invalid"}],
+)
+def test_incomplete_or_corrupt_evidence_never_supplies_a_target(tmp_path, change):
+    with closing(sqlite3.connect(tmp_path / "bad.db")) as conn:
+        create_athlete_profile_table(conn)
+        store = AthleteProfileStore(conn, _clean)
+        slots = normalize_athlete_profile(_raw([_entry(["Run"], 175)]))["lthr_by_sport"]
+        slots["run"]["status"] = change.get("status", "valid")
+        conn.execute(
+            "INSERT INTO athlete_profile (lthr, lthr_by_sport_json, source, synced_at) VALUES (155, ?, ?, ?)",
+            (json.dumps(slots), change.get("source","intervals_icu"), change.get("synced_at","2026-12-26 09:00:00")),
+        )
+        current = store.get()
+        assert current["lthr"] == 155
+        assert current["lthr_by_sport"] is None
