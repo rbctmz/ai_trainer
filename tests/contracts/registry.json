@@ -82,6 +82,8 @@
     "/api/athlete-profile": {
       "interface": "AthleteProfileResponse",
       "scenarios": [
+        {"state": "empty", "expect": 200, "sport_lthr": "valid"},
+        {"state": "empty", "expect": 200, "sport_lthr": "gaps"},
         {"state": "empty", "expect": 200},
         {"state": "demo", "expect": 200},
         {"state": "empty", "expect": 200, "threshold_fixture": "env", "after_reset": {"tss": {"value": 220, "source": "env"}, "planning": {"value": null, "source": null}}},

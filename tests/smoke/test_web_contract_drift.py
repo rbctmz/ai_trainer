@@ -271,7 +271,21 @@ def _cases():
 def test_endpoint_scenario(path: str, interface: str, scenario: dict, network_guard, app_override, monkeypatch) -> None:
     method = REGISTRY["endpoints"][path].get("method", "GET")
     threshold_fixture = scenario.get("threshold_fixture")
-    if threshold_fixture:
+    if sport_lthr := scenario.get("sport_lthr"):
+        from services.intervals_icu import normalize_athlete_profile
+
+        db = _build_state(scenario["state"], suffix=f"-lthr-{uuid4()}")
+        settings = [
+            {"types": ["Ride"], "eFTPSupported": True, "lthr": 155},
+            {"types": ["Run"], "lthr": 175},
+            {"types": ["Swim"], "lthr": 145},
+        ]
+        if sport_lthr == "gaps":
+            settings = [settings[0], settings[0], {"types": ["Run"], "lthr": True}]
+        profile = normalize_athlete_profile({"sportSettings": settings})
+        db.save_athlete_profile({**profile, "source": "intervals_icu"})
+        client = TestClient(app)
+    elif threshold_fixture:
         from config.settings import Settings
 
         assert threshold_fixture in {"env", "builtin", "profile"}
@@ -344,6 +358,15 @@ def test_endpoint_scenario(path: str, interface: str, scenario: dict, network_gu
         ftp = payload["effective_thresholds"]["ftp"]
         assert ftp["tss"] == ftp["planning"] == {"value": 255, "source": "manual"}
         assert ftp["after_reset"] == scenario["after_reset"]
+    if sport_lthr:
+        slots = payload["profile"]["lthr_by_sport"]
+        if sport_lthr == "valid":
+            assert {k: v["bpm"] for k, v in slots.items()} == {"bike": 155, "run": 175, "swim": 145}
+        else:
+            assert {k: v["status"] for k, v in slots.items()} == {
+                "bike": "ambiguous", "run": "invalid", "swim": "missing",
+            }
+            assert all(slot["bpm"] is None for slot in slots.values())
     spec = ARTIFACT["types"][interface]
     violations = validate(payload, spec, ARTIFACT["types"])
     assert not violations, f"{method} {url}: дрейф контракта\n" + "\n".join(violations)

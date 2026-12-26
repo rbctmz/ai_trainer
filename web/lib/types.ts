@@ -746,10 +746,25 @@ export interface SleepSummary {
 }
 
 // --- Athlete profile ---
+export interface SportLthr {
+  status: "valid" | "missing" | "invalid" | "ambiguous";
+  bpm: number | null;
+  source: string | null;
+  observed_at: string | null;
+}
+
+export interface LthrBySport {
+  bike: SportLthr;
+  run: SportLthr;
+  swim: SportLthr;
+}
+
 export interface AthleteProfile {
   ftp: number | null;
   weight_kg: number | null;
+  /** Legacy input for actual load, not a sport-specific target. */
   lthr: number | null;
+  lthr_by_sport: LthrBySport | null;
   threshold_pace_seconds_per_km: number | null;
   threshold_pace_source: string | null;
   threshold_pace_synced_at: string | null;
