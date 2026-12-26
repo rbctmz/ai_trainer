@@ -100,9 +100,25 @@ export function AthleteProfileCard({ className = "" }: { className?: string }) {
             </div>
             <div>
               <div className="text-xs text-ink-soft">LTHR</div>
-              <div className="text-lg font-semibold text-ink">
-                {profile?.lthr != null ? `${Math.round(profile.lthr)} уд/мин` : "—"}
-              </div>
+              {profile?.lthr_by_sport ? (
+                <dl className="mt-1 space-y-1 text-sm text-ink">
+                  {([ ["bike", "Велосипед"], ["run", "Бег"], ["swim", "Плавание"] ] as const).map(([sport, label]) => {
+                    const entry = profile.lthr_by_sport![sport];
+                    const value = entry.status === "valid" && entry.bpm != null
+                      ? `${entry.bpm} уд/мин`
+                      : entry.status === "invalid" ? "Некорректное значение"
+                        : entry.status === "ambiguous" ? "Неоднозначное значение" : "Нет данных";
+                    return <div key={sport}><dt className="text-xs text-ink-soft">{label}</dt><dd className="font-semibold tabular-nums">{value}</dd></div>;
+                  })}
+                </dl>
+              ) : (
+                <>
+                  <div className="text-lg font-semibold tabular-nums text-ink">
+                    {profile?.lthr != null ? `${profile.lthr} уд/мин` : "—"}
+                  </div>
+                  {profile?.lthr != null && <div className="text-xs text-ink-soft">Дисциплина не указана</div>}
+                </>
+              )}
             </div>
             <div>
               <div className="text-xs text-ink-soft">Пороговый темп</div>
