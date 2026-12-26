@@ -48,7 +48,7 @@ def test_catalog_versions_pin_v4_policy_and_v8_materializer() -> None:
 
     assert CATALOG_VERSION == "workout_catalog_v4"
     assert SELECTOR_RULE_VERSION == "workout_selector_v2"
-    assert MATERIALIZER_RULE_VERSION == "workout_materializer_v8"
+    assert MATERIALIZER_RULE_VERSION == "workout_materializer_v9"
     assert len(definitions) == 23
     assert definitions["bike_threshold_intervals"].version == 3
     assert definitions["run_tempo_threshold"].version == 3

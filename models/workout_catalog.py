@@ -11,7 +11,7 @@ from typing import Any, Mapping, Sequence
 
 CATALOG_VERSION = "workout_catalog_v4"
 SELECTOR_RULE_VERSION = "workout_selector_v2"
-MATERIALIZER_RULE_VERSION = "workout_materializer_v8"
+MATERIALIZER_RULE_VERSION = "workout_materializer_v9"
 PRESCRIPTION_NP_TSS_RULE_VERSION = "prescription_np_tss_v1"
 STRUCTURE_RULE_VERSION = "workout_structure_v2"
 
@@ -798,14 +798,32 @@ def _structured_specs(
     return specs, "legacy_pattern", evidence
 
 
+def _valid_lthr(value: Any) -> bool:
+    return type(value) in (int, float) and math.isfinite(value) and 1 <= value <= 250
+
+
 def _resolve_provenance(
     definition: WorkoutTemplateDefinition,
     zone_snapshot: Mapping[str, Any],
 ) -> dict[str, Any]:
+    lthr_status = None
     for kind in definition.target_preference:
         if kind == "relative_rpe":
             break
         raw = zone_snapshot.get(kind)
+        sport_entry = None
+        if kind == "lthr" and "lthr_by_sport" in zone_snapshot:
+            mapping = zone_snapshot.get("lthr_by_sport")
+            sport_entry = mapping.get(definition.sport) if isinstance(mapping, Mapping) else None
+            lthr_status = sport_entry.get("status", "missing") if isinstance(sport_entry, Mapping) else ("legacy" if mapping is None and zone_snapshot.get("lthr") is not None else "missing")
+            value = sport_entry.get("bpm") if isinstance(sport_entry, Mapping) else None
+            valid_number = _valid_lthr(value)
+            evidence = isinstance(sport_entry, Mapping) and sport_entry.get("source") and sport_entry.get("observed_at")
+            if lthr_status != "valid" or not valid_number or not evidence:
+                if lthr_status == "valid":
+                    lthr_status = "invalid"
+                continue
+            raw = value
         try:
             value = float(raw)
         except (TypeError, ValueError):
@@ -829,15 +847,20 @@ def _resolve_provenance(
                 sources = zone_snapshot.get("zone_snapshot_sources") or {}
                 if sources.get("ftp") == "manual.ftp":
                     source = "manual.ftp"
-            return {
+            if kind == "lthr" and sport_entry is not None:
+                source = f"athlete_profile.lthr_by_sport.{definition.sport}"
+            result = {
                 "kind": kind,
                 "source": source,
                 "value": value,
                 "fallback": False,
                 "scale": scale,
             }
+            if kind == "lthr" and sport_entry is not None:
+                result.update(sport=definition.sport, profile_source=sport_entry["source"], observed_at=sport_entry["observed_at"])
+            return result
     missing = [item for item in definition.target_preference if item != "relative_rpe"]
-    return {
+    result = {
         "kind": "relative_rpe",
         "source": "catalog.rpe_policy",
         "policy_version": definition.rpe_policy_version,
@@ -847,6 +870,9 @@ def _resolve_provenance(
         "missing": missing,
         "scale": "relative_rpe",
     }
+    if lthr_status is not None:
+        result["lthr_status"] = lthr_status
+    return result
 
 
 def _target_for_step(provenance: Mapping[str, Any], intensity: str, fraction: float,
@@ -2023,27 +2049,43 @@ def extract_zone_snapshot(templates: Sequence[Mapping[str, Any]]) -> dict[str, A
     """Recover explicit immutable zone values from persisted prescriptions."""
     zones: dict[str, Any] = {}
     for template in templates:
-        candidates = [template.get("target_provenance")]
-        candidates += [
-            leg.get("target_provenance")
-            for leg in list(template.get("legs") or [])
-            if isinstance(leg, Mapping)
-        ]
-        for raw in candidates:
+        candidates = [template]
+        candidates += [leg for leg in list(template.get("legs") or []) if isinstance(leg, Mapping)]
+        for candidate in candidates:
+            raw = candidate.get("target_provenance")
             if not isinstance(raw, Mapping) or raw.get("fallback"):
                 continue
             kind = str(raw.get("kind") or "")
             if kind not in {"ftp", "lthr", "threshold_pace", "css"}:
                 continue
-            try:
-                value = float(raw.get("value"))
-            except (TypeError, ValueError):
-                continue
-            if value > 0:
-                if kind not in zones:
-                    zones[kind] = value
-                    if kind == "ftp" and raw.get("source") == "manual.ftp":
-                        zones["zone_snapshot_sources"] = {"ftp": "manual.ftp"}
+            value = raw.get("value")
+            if kind == "lthr":
+                zones.setdefault("lthr_by_sport", {})
+                sport = raw.get("sport")
+                if sport not in {"bike", "run", "swim"} or not _valid_lthr(value):
+                    continue
+                if candidate.get("sport") and candidate["sport"] != sport:
+                    continue
+                if raw.get("source") != f"athlete_profile.lthr_by_sport.{sport}":
+                    continue
+                if not raw.get("profile_source") or not raw.get("observed_at"):
+                    continue
+                entry = {"status": "valid", "bpm": value, "source": raw["profile_source"], "observed_at": raw["observed_at"]}
+                previous = zones["lthr_by_sport"].get(sport)
+                if previous is None:
+                    zones["lthr_by_sport"][sport] = entry
+                elif previous != entry:
+                    zones["lthr_by_sport"][sport] = {"status": "ambiguous", "bpm": None, "source": None, "observed_at": None}
+            else:
+                try:
+                    value = float(value)
+                except (TypeError, ValueError):
+                    continue
+                if value <= 0 or kind in zones:
+                    continue
+                zones[kind] = value
+                if kind == "ftp" and raw.get("source") == "manual.ftp":
+                    zones["zone_snapshot_sources"] = {"ftp": "manual.ftp"}
     return zones
 
 

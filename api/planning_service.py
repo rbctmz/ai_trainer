@@ -1769,6 +1769,7 @@ def _calculate_plan_build(snapshot: BuildInputSnapshot) -> PreparedPlanBuild:
     build_zone_snapshot = {
         "ftp": inputs.get("planning_ftp", {}).get("value", athlete_profile.get("ftp")),
         "lthr": athlete_profile.get("lthr"),
+        "lthr_by_sport": athlete_profile.get("lthr_by_sport"),
         # The profile API/storage name pins the canonical unit. The workout
         # catalog's established input key is shorter but means the same
         # seconds-per-kilometre value.

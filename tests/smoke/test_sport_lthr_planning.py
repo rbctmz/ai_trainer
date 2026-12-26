@@ -27,3 +27,50 @@ def test_recovery_keeps_sports_and_rejects_conflict():
     assert result["lthr_by_sport"]["run"]["bpm"] == 175
     templates.append({"target_provenance": evidence("run", 185)})
     assert extract_zone_snapshot(templates)["lthr_by_sport"]["run"]["status"] == "ambiguous"
+
+
+def test_invalid_missing_and_pace_first():
+    run = next(d for d in _CATALOG if d.template_key == "run_aerobic_endurance")
+    for value in (True, "175", 0, 251, float("nan")):
+        entry = _entry(value)
+        result = _resolve_provenance(run, {"lthr_by_sport": {"run": entry}})
+        assert result["kind"] == "relative_rpe"
+        assert result["lthr_status"] == "invalid"
+    result = _resolve_provenance(run, {"lthr_by_sport": {"bike": _entry(155)}})
+    assert result["kind"] == "relative_rpe" and result["lthr_status"] == "missing"
+    result = _resolve_provenance(run, {"threshold_pace": 300, "lthr_by_sport": {"run": _entry(175)}})
+    assert result["kind"] == "threshold_pace"
+
+
+def test_recovery_rejects_mismatched_leg_and_keeps_legacy_values():
+    evidence = {"kind": "lthr", "value": 175, "sport": "run", "source": "athlete_profile.lthr_by_sport.run", "profile_source": "intervals_icu", "observed_at": "2026-12-26 09:00:00"}
+    result = extract_zone_snapshot([{"legs": [{"sport": "bike", "target_provenance": evidence}]}, {"target_provenance": {"kind": "ftp", "value": "240"}}])
+    assert result["lthr_by_sport"] == {}
+    assert result["ftp"] == 240
+
+
+def test_symmetric_selection_equal_control_and_production_fallbacks():
+    run = next(d for d in _CATALOG if d.template_key == "run_aerobic_endurance")
+    bike = next(d for d in _CATALOG if d.template_key == "bike_aerobic_endurance")
+    swim = next(d for d in _CATALOG if d.sport == "swim")
+    bike_hr = replace(bike, target_preference=("lthr", "relative_rpe"))
+    def chosen(bike_value, run_value):
+        zones = {"lthr_by_sport": {"bike": _entry(bike_value), "run": _entry(run_value), "swim": _entry(145)}}
+        return (_resolve_provenance(bike_hr, zones)["value"], _resolve_provenance(run, zones)["value"])
+    assert chosen(155, 175) == (155, 175)
+    assert chosen(155, 185) == (155, 185)
+    assert chosen(160, 175) == (160, 175)
+    assert chosen(165, 165) == (165, 165)
+    zones = {"lthr_by_sport": {"bike": _entry(155), "run": _entry(175), "swim": _entry(145)}}
+    assert _resolve_provenance(bike, zones)["kind"] == "relative_rpe"
+    assert _resolve_provenance(swim, zones)["kind"] == "relative_rpe"
+
+
+def test_brick_run_uses_run_threshold_and_bike_ftp():
+    from models.workout_catalog import materialize_brick_session
+
+    zones = {"ftp": 200, "lthr_by_sport": {"bike": _entry(155), "run": _entry(175)}}
+    brick = materialize_brick_session(phase="Build", target_tss=90, parts={"bike": 60, "run": 30}, estimated_duration_minutes=120, goal_type="triathlon", zone_snapshot=zones)
+    assert brick["legs"][0]["target_provenance"]["kind"] == "ftp"
+    assert brick["legs"][1]["target_provenance"]["sport"] == "run"
+    assert brick["legs"][1]["target_provenance"]["value"] == 175

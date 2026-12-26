@@ -234,6 +234,7 @@ def test_explicit_plan_build_prefers_running_pace_then_lthr_then_rpe(
     lthr,
     expected_kind,
     expected_target_type,
+    monkeypatch,
 ):
     from api import planning_service as ps
 
@@ -248,6 +249,13 @@ def test_explicit_plan_build_prefers_running_pace_then_lthr_then_rpe(
             "source": "test",
         }
     )
+
+    original_get = db._get_athlete_profile
+    def profile_with_sport(conn):
+        profile = original_get(conn)
+        profile["lthr_by_sport"] = {"run": {"status": "valid", "bpm": lthr, "source": "test", "observed_at": "2026-12-26 09:00:00"}} if lthr is not None else None
+        return profile
+    monkeypatch.setattr(db, "_get_athlete_profile", profile_with_sport)
 
     fixture_build_plan(
         db,
