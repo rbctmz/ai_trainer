@@ -44,7 +44,12 @@ def read_thresholds(
                 **pair(ftp),
                 "after_reset": pair(auto),
             },
-            "lthr": pair(lthr),
+            # Actual load still uses the scalar. There is no single planning
+            # LTHR across sports. The profile supplies the per-sport evidence.
+            "lthr": {
+                "tss": {"value": lthr["tss_value"], "source": lthr["tss_source"]},
+                "planning": {"value": None, "source": None},
+            },
         },
     )
 

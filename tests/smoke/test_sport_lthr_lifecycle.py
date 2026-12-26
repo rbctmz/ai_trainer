@@ -143,3 +143,67 @@ def test_sync_and_confirm_preserve_history_and_reject_stale_run(scenario, tmp_pa
     assert _runs(checkpoint_payload(reopened)) == _runs(second)
     checkpoints = protected_state(reopened)["checkpoints"]
     assert checkpoints[:-1] == before["checkpoints"]
+
+
+def test_readiness_rejects_mislabelled_hr_evidence(scenario):
+    from models.planning_build_readiness import assess_plan_build_readiness
+
+    client, db, sync = scenario
+    sync(175)
+    pending, checkpoint = _preview(client, db)
+    row = get_preview(db, pending["preview_id"], origin="planning_ui")
+    plan = checkpoint["goal_plan_snapshot"]
+    response = json.loads(row["response_json"])
+    context = json.loads(row["dependency_context_json"])
+    context["parameters"] = json.loads(row["parameters_json"])
+    assert assess_plan_build_readiness(plan, response, context)["status"] == "ready"
+    proof = _runs(checkpoint)[0]["target_provenance"]
+    for key, bad in [
+        ("sport", "bike"), ("source", "athlete_profile.lthr_by_sport.bike"),
+        ("profile_source", None), ("observed_at", None),
+    ]:
+        original = proof[key]
+        proof[key] = bad
+        report = assess_plan_build_readiness(plan, response, context)
+        assert any(b["code"] == "target_semantics_unverified" for b in report["blockers"]), key
+        proof[key] = original
+
+
+def test_partial_sync_does_not_restore_run_from_bike_or_previous_import(scenario):
+    client, db, sync = scenario
+    sync(175)
+    sync(None)
+    _, checkpoint = _preview(client, db)
+    for run in _runs(checkpoint):
+        proof = run["target_provenance"]
+        assert proof["kind"] == "relative_rpe"
+        assert proof["fallback"] and proof["lthr_status"] == "missing"
+
+
+def test_failed_insert_leaves_snapshot_intact_and_full_reset_clears_it(scenario):
+    import sqlite3
+
+    client, db, sync = scenario
+    sync(175)
+    before = db.get_athlete_profile()
+    with closing(db._connect()) as conn, conn:
+        conn.execute("""
+            CREATE TRIGGER reject_snapshot AFTER INSERT ON athlete_profile
+            BEGIN
+                SELECT RAISE(ABORT, 'fixture failure');
+            END
+        """)
+    with pytest.raises(sqlite3.IntegrityError, match="fixture failure"):
+        sync(185)
+    assert db.get_athlete_profile() == before
+    with closing(db._connect()) as conn, conn:
+        conn.execute("DROP TRIGGER reject_snapshot")
+        # A reader from before the additive migration can still read its columns.
+        assert conn.execute(
+            "SELECT ftp,lthr FROM athlete_profile ORDER BY synced_at DESC, id DESC LIMIT 1"
+        ).fetchone() == (220, 155)
+    sync(185)
+    assert db.get_athlete_profile()["lthr_by_sport"]["run"]["bpm"] == 185
+    db.clear_all_data()
+    assert db.get_athlete_profile() is None
+    assert client.get("/api/athlete-profile").json()["profile"] is None
