@@ -1,4 +1,5 @@
 """Shared validation for sport-specific LTHR values."""
+
 from __future__ import annotations
 
 import math

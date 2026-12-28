@@ -43,7 +43,7 @@ def _assert_exact(result: dict, *, seconds: int, tss: float) -> None:
     assert sum(step["tss"] for step in steps) == pytest.approx(effective_tss, abs=0.01)
 
 
-def test_catalog_versions_pin_v4_policy_and_v8_materializer() -> None:
+def test_catalog_versions_pin_v4_policy_and_v9_materializer() -> None:
     definitions = {item.template_key: item for item in catalog_definitions()}
 
     assert CATALOG_VERSION == "workout_catalog_v4"

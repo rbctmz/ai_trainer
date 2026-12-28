@@ -195,7 +195,7 @@ class AthleteProfileStore:
             return None
         try:
             parsed = json.loads(raw)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, RecursionError):
             return None
         if not isinstance(parsed, dict) or set(parsed) != {"bike", "run", "swim"}:
             return None

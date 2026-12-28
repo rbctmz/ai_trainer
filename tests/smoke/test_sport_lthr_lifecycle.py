@@ -53,14 +53,17 @@ def scenario(tmp_path, monkeypatch):
     app.include_router(planning.router)
     app.dependency_overrides[get_database] = lambda: db
 
-    def sync(run):
+    def sync(run, *, duplicate=False):
         provider = SimpleNamespace(
             is_configured=lambda: True,
-            get_athlete_profile=lambda: {"sportSettings": [
-                {"types": ["Swim"], "lthr": 145},
-                {"types": ["Run"], "lthr": run},
-                {"types": ["Ride"], "eFTPSupported": True, "ftp": 220, "lthr": 155},
-            ]},
+            get_athlete_profile=lambda: {
+                "sportSettings": [
+                    {"types": ["Swim"], "lthr": 145},
+                    {"types": ["Run"], "lthr": run},
+                    *([{"types": ["Run"], "lthr": 170}] if duplicate else []),
+                    {"types": ["Ride"], "eFTPSupported": True, "ftp": 220, "lthr": 155},
+                ]
+            },
         )
         monkeypatch.setattr(intervals_icu, "get_client", lambda: provider)
         assert intervals_icu.sync_athlete_profile(db)["synced"]
@@ -93,7 +96,9 @@ def test_http_profile_distinguishes_legacy_from_current_evidence(scenario):
     profile = payload["profile"]
     for sport, bpm in {"bike": 155, "run": 175, "swim": 145}.items():
         assert profile["lthr_by_sport"][sport] == {
-            "status": "valid", "bpm": bpm, "source": "intervals_icu",
+            "status": "valid",
+            "bpm": bpm,
+            "source": "intervals_icu",
             "observed_at": profile["synced_at"],
         }
         ctx = resolve_threshold_contexts(db, "lthr", sport)
@@ -136,7 +141,10 @@ def test_sync_and_confirm_preserve_history_and_reject_stale_run(scenario, tmp_pa
 
     b, second = _preview(client, db)
     assert all(r["target_provenance"]["value"] == 185 for r in _runs(second))
-    assert _runs(second)[0]["materialized_steps"][0]["target"] != _runs(first)[0]["materialized_steps"][0]["target"]
+    assert (
+        _runs(second)[0]["materialized_steps"][0]["target"]
+        != _runs(first)[0]["materialized_steps"][0]["target"]
+    )
     applied = client.post(CONFIRM, json=b)
     assert applied.status_code == 200, applied.text[:500]
     reopened = Database(str(tmp_path / "plan.db"))
@@ -159,8 +167,13 @@ def test_readiness_rejects_mislabelled_hr_evidence(scenario):
     assert assess_plan_build_readiness(plan, response, context)["status"] == "ready"
     proof = _runs(checkpoint)[0]["target_provenance"]
     for key, bad in [
-        ("sport", "bike"), ("source", "athlete_profile.lthr_by_sport.bike"),
-        ("profile_source", None), ("observed_at", None),
+        ("sport", "bike"),
+        ("source", "athlete_profile.lthr_by_sport.bike"),
+        ("profile_source", None),
+        ("observed_at", None),
+        ("observed_at", "invalid"),
+        ("value", True),
+        ("value", 10**400),
     ]:
         original = proof[key]
         proof[key] = bad
@@ -169,15 +182,20 @@ def test_readiness_rejects_mislabelled_hr_evidence(scenario):
         proof[key] = original
 
 
-def test_partial_sync_does_not_restore_run_from_bike_or_previous_import(scenario):
+@pytest.mark.parametrize("reason", ["legacy", "missing", "invalid", "ambiguous"])
+def test_no_borrowing_from_bike_or_previous_import(scenario, reason):
     client, db, sync = scenario
-    sync(175)
-    sync(None)
+    if reason != "legacy":
+        sync(175)
+        sync(
+            {"missing": None, "invalid": "185", "ambiguous": 185}[reason],
+            duplicate=reason == "ambiguous",
+        )
     _, checkpoint = _preview(client, db)
     for run in _runs(checkpoint):
         proof = run["target_provenance"]
         assert proof["kind"] == "relative_rpe"
-        assert proof["fallback"] and proof["lthr_status"] == "missing"
+        assert proof["fallback"] and proof["lthr_status"] == reason
 
 
 def test_failed_insert_leaves_snapshot_intact_and_full_reset_clears_it(scenario):

@@ -892,8 +892,11 @@ def _target_for_step(provenance: Mapping[str, Any], intensity: str, fraction: fl
             "reference": "lthr",
             "low": int(round(float(value) * low_fraction)),
             "high": int(round(float(value) * high_fraction)),
-            "relative_low": round(low_fraction, 2),
-            "relative_high": round(high_fraction, 2),
+            # Keep the factors used for bpm. Rounding them a second time
+            # can change the integer at ties (e.g. 150 * (0.65 - 0.08))
+            # and make this same prescription fail readiness after storage.
+            "relative_low": low_fraction,
+            "relative_high": high_fraction,
         }
     if kind in {"threshold_pace", "css"} and value:
         unit = "seconds_per_km" if kind == "threshold_pace" else "seconds_per_100m"

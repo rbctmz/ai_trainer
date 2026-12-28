@@ -1,11 +1,22 @@
 """Sport-specific immutable prescription evidence (#735)."""
+
 from dataclasses import replace
+
+import pytest
 
 from models.workout_catalog import _CATALOG, _resolve_provenance, extract_zone_snapshot
 
 
+pytestmark = pytest.mark.smoke
+
+
 def _entry(bpm):
-    return {"status": "valid", "bpm": bpm, "source": "intervals_icu", "observed_at": "2026-12-26 09:00:00"}
+    return {
+        "status": "valid",
+        "bpm": bpm,
+        "source": "intervals_icu",
+        "observed_at": "2026-12-26 09:00:00",
+    }
 
 
 def test_catalog_selects_own_sport_and_never_legacy_for_new_plan():
@@ -20,8 +31,24 @@ def test_catalog_selects_own_sport_and_never_legacy_for_new_plan():
 
 def test_recovery_keeps_sports_and_rejects_conflict():
     def evidence(sport, value):
-        return {"kind": "lthr", "value": value, "sport": sport, "source": f"athlete_profile.lthr_by_sport.{sport}", "profile_source": "intervals_icu", "observed_at": "2026-12-26 09:00:00", "fallback": False}
-    templates = [{"legs": [{"target_provenance": evidence("bike", 155)}, {"target_provenance": evidence("run", 175)}]}]
+        return {
+            "kind": "lthr",
+            "value": value,
+            "sport": sport,
+            "source": f"athlete_profile.lthr_by_sport.{sport}",
+            "profile_source": "intervals_icu",
+            "observed_at": "2026-12-26 09:00:00",
+            "fallback": False,
+        }
+
+    templates = [
+        {
+            "legs": [
+                {"target_provenance": evidence("bike", 155)},
+                {"target_provenance": evidence("run", 175)},
+            ]
+        }
+    ]
     result = extract_zone_snapshot(templates)
     assert result["lthr_by_sport"]["bike"]["bpm"] == 155
     assert result["lthr_by_sport"]["run"]["bpm"] == 175
@@ -38,13 +65,27 @@ def test_invalid_missing_and_pace_first():
         assert result["lthr_status"] == "invalid"
     result = _resolve_provenance(run, {"lthr_by_sport": {"bike": _entry(155)}})
     assert result["kind"] == "relative_rpe" and result["lthr_status"] == "missing"
-    result = _resolve_provenance(run, {"threshold_pace": 300, "lthr_by_sport": {"run": _entry(175)}})
+    result = _resolve_provenance(
+        run, {"threshold_pace": 300, "lthr_by_sport": {"run": _entry(175)}}
+    )
     assert result["kind"] == "threshold_pace"
 
 
 def test_recovery_rejects_mismatched_leg_and_keeps_legacy_values():
-    evidence = {"kind": "lthr", "value": 175, "sport": "run", "source": "athlete_profile.lthr_by_sport.run", "profile_source": "intervals_icu", "observed_at": "2026-12-26 09:00:00"}
-    result = extract_zone_snapshot([{"legs": [{"sport": "bike", "target_provenance": evidence}]}, {"target_provenance": {"kind": "ftp", "value": "240"}}])
+    evidence = {
+        "kind": "lthr",
+        "value": 175,
+        "sport": "run",
+        "source": "athlete_profile.lthr_by_sport.run",
+        "profile_source": "intervals_icu",
+        "observed_at": "2026-12-26 09:00:00",
+    }
+    result = extract_zone_snapshot(
+        [
+            {"legs": [{"sport": "bike", "target_provenance": evidence}]},
+            {"target_provenance": {"kind": "ftp", "value": "240"}},
+        ]
+    )
     assert "lthr_by_sport" not in result
     assert result["ftp"] == 240
 
@@ -86,7 +127,14 @@ def test_brick_run_uses_run_threshold_and_bike_ftp():
     from models.workout_catalog import materialize_brick_session
 
     zones = {"ftp": 200, "lthr_by_sport": {"bike": _entry(155), "run": _entry(175)}}
-    brick = materialize_brick_session(phase="Build", target_tss=90, parts={"bike": 60, "run": 30}, estimated_duration_minutes=120, goal_type="triathlon", zone_snapshot=zones)
+    brick = materialize_brick_session(
+        phase="Build",
+        target_tss=90,
+        parts={"bike": 60, "run": 30},
+        estimated_duration_minutes=120,
+        goal_type="triathlon",
+        zone_snapshot=zones,
+    )
     assert brick["legs"][0]["target_provenance"]["kind"] == "ftp"
     assert brick["legs"][1]["target_provenance"]["sport"] == "run"
     assert brick["legs"][1]["target_provenance"]["value"] == 175
@@ -96,10 +144,13 @@ def test_restores_run_from_secondary_session_in_saved_day():
     run = next(d for d in _CATALOG if d.template_key == "run_aerobic_endurance")
     zones = {"lthr_by_sport": {"run": _entry(175)}}
     evidence = _resolve_provenance(run, zones)
-    day = {"sport": "bike", "sessions": [
-        {"sport": "bike"},
-        {"sport": "run", "target_provenance": evidence},
-    ]}
+    day = {
+        "sport": "bike",
+        "sessions": [
+            {"sport": "bike"},
+            {"sport": "run", "target_provenance": evidence},
+        ],
+    }
     assert extract_zone_snapshot([day]) == zones
 
 
