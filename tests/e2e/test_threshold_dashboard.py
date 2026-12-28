@@ -71,3 +71,19 @@ def test_sport_lthr_and_legacy_profile(web_stack, width, legacy, missing):
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     finally:
         page.close()
+
+
+def test_full_sport_lthr_values_match_labels(web_stack):
+    page = web_stack.page.context.new_page()
+    page.set_viewport_size({"width": 320, "height": 844})
+    entry = lambda bpm: {"status": "valid", "bpm": bpm, "source": "intervals_icu", "observed_at": "2026-12-26 09:00:00"}
+    profile = {"lthr": 155, "lthr_by_sport": {"bike": entry(155), "run": entry(175), "swim": entry(145.5)}, "source": "intervals_icu"}
+    page.route("**/api/athlete-profile*", lambda route: route.fulfill(json={"has_data": True, "profile": profile, "warnings": [], "effective_thresholds": {"ftp": {"tss": {"value": 250, "source": "profile"}}}}))
+    try:
+        page.goto(f"{web_stack.web_base}/dashboard", wait_until="domcontentloaded")
+        for sport, value in (("Велосипед", "155 уд/мин"), ("Бег", "175 уд/мин"), ("Плавание", "145.5 уд/мин")):
+            row = page.locator("dl > div").filter(has=page.get_by_text(sport, exact=True))
+            expect(row.get_by_text(value, exact=True)).to_be_visible(timeout=15000)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    finally:
+        page.close()
