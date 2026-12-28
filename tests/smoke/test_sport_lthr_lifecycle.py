@@ -207,3 +207,18 @@ def test_failed_insert_leaves_snapshot_intact_and_full_reset_clears_it(scenario)
     db.clear_all_data()
     assert db.get_athlete_profile() is None
     assert client.get("/api/athlete-profile").json()["profile"] is None
+
+
+def test_rounded_hr_range_keeps_preview_verifiable(scenario):
+    # For 150 bpm the 0.65 - 0.08 lower bound lands on a rounding tie.
+    # The proof and numeric target must still agree after serialization.
+    client, db, sync = scenario
+    sync(150)
+    pending, checkpoint = _preview(client, db)
+    for run in _runs(checkpoint):
+        assert run["target_provenance"]["value"] == 150
+        for step in run["materialized_steps"]:
+            target = step["target"]
+            for bound in ("low", "high"):
+                assert target[bound] == round(150 * target["relative_" + bound])
+    assert client.post(CONFIRM, json=pending).status_code == 200

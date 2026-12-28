@@ -49,21 +49,37 @@ def test_recovery_rejects_mismatched_leg_and_keeps_legacy_values():
     assert result["ftp"] == 240
 
 
-def test_symmetric_selection_equal_control_and_production_fallbacks():
+def test_sport_targets_use_their_own_input_and_preserve_equal_values():
+    from models.workout_catalog import materialize_workout
+
     run = next(d for d in _CATALOG if d.template_key == "run_aerobic_endurance")
     bike = next(d for d in _CATALOG if d.template_key == "bike_aerobic_endurance")
-    swim = next(d for d in _CATALOG if d.sport == "swim")
     bike_hr = replace(bike, target_preference=("lthr", "relative_rpe"))
-    def chosen(bike_value, run_value):
-        zones = {"lthr_by_sport": {"bike": _entry(bike_value), "run": _entry(run_value), "swim": _entry(145)}}
-        return (_resolve_provenance(bike_hr, zones)["value"], _resolve_provenance(run, zones)["value"])
-    assert chosen(155, 175) == (155, 175)
-    assert chosen(155, 185) == (155, 185)
-    assert chosen(160, 175) == (160, 175)
-    assert chosen(165, 165) == (165, 165)
+    swim = next(d for d in _CATALOG if d.sport == "swim")
+    parameters = {"duration_minutes": 60, "target_tss": 50}
+
+    def targets(template, zones):
+        result = materialize_workout(template, parameters, zones)
+        assert result["steps"] and result["materialization_status"] == "materialized"
+        return [(s["target"]["low"], s["target"]["high"]) for s in result["steps"]]
+
+    def by_sport(ride, running):
+        slots = {"bike": _entry(ride), "run": _entry(running), "swim": _entry(145)}
+        zones = {"ftp": 250, "lthr": ride, "lthr_by_sport": slots}
+        return targets(run, zones), targets(bike_hr, zones), targets(bike, zones)
+
+    base = by_sport(155, 175)
+    changed_run = by_sport(155, 185)
+    changed_bike = by_sport(160, 175)
+    assert base[0][0] == (100, 128)
+    assert changed_run[0] != base[0] and changed_run[1:] == base[1:]
+    assert changed_bike[0] == base[0] and changed_bike[1] != base[1]
+    assert changed_bike[2] == base[2]
+    assert by_sport(165, 165)[0] == targets(run, {"lthr": 165})
     zones = {"lthr_by_sport": {"bike": _entry(155), "run": _entry(175), "swim": _entry(145)}}
     assert _resolve_provenance(bike, zones)["kind"] == "relative_rpe"
     assert _resolve_provenance(swim, zones)["kind"] == "relative_rpe"
+    assert _resolve_provenance(swim, {**zones, "css": 100})["kind"] == "css"
 
 
 def test_brick_run_uses_run_threshold_and_bike_ftp():
