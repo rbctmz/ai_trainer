@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { LthrSettings } from "@/components/settings/LthrSettings";
 import useSWR from "swr";
 import { fetcher, postJSON, putJSON } from "@/lib/api";
 import { formatWatts, thresholdSourceLabel } from "@/lib/thresholdLabels";
@@ -157,6 +158,7 @@ export function ThresholdsSection() {
           {message && <p role={failure ? "alert" : "status"} className="mt-3 text-sm font-medium text-ink">{message}</p>}
         </>
       )}
+      {!error && ftp && <LthrSettings />}
     </section>
   );
 }
