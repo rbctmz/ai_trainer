@@ -29,7 +29,8 @@ from tests.smoke._planning_build_confirmation import (
     seeded_db,
 )
 
-BASELINE = Path(__file__).resolve().parents[1] / "fixtures/planning_build_entry_capture_v1_baseline.json"
+PRIOR_BASELINE = Path(__file__).resolve().parents[1] / "fixtures/planning_build_entry_capture_v1_baseline.json"
+BASELINE = PRIOR_BASELINE
 
 
 @pytest.fixture(autouse=True)
@@ -48,6 +49,11 @@ def test_internal_build_complete_payload_matches_versioned_catalog_baseline(tmp_
     expected = json.loads(BASELINE.read_text())
     key = f"{mode}:{'existing' if existing else 'first'}"
     actual = characterization(result, checkpoint)
+    # All six seed profiles use pace. A new LTHR fallback rule must not
+    # issue replacement session IDs or change any other assignment here.
+    prior = json.loads(PRIOR_BASELINE.read_text())["cases"][key]
+    for field in ("session_templates", "daily_plan", "events", "forecast", "science_audit"):
+        assert actual[field] == prior[field], field
     assert actual == expected["cases"][key]
     assert len(protected_state(db)["checkpoints"]) == len(before["checkpoints"]) + 1
     assert plan["plan_revision"] == REVISION.isoformat()
