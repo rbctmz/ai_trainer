@@ -9,6 +9,7 @@ import sqlite3
 from fastapi.testclient import TestClient
 
 from config.settings import Settings
+from data import database as database_module
 from data.database import Database
 from data.data_processor import ActivityProcessor
 from models.planning_checkpoints import build_planning_checkpoint
@@ -34,6 +35,9 @@ def pin_clock(monkeypatch, *, observed=None, zone="Europe/Moscow"):
     # datetime class, including overview isinstance checks.
     monkeypatch.setattr(athlete_time, "datetime", Clock)
     monkeypatch.setattr(athlete_clock, "datetime", Clock)
+    # The activity window used for build inputs must include the same
+    # 28 synthetic days regardless of the host date (#735).
+    monkeypatch.setattr(database_module, "datetime", Clock)
 
 
 def plan(start=date(2026, 9, 28), days=7):
