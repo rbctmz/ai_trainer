@@ -32,6 +32,11 @@ def valid_lthr_evidence(bpm: object, source: object, observed_at: object) -> boo
     return True
 
 
+def _valid_manual_event(value: object, event_id: object) -> bool:
+    # Called after the evidence check, which also bounds very large integers.
+    return type(event_id) is int and event_id > 0 and float(value).is_integer()
+
+
 def sport_lthr(snapshot: Mapping[str, Any], sport: str) -> Mapping[str, Any]:
     """Fail closed on a malformed slot, including missing provenance."""
     slots = snapshot.get("lthr_by_sport")
@@ -42,22 +47,34 @@ def sport_lthr(snapshot: Mapping[str, Any], sport: str) -> Mapping[str, Any]:
         return {"status": "missing"}
     if isinstance(slot, Mapping):
         status = slot.get("status")
-        if status in ("missing", "ambiguous", "invalid") and slot.get("bpm") is None:
+        if status in ("missing", "ambiguous", "invalid", "legacy") and slot.get("bpm") is None:
             return slot
         if status == "valid" and valid_lthr_evidence(
             slot.get("bpm"), slot.get("source"), slot.get("observed_at")
         ):
+            if "manual_event_id" in slot or slot["source"].startswith("manual.lthr."):
+                if slot["source"] != f"manual.lthr.{sport}" or not _valid_manual_event(
+                    slot["bpm"], slot.get("manual_event_id")
+                ):
+                    return {"status": "invalid"}
             return slot
     return {"status": "invalid"}
 
 
 def matches_lthr_target(proof: Mapping[str, Any], sport: object) -> bool:
     """Check that the frozen source, discipline and threshold agree."""
+    if sport not in ("bike", "run", "swim") or proof.get("sport") != sport or proof.get("fallback"):
+        return False
+    if proof.get("source") == f"manual.lthr.{sport}":
+        return (
+            proof.get("policy_version") == SPORT_LTHR_RULE_VERSION
+            and "profile_source" not in proof
+            and valid_lthr_evidence(proof.get("value"), proof["source"], proof.get("observed_at"))
+            and _valid_manual_event(proof["value"], proof.get("manual_event_id"))
+        )
     return (
-        sport in ("bike", "run", "swim")
-        and proof.get("sport") == sport
-        and proof.get("source") == f"athlete_profile.lthr_by_sport.{sport}"
-        and not proof.get("fallback")
+        proof.get("source") == f"athlete_profile.lthr_by_sport.{sport}"
+        and "manual_event_id" not in proof
         and valid_lthr_evidence(
             proof.get("value"), proof.get("profile_source"), proof.get("observed_at")
         )

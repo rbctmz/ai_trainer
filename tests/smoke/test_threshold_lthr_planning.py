@@ -69,21 +69,29 @@ def test_manual_source_changes_freshness_even_at_equal_value(athlete, monkeypatc
     monkeypatch.setattr(db, "get_manual_threshold_state", lambda *a: pytest.fail("split snapshot"))
     params = _params(db)
     before = ps._capture_plan_build_inputs(db, params)
+
+    def recapture():
+        # Mirror confirmation. A new cycle would have its own random identity.
+        return ps._capture_plan_build_inputs(
+            db, before.parameters, lifecycle_context=before.context()["lifecycle"]
+        )
+
+    assert recapture().dependency_digest == before.dependency_digest
     pending = ps.prepare_plan_build(db, parameters=params, origin="planning_ui")
     db.record_manual_threshold("lthr", "run", 175)
-    captured = ps._capture_plan_build_inputs(db, params)
+    captured = recapture()
     assert before.dependency_digest != captured.dependency_digest
     assert before.sources()["athlete_profile"] == captured.sources()["athlete_profile"]
     with pytest.raises(PlanningBuildPreviewError) as error:
         ps.confirm_plan_build(db, preview_id=pending["confirmation"]["preview_id"], origin="planning_ui")
     assert error.value.code == "preview_stale"
     db.record_manual_threshold("lthr", "run", 175)
-    assert ps._capture_plan_build_inputs(db, params).dependency_digest == captured.dependency_digest
+    assert recapture().dependency_digest == captured.dependency_digest
     db.reset_manual_threshold("lthr", "run")
-    assert ps._capture_plan_build_inputs(db, params).sources_json == before.sources_json
+    assert recapture().dependency_digest == before.dependency_digest
     # Another set in the same second is a different event even at the same value.
     db.record_manual_threshold("lthr", "run", 175)
-    assert ps._capture_plan_build_inputs(db, params).dependency_digest != captured.dependency_digest
+    assert recapture().dependency_digest != captured.dependency_digest
 
 
 def test_no_profile_manual_run_survives_reset_replay_and_reopen(athlete, tmp_path):

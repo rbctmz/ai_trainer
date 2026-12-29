@@ -850,10 +850,18 @@ def _resolve_provenance(
                 result.update(
                     sport=definition.sport,
                     policy_version=SPORT_LTHR_RULE_VERSION,
-                    source=f"athlete_profile.lthr_by_sport.{definition.sport}",
-                    profile_source=sport_entry["source"],
                     observed_at=sport_entry["observed_at"],
                 )
+                if "manual_event_id" in sport_entry:
+                    result.update(
+                        source=sport_entry["source"],
+                        manual_event_id=sport_entry["manual_event_id"],
+                    )
+                else:
+                    result.update(
+                        source=f"athlete_profile.lthr_by_sport.{definition.sport}",
+                        profile_source=sport_entry["source"],
+                    )
             return result
     missing = [item for item in definition.target_preference if item != "relative_rpe"]
     result = {
@@ -2062,8 +2070,11 @@ def _restore_sport_lthr(zones: dict[str, Any], day: Mapping[str, Any]) -> None:
             slots = zones.setdefault("lthr_by_sport", {})
             entry = {
                 "status": "valid", "bpm": proof["value"],
-                "source": proof["profile_source"], "observed_at": proof["observed_at"],
+                "source": proof.get("profile_source", proof["source"]),
+                "observed_at": proof["observed_at"],
             }
+            if "manual_event_id" in proof:
+                entry["manual_event_id"] = proof["manual_event_id"]
             if sport not in slots:
                 slots[sport] = entry
             elif slots[sport] != entry:
