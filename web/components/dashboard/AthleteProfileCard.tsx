@@ -93,6 +93,17 @@ export function AthleteProfileCard({ className = "" }: { className?: string }) {
           Настроить пороги
         </Link>
       </div>
+      {data?.effective_thresholds?.lthr_by_sport && (
+        <div className="mb-3 border-b border-surface-border pb-3">
+          <div className="text-xs text-ink-soft">Порог ЧСС для нагрузки (LTHR)</div>
+          <dl className="mt-1 space-y-1 text-sm text-ink">
+            {([ ["bike", "Велосипед"], ["run", "Бег"], ["swim", "Плавание"] ] as const).map(([sport, label]) => {
+              const item = data.effective_thresholds.lthr_by_sport[sport]?.tss;
+              return <div key={sport} className="flex flex-wrap justify-between gap-x-3"><dt className="text-ink-soft">{label}</dt><dd className="font-semibold tabular-nums">{item?.value == null ? "Нет данных" : `${item.value} уд/мин · ${thresholdSourceLabel(item.source)}`}</dd></div>;
+            })}
+          </dl>
+        </div>
+      )}
       {!data?.has_data ? (
         <p className="text-sm text-ink-soft">
           Импортированный профиль пока отсутствует.
