@@ -40,6 +40,13 @@ in these three packages.
 **Verified by** test_check_constraints[version] failed before binding the sorted
 version list to a digest and passed afterwards.
 
+**Observed** Independent review of 7160755 flagged loss of foreign pins on
+refresh (P2). **Inferred** Rebuilding from only the native report may drop an
+inactive dependency. **Verified by** test_native_refresh_keeps_foreign_pins
+lost a Darwin pin with a Linux fixture before the fix. Both fixture reports
+now validate, including different versions for the same name. The installed
+set check selects only applicable pins. Fixtures are regression tests only.
+
 ## Decision Log
 
 
