@@ -123,6 +123,7 @@ from models.training_planner import (
     weeks_until,
     RACE_OVERLAY_RULE_VERSION,
 )
+from models.sport_lthr import SPORT_LTHR_RULE_VERSION
 from models.workout_catalog import (
     CATALOG_VERSION,
     MATERIALIZER_RULE_VERSION,
@@ -1461,6 +1462,7 @@ def _capture_plan_build_inputs(
             "protocol": build_protocol.PROTOCOL_VERSION, "canonical": build_protocol.CANONICAL_VERSION,
             "build": build_protocol.PLANNING_BUILD_RULE_VERSION, "catalog": CATALOG_VERSION,
             "selector": SELECTOR_RULE_VERSION, "materializer": MATERIALIZER_RULE_VERSION,
+            "sport_lthr": SPORT_LTHR_RULE_VERSION,
             "overlay": RACE_OVERLAY_RULE_VERSION, "science": SCIENCE_POLICY_VERSION,
             "build_readiness": READINESS_POLICY_VERSION,
             "entry_load": ENTRY_LOAD_POLICY_VERSION,
@@ -1769,6 +1771,7 @@ def _calculate_plan_build(snapshot: BuildInputSnapshot) -> PreparedPlanBuild:
     build_zone_snapshot = {
         "ftp": inputs.get("planning_ftp", {}).get("value", athlete_profile.get("ftp")),
         "lthr": athlete_profile.get("lthr"),
+        "lthr_by_sport": athlete_profile.get("lthr_by_sport"),
         # The profile API/storage name pins the canonical unit. The workout
         # catalog's established input key is shorter but means the same
         # seconds-per-kilometre value.

@@ -236,13 +236,19 @@ def test_explicit_plan_build_prefers_running_pace_then_lthr_then_rpe(
     expected_target_type,
 ):
     from api import planning_service as ps
+    from services.intervals_icu import normalize_athlete_profile
 
     db = Database(str(tmp_path / f"run-target-{expected_kind}.db"))
+    imported = normalize_athlete_profile({"sportSettings": [
+        {"types": ["Ride"], "eFTPSupported": True, "lthr": 155},
+        {"types": ["Run"], "lthr": lthr},
+    ]})
     db.save_athlete_profile(
         {
             "ftp": 200.0,
             "weight_kg": 80.0,
-            "lthr": lthr,
+            "lthr": imported["lthr"],
+            "lthr_by_sport": imported["lthr_by_sport"],
             "threshold_pace_seconds_per_km": threshold_pace,
             "threshold_pace_source": "intervals_icu" if threshold_pace else None,
             "source": "test",

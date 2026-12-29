@@ -3,7 +3,7 @@ import useSWR from "swr";
 import Link from "next/link";
 import { fetcher } from "@/lib/api";
 import { dataSourceLabel } from "@/lib/sourceLabels";
-import { AthleteProfileResponse } from "@/lib/types";
+import { AthleteProfileResponse, SportLthr } from "@/lib/types";
 import { formatWatts, thresholdSourceLabel } from "@/lib/thresholdLabels";
 
 function formatSyncedAt(value: string | null): string | null {
@@ -35,6 +35,14 @@ function formatSwimPace(secondsPer100m: number | null | undefined): string {
   }
   const rounded = Math.round(secondsPer100m);
   return `${Math.floor(rounded / 60)}:${String(rounded % 60).padStart(2, "0")}/100м`;
+}
+
+function formatLthr(entry: SportLthr | undefined): string {
+  if (!entry) return "Нет данных";
+  if (entry.status === "valid" && entry.bpm != null) return `${entry.bpm} уд/мин`;
+  if (entry.status === "invalid") return "Некорректное значение";
+  if (entry.status === "ambiguous") return "Неоднозначное значение";
+  return "Нет данных";
 }
 
 export function AthleteProfileCard({ className = "" }: { className?: string }) {
@@ -99,12 +107,6 @@ export function AthleteProfileCard({ className = "" }: { className?: string }) {
               </div>
             </div>
             <div>
-              <div className="text-xs text-ink-soft">LTHR</div>
-              <div className="text-lg font-semibold text-ink">
-                {profile?.lthr != null ? `${Math.round(profile.lthr)} уд/мин` : "—"}
-              </div>
-            </div>
-            <div>
               <div className="text-xs text-ink-soft">Пороговый темп</div>
               <div className="text-lg font-semibold text-ink">
                 {formatPace(profile?.threshold_pace_seconds_per_km)}
@@ -128,6 +130,26 @@ export function AthleteProfileCard({ className = "" }: { className?: string }) {
                 </div>
               ) : null}
             </div>
+          </div>
+          <div className="mt-3 border-t border-surface-border pt-3">
+            <div className="text-xs text-ink-soft">Порог ЧСС (LTHR)</div>
+            {profile?.lthr_by_sport ? (
+              <dl className="mt-1 space-y-1 text-sm text-ink">
+                {([ ["bike", "Велосипед"], ["run", "Бег"], ["swim", "Плавание"] ] as const).map(([sport, label]) => (
+                  <div key={sport} className="flex flex-wrap justify-between gap-x-3">
+                    <dt className="text-ink-soft">{label}</dt>
+                    <dd className="font-semibold tabular-nums">{formatLthr(profile.lthr_by_sport?.[sport])}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              <>
+                <div className="text-lg font-semibold tabular-nums text-ink">
+                  {profile?.lthr != null ? `${profile.lthr} уд/мин` : "—"}
+                </div>
+                {profile?.lthr != null && <div className="text-xs text-ink-soft">Дисциплина не указана</div>}
+              </>
+            )}
           </div>
           <div className="mt-2 text-xs text-ink-soft">
             Синхронизировано: {dataSourceLabel(profile?.source)}

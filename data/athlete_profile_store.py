@@ -6,21 +6,25 @@ public methods as thin facades, so existing importers keep working unchanged.
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import datetime
 from typing import Any, Callable, Dict, Mapping, Optional
 
+from models.sport_lthr import valid_lthr_evidence
+
 
 CleanValue = Callable[[Any], Any]
 
-# Pace columns added by migration for databases created before #308/#362.
-_PACE_COLUMN_TYPES = {
+# Additive profile columns for #308, #362 and #735.
+_PROFILE_COLUMN_TYPES = {
     "threshold_pace_seconds_per_km": "REAL",
     "threshold_pace_source": "TEXT",
     "threshold_pace_synced_at": "TIMESTAMP",
     "swim_threshold_pace_seconds_per_100m": "REAL",
     "swim_threshold_pace_source": "TEXT",
     "swim_threshold_pace_synced_at": "TIMESTAMP",
+    "lthr_by_sport_json": "TEXT",
 }
 
 
@@ -39,6 +43,7 @@ def create_athlete_profile_table(conn: sqlite3.Connection) -> None:
             swim_threshold_pace_seconds_per_100m REAL,
             swim_threshold_pace_source TEXT,
             swim_threshold_pace_synced_at TIMESTAMP,
+            lthr_by_sport_json TEXT,
             source TEXT,
             synced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
@@ -47,11 +52,11 @@ def create_athlete_profile_table(conn: sqlite3.Connection) -> None:
 
 
 def ensure_athlete_profile_columns(conn: sqlite3.Connection) -> None:
-    """Add issue #308/#362 pace fields to databases created before the features."""
+    """Add pace and sport LTHR fields to existing databases."""
     cursor = conn.cursor()
     cursor.execute("PRAGMA table_info(athlete_profile)")
     existing_columns = {row[1] for row in cursor.fetchall()}
-    for column, column_type in _PACE_COLUMN_TYPES.items():
+    for column, column_type in _PROFILE_COLUMN_TYPES.items():
         if column in existing_columns:
             continue
         try:
@@ -85,6 +90,18 @@ class AthleteProfileStore:
         swim_threshold_pace = self._clean_value(
             profile.get('swim_threshold_pace_seconds_per_100m')
         )
+        lthr_by_sport = profile.get("lthr_by_sport")
+        lthr_json = None
+        if isinstance(lthr_by_sport, Mapping):
+            lthr_json = json.dumps(
+                {
+                    sport: {key: slot.get(key) for key in ("status", "bpm")}
+                    for sport in ("bike", "run", "swim")
+                    if isinstance(slot := lthr_by_sport.get(sport), Mapping)
+                },
+                allow_nan=False,
+                separators=(",", ":"),
+            )
         self._conn.execute(
             '''
             INSERT INTO athlete_profile (
@@ -97,6 +114,7 @@ class AthleteProfileStore:
                 swim_threshold_pace_seconds_per_100m,
                 swim_threshold_pace_source,
                 swim_threshold_pace_synced_at,
+                lthr_by_sport_json,
                 source
             )
             VALUES (
@@ -109,7 +127,7 @@ class AthleteProfileStore:
                     WHEN ? IS NOT NULL THEN COALESCE(?, CURRENT_TIMESTAMP)
                     ELSE NULL
                 END,
-                ?
+                ?, ?
             )
             ''',
             (
@@ -124,6 +142,7 @@ class AthleteProfileStore:
                 profile.get('swim_threshold_pace_source'),
                 swim_threshold_pace,
                 profile.get('swim_threshold_pace_synced_at'),
+                lthr_json,
                 profile.get('source'),
             ),
         )
@@ -143,6 +162,7 @@ class AthleteProfileStore:
                 swim_threshold_pace_seconds_per_100m,
                 swim_threshold_pace_source,
                 swim_threshold_pace_synced_at,
+                lthr_by_sport_json,
                 source,
                 synced_at
             FROM athlete_profile
@@ -153,6 +173,7 @@ class AthleteProfileStore:
         row = cursor.fetchone()
         if row is None:
             return None
+        lthr_by_sport = self._read_lthr_by_sport(row[9], row[10], row[11])
         return {
             'ftp': row[0],
             'weight_kg': row[1],
@@ -163,9 +184,41 @@ class AthleteProfileStore:
             'swim_threshold_pace_seconds_per_100m': row[6],
             'swim_threshold_pace_source': row[7],
             'swim_threshold_pace_synced_at': row[8],
-            'source': row[9],
-            'synced_at': row[10],
+            'lthr_by_sport': lthr_by_sport,
+            'source': row[10],
+            'synced_at': row[11],
         }
+
+    @staticmethod
+    def _read_lthr_by_sport(raw: Any, source: Any, synced_at: Any) -> Optional[Dict[str, Any]]:
+        if raw is None:
+            return None
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError, RecursionError):
+            return None
+        if not isinstance(parsed, dict) or set(parsed) != {"bike", "run", "swim"}:
+            return None
+
+        result: Dict[str, Any] = {}
+        for sport in ("bike", "run", "swim"):
+            slot = parsed.get(sport)
+            if not isinstance(slot, dict) or set(slot) != {"status", "bpm"}:
+                return None
+            status, bpm = slot.get("status"), slot.get("bpm")
+            if status == "valid" and valid_lthr_evidence(bpm, source, synced_at):
+                result[sport] = {
+                    "status": "valid", "bpm": bpm,
+                    "source": source, "observed_at": synced_at,
+                }
+            elif status in ("missing", "invalid", "ambiguous") and bpm is None:
+                result[sport] = {
+                    "status": status, "bpm": None,
+                    "source": None, "observed_at": None,
+                }
+            else:
+                return None
+        return result
 
     def ftp_history(self) -> list[tuple]:
         """Return [(sync_date, ftp), ...] sorted ascending, non-NULL ftp only.

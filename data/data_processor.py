@@ -5,6 +5,7 @@ import logging
 from typing import Optional
 
 from config.settings import Settings
+from models.sport_lthr import sport_lthr
 from utils.product_semantics import normalize_sport_key
 
 logger = logging.getLogger(__name__)
@@ -61,9 +62,11 @@ def resolve_threshold_contexts(
 
     Returns manual/profile components plus the TSS and planning resolutions.
     Priority: manual -> imported profile -> env -> builtin (TSS only);
-    planning never inherits env/builtin (#887 D5). Manual LTHR is reserved
-    by the schema but ignored in release 1 (legacy scalar behavior, #735
-    gate). Sources: 'manual' | 'profile' | 'env' | 'builtin_default' | None.
+    planning never inherits env/builtin (#887 D5). For LTHR, profile_value
+    and actual TSS keep the legacy scalar. Only a confirmed sport value
+    can supply planning, and the template still decides the target kind.
+    Manual LTHR remains reserved. Sources: 'manual' | 'profile' | 'env' |
+    'builtin_default' | None.
     """
     from config.settings import Settings as _Settings
 
@@ -99,6 +102,10 @@ def resolve_threshold_contexts(
     else:
         tss_value, tss_source = env_value, env_source
         planning_value, planning_source = None, None
+
+    if field == "lthr":
+        planning_value = sport_lthr(snapshot, discipline).get("bpm")
+        planning_source = "profile" if planning_value is not None else None
 
     return {
         "manual_value": manual_value,

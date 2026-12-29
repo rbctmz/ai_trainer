@@ -40,6 +40,7 @@ def athlete_profile(demo: bool = False, db: Database = Depends(get_database)) ->
             "ftp": profile.get("ftp"),
             "weight_kg": profile.get("weight_kg"),
             "lthr": profile.get("lthr"),
+            "lthr_by_sport": profile.get("lthr_by_sport"),
             "threshold_pace_seconds_per_km": profile.get(
                 "threshold_pace_seconds_per_km"
             ),

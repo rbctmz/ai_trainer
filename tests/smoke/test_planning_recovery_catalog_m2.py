@@ -204,7 +204,7 @@ def test_light_replacement_fits_the_failed_power_pair_not_only_schedule_estimate
 
 @pytest.mark.parametrize(
     "version_name",
-    ["CATALOG_VERSION", "SELECTOR_RULE_VERSION", "MATERIALIZER_RULE_VERSION"],
+    ["CATALOG_VERSION", "SELECTOR_RULE_VERSION", "MATERIALIZER_RULE_VERSION", "SPORT_LTHR_RULE_VERSION"],
 )
 @pytest.mark.parametrize("applied", [False, True], ids=["pending", "receipt"])
 def test_changed_catalog_context_rejects_pending_but_preserves_applied_receipt(

@@ -122,6 +122,11 @@ def test_normalize_athlete_profile_picks_cycling_entry_by_capability_not_index()
         "ftp": pytest.approx(159.0),
         "weight_kg": pytest.approx(93.9),
         "lthr": pytest.approx(163.0),
+        "lthr_by_sport": {
+            "bike": {"status": "valid", "bpm": 163},
+            "run": {"status": "valid", "bpm": 163},
+            "swim": {"status": "valid", "bpm": 163},
+        },
         "threshold_pace_seconds_per_km": pytest.approx(375.0),
         "swim_threshold_pace_seconds_per_100m": None,
     }
@@ -248,6 +253,7 @@ def test_normalize_athlete_profile_degrades_to_none_on_missing_or_malformed_data
         "lthr": None,
         "threshold_pace_seconds_per_km": None,
         "swim_threshold_pace_seconds_per_100m": None,
+        "lthr_by_sport": {sport: {"status": "missing", "bpm": None} for sport in ("bike", "run", "swim")},
     }
     assert intervals_icu.normalize_athlete_profile({}) == empty_profile
     assert intervals_icu.normalize_athlete_profile({"sportSettings": []}) == {
@@ -256,8 +262,13 @@ def test_normalize_athlete_profile_degrades_to_none_on_missing_or_malformed_data
         "lthr": None,
         "threshold_pace_seconds_per_km": None,
         "swim_threshold_pace_seconds_per_100m": None,
+        "lthr_by_sport": {sport: {"status": "missing", "bpm": None} for sport in ("bike", "run", "swim")},
     }
-    assert intervals_icu.normalize_athlete_profile(None) == empty_profile
+    no_payload = intervals_icu.normalize_athlete_profile(None)
+    assert no_payload["lthr_by_sport"] is None
+    assert {key: value for key, value in no_payload.items() if key != "lthr_by_sport"} == {
+        key: value for key, value in empty_profile.items() if key != "lthr_by_sport"
+    }
     # A cycling entry with a non-numeric ftp must degrade that one field, not raise.
     malformed = {"icu_weight": 93.9, "sportSettings": [{"eFTPSupported": True, "ftp": "not-a-number", "lthr": 163}]}
     assert intervals_icu.normalize_athlete_profile(malformed) == {
@@ -266,6 +277,7 @@ def test_normalize_athlete_profile_degrades_to_none_on_missing_or_malformed_data
         "lthr": pytest.approx(163.0),
         "threshold_pace_seconds_per_km": None,
         "swim_threshold_pace_seconds_per_100m": None,
+        "lthr_by_sport": {sport: {"status": "missing", "bpm": None} for sport in ("bike", "run", "swim")},
     }
 
 

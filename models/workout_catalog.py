@@ -8,6 +8,8 @@ import json
 import math
 from typing import Any, Mapping, Sequence
 
+from models.sport_lthr import SPORT_LTHR_RULE_VERSION, matches_lthr_target, sport_lthr
+
 
 CATALOG_VERSION = "workout_catalog_v4"
 SELECTOR_RULE_VERSION = "workout_selector_v2"
@@ -802,10 +804,18 @@ def _resolve_provenance(
     definition: WorkoutTemplateDefinition,
     zone_snapshot: Mapping[str, Any],
 ) -> dict[str, Any]:
+    lthr_status = None
     for kind in definition.target_preference:
         if kind == "relative_rpe":
             break
         raw = zone_snapshot.get(kind)
+        sport_entry = None
+        if kind == "lthr" and "lthr_by_sport" in zone_snapshot:
+            sport_entry = sport_lthr(zone_snapshot, definition.sport)
+            lthr_status = sport_entry["status"]
+            if lthr_status != "valid":
+                continue
+            raw = sport_entry["bpm"]
         try:
             value = float(raw)
         except (TypeError, ValueError):
@@ -829,15 +839,24 @@ def _resolve_provenance(
                 sources = zone_snapshot.get("zone_snapshot_sources") or {}
                 if sources.get("ftp") == "manual.ftp":
                     source = "manual.ftp"
-            return {
+            result = {
                 "kind": kind,
                 "source": source,
                 "value": value,
                 "fallback": False,
                 "scale": scale,
             }
+            if sport_entry is not None:
+                result.update(
+                    sport=definition.sport,
+                    policy_version=SPORT_LTHR_RULE_VERSION,
+                    source=f"athlete_profile.lthr_by_sport.{definition.sport}",
+                    profile_source=sport_entry["source"],
+                    observed_at=sport_entry["observed_at"],
+                )
+            return result
     missing = [item for item in definition.target_preference if item != "relative_rpe"]
-    return {
+    result = {
         "kind": "relative_rpe",
         "source": "catalog.rpe_policy",
         "policy_version": definition.rpe_policy_version,
@@ -847,6 +866,9 @@ def _resolve_provenance(
         "missing": missing,
         "scale": "relative_rpe",
     }
+    if lthr_status is not None:
+        result["lthr_status"] = lthr_status
+    return result
 
 
 def _target_for_step(provenance: Mapping[str, Any], intensity: str, fraction: float,
@@ -871,8 +893,11 @@ def _target_for_step(provenance: Mapping[str, Any], intensity: str, fraction: fl
             "reference": "lthr",
             "low": int(round(float(value) * low_fraction)),
             "high": int(round(float(value) * high_fraction)),
-            "relative_low": round(low_fraction, 2),
-            "relative_high": round(high_fraction, 2),
+            # Keep the factors used for bpm. Rounding them a second time
+            # can change the integer at ties (e.g. 150 * (0.65 - 0.08))
+            # and make this same prescription fail readiness after storage.
+            "relative_low": low_fraction,
+            "relative_high": high_fraction,
         }
     if kind in {"threshold_pace", "css"} and value:
         unit = "seconds_per_km" if kind == "threshold_pace" else "seconds_per_100m"
@@ -2019,10 +2044,37 @@ def rescale_materialized_session(
     return updated
 
 
+def _restore_sport_lthr(zones: dict[str, Any], day: Mapping[str, Any]) -> None:
+    # A day may mirror only the first of several sessions. Use the actual
+    # prescriptions when present, including each leg of a brick.
+    for session in day.get("sessions") or [day]:
+        if not isinstance(session, Mapping):
+            continue
+        for leaf in session.get("legs") or [session]:
+            if not isinstance(leaf, Mapping):
+                continue
+            proof = leaf.get("target_provenance")
+            if not isinstance(proof, Mapping) or proof.get("kind") != "lthr":
+                continue
+            sport = leaf.get("sport", proof.get("sport"))
+            if not matches_lthr_target(proof, sport):
+                continue
+            slots = zones.setdefault("lthr_by_sport", {})
+            entry = {
+                "status": "valid", "bpm": proof["value"],
+                "source": proof["profile_source"], "observed_at": proof["observed_at"],
+            }
+            if sport not in slots:
+                slots[sport] = entry
+            elif slots[sport] != entry:
+                slots[sport] = {"status": "ambiguous", "bpm": None, "source": None, "observed_at": None}
+
+
 def extract_zone_snapshot(templates: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """Recover explicit immutable zone values from persisted prescriptions."""
     zones: dict[str, Any] = {}
     for template in templates:
+        _restore_sport_lthr(zones, template)
         candidates = [template.get("target_provenance")]
         candidates += [
             leg.get("target_provenance")
@@ -2033,7 +2085,7 @@ def extract_zone_snapshot(templates: Sequence[Mapping[str, Any]]) -> dict[str, A
             if not isinstance(raw, Mapping) or raw.get("fallback"):
                 continue
             kind = str(raw.get("kind") or "")
-            if kind not in {"ftp", "lthr", "threshold_pace", "css"}:
+            if kind not in {"ftp", "threshold_pace", "css"}:
                 continue
             try:
                 value = float(raw.get("value"))

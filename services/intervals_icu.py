@@ -14,6 +14,7 @@ from urllib import request as urlrequest
 
 from config.settings import Settings
 from models.plan_events import normalize_intervals_event
+from models.sport_lthr import valid_lthr_bpm
 
 DEFAULT_USER_AGENT = "AI-Trainer/1.0 (+https://github.com/rbctmz/ai_trainer)"
 MAX_RECONCILIATION_WINDOW_DAYS = 90
@@ -756,6 +757,51 @@ def _swimming_sport_settings(raw: Mapping[str, Any]) -> Mapping[str, Any]:
     return matches[0] if len(matches) == 1 else {}
 
 
+def _lthr_by_sport(settings: list[Any]) -> dict[str, dict[str, Any]]:
+    """Only exact labels can prove identity. Aliases can expose a conflict."""
+    labels = {"Ride": "bike", "Run": "run", "Swim": "swim"}
+    known = {
+        **labels, "VirtualRide": "bike", "MountainBikeRide": "bike",
+        "GravelRide": "bike", "VirtualRun": "run", "TrailRun": "run",
+    }
+    slots = {sport: {"status": "missing", "bpm": None} for sport in labels.values()}
+    seen: set[str] = set()
+    for entry in settings:
+        if not isinstance(entry, Mapping) or not isinstance(entry.get("types"), list):
+            continue
+        kinds = {kind for kind in entry["types"] if isinstance(kind, str)}
+        sports = {known[kind] for kind in kinds if kind in known}
+        if len(sports) > 1:
+            for sport in sports:
+                slots[sport] = {"status": "ambiguous", "bpm": None}
+            seen.update(sports)
+            continue
+        for kind in labels.keys() & kinds:
+            sport = labels[kind]
+            value = entry.get("lthr")
+            if sport in seen:
+                slots[sport] = {"status": "ambiguous", "bpm": None}
+            elif valid_lthr_bpm(value):
+                slots[sport] = {"status": "valid", "bpm": value}
+            elif value is not None:
+                slots[sport] = {"status": "invalid", "bpm": None}
+            seen.add(sport)
+    return slots
+
+
+def _legacy_lthr(settings: list[Any], bike: Mapping[str, Any]) -> float | None:
+    """Retain the original FTP-capable scalar, including old untyped profiles."""
+    candidates = [s for s in settings if isinstance(s, Mapping) and s.get("eFTPSupported")]
+    if len(candidates) != 1 or bike["status"] == "ambiguous":
+        return None
+    candidate = candidates[0]
+    types = candidate.get("types")
+    if types and (not isinstance(types, list) or "Ride" not in types):
+        return None
+    value = candidate.get("lthr")
+    return float(value) if valid_lthr_bpm(value) else None
+
+
 def _swim_threshold_pace_seconds_per_100m(value: Any) -> float | None:
     """Convert Intervals.icu metres/second speed to bounded seconds/100 metres.
 
@@ -782,18 +828,22 @@ def _swim_threshold_pace_seconds_per_100m(value: Any) -> float | None:
 def normalize_athlete_profile(raw: Mapping[str, Any]) -> Dict[str, Any]:
     """Flatten Intervals profile signals into explicit local canonical units.
 
-    Missing, reshaped, ambiguous, or malformed fields degrade to ``None``
-    instead of raising.
+    Missing or unusable scalar fields return None. Each sport-specific
+    LTHR also carries its own reason when no threshold can be used.
     """
     if not isinstance(raw, dict):
         return {
             "ftp": None,
             "weight_kg": None,
             "lthr": None,
+            "lthr_by_sport": None,
             "threshold_pace_seconds_per_km": None,
             "swim_threshold_pace_seconds_per_100m": None,
         }
 
+    if not isinstance(raw.get("sportSettings"), list):
+        raw = {**raw, "sportSettings": []}
+    slots = _lthr_by_sport(raw["sportSettings"])
     cycling = _cycling_sport_settings(raw)
     running = _running_sport_settings(raw)
     swimming = _swimming_sport_settings(raw)
@@ -808,11 +858,10 @@ def normalize_athlete_profile(raw: Mapping[str, Any]) -> Dict[str, Any]:
     return {
         "ftp": _positive_number(cycling.get("ftp")),
         "weight_kg": _positive_number(raw.get("icu_weight")),
-        # Intervals.icu keeps a single lthr per athlete today (repeated across
-        # every sportSettings entry rather than varying per sport), so reading
-        # it from the cycling entry alongside ftp is equivalent to reading it
-        # from any other entry.
-        "lthr": _positive_number(cycling.get("lthr")),
+        # Preserve the bike-associated legacy scalar for existing TSS
+        # consumers. Sport-scoped prescription input lives in lthr_by_sport.
+        "lthr": _legacy_lthr(raw["sportSettings"], slots["bike"]),
+        "lthr_by_sport": slots,
         "threshold_pace_seconds_per_km": (
             _running_threshold_pace_seconds_per_km(
                 running.get("threshold_pace")
@@ -829,9 +878,9 @@ def normalize_athlete_profile(raw: Mapping[str, Any]) -> Dict[str, Any]:
 def sync_athlete_profile(database: Any) -> Dict[str, Any]:
     """Fetch and persist Intervals FTP/weight/LTHR/running threshold pace.
 
-    Never raises: a missing configuration or a failed request is reported back
+    A missing configuration or a failed request is reported back
     as ``{"synced": False, "reason": ...}`` so a caller can fold it into its
-    warnings instead of aborting on an optional signal it does not depend on.
+    warnings. Database errors propagate to the transaction owner.
     """
     client = get_client()
     if not client.is_configured():
