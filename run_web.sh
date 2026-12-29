@@ -149,7 +149,7 @@ trap cleanup EXIT INT TERM
 # environment. uvicorn alone isn't enough — api.main imports fastapi.
 if ! python -c "import fastapi" >/dev/null 2>&1; then
   echo "→ Installing backend web dependencies (requirements-web.txt)…"
-  pip install -r requirements-web.txt
+  python -m pip install -r requirements-web.txt
 fi
 
 echo "→ Starting FastAPI on :$API_PORT"

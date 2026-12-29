@@ -14,8 +14,8 @@ pin (a dependency required by another package) should fail CI.
 
 
 - [x] 2026-12-29 06:04Z Supervisor verified main f6a7ffe and isolated the checkout. Spec / Architecture Owner classified the work and inventoried paths.
-- [ ] Capture an unchanged pip resolution and demonstrate drift before enforcement.
-- [ ] Implement constraints, installation paths, update guide and CI.
+- [x] 2026-12-29 06:06Z Captured 105 packages, pip 25.0.1 on macOS arm64. Four RED cases at 3cfea46.
+- [x] 2026-12-29 06:11Z Implemented 106 pins, installation paths, drift checks and guide. Four focused cases green.
 - [ ] Validate clean installs, regressions, independent review and CI on the PR head.
 
 ## Surprises & Discoveries
@@ -25,6 +25,20 @@ pin (a dependency required by another package) should fail CI.
 **Verified by** docker-compose.yml and .github/workflows/ci.yml build that file
 without a Python override. setup_env.sh edits shell startup and probes providers.
 It is outside the installation path and must not run for this task.
+
+**Observed** pip check succeeded on the baseline but importing pyhrv failed in
+biosppy.signals.ecg. **Inferred** Missing metadata or a version conflict.
+**Verified by** biosppy 2.2.4 imports peakutils without listing it. Adding
+PeakUtils 1.3.5 in isolation exposed a TypeError in nolds 0.6.3 (nolds.datasets
+is not a package). Importing nolds alone reproduced it. With 0.6.2 instead,
+pkg_resources was missing under setuptools 84.2.1. With setuptools 81.0.0,
+pyhrv imported with a deprecation warning. The combined reports differ only
+in these three packages.
+
+**Observed** Changing a compatible pin and re-resolving initially passed.
+**Inferred** Input checksums alone cannot identify that edit.
+**Verified by** test_check_constraints[version] failed before binding the sorted
+version list to a digest and passed afterwards.
 
 ## Decision Log
 
@@ -110,6 +124,21 @@ Baseline command before adding constraints, in the disposable environment:
 ## Outcomes & Retrospective
 
 
-Inventory complete. Installation evidence pending.
+Use scripts/python_constraints.py with a fresh combined pip report as below.
+Only --write replaces constraints. In an update branch, change just the intended
+range or pin, inspect the diff, regenerate, then repeat the checks. The current
+combined graphs use the same pins. pip evaluates upstream markers for each
+profile. If graphs diverge, review platform-specific constraints before accepting
+a new resolution. A failed comparison must not be bypassed.
+
+    python -m pip install --dry-run --ignore-installed --report "$D/check.json" -r requirements-dev.txt -r requirements-web.txt
+    python scripts/python_constraints.py "$D/check.json"
+    python scripts/verify_python_installs.py
+
+CI repeats this on Ubuntu and compares two uncached API image builds. PR evidence
+tracks native comparisons and remaining gates by commit to avoid self-referential
+SHA updates.
 
 Initial revision records scope and acceptance before implementation.
+Revision 2 records import failures, the narrow compatibility adjustment and
+the extra version drift control found during self-review.

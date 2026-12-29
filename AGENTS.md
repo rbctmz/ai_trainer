@@ -46,12 +46,11 @@ AI Trainer uses FastAPI in `api/` and Next.js in `web/` as its product surface. 
 
 ## Development Commands
 ```bash
-source ai_trainer_env/bin/activate          # venv (Windows: Scripts\activate)
-pip install -r requirements.txt -r requirements-dev.txt   # base + tests
-pip install -r requirements-web.txt         # only for API/web runtime work
-./setup_env.sh                              # bootstrap fresh environment
-
-./run_web.sh        # FastAPI :8000 + Next.js :3000; auto-installs missing deps; override API_PORT=/WEB_PORT= if busy
+python3.11 -m venv ai_trainer_env           # fresh clone only
+source ai_trainer_env/bin/activate
+python -m pip install -r requirements-dev.txt -r requirements-web.txt
+python -m pip check                         # constraints-py311.txt via requirements.txt
+python scripts/verify_python_installs.py    # disposable pairs, see README #941
 python scripts/doctor_env.py check|repair --runtime|--dev    # dependency diagnostics
 ```
 

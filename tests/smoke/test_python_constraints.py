@@ -37,7 +37,9 @@ def test_check_constraints(tmp_path: Path, drift: str) -> None:
     elif drift == "extra":
         lock.write_text(original + "unused==3\n")
     else:
+        # A compatible manual pin edit also changes pip's next report.
         lock.write_text(original.replace("example==2", "example==1"))
+        report.write_text(report.read_text().replace('"version": "2"', '"version": "1"'))
     before = lock.read_text()
     result = run()
     assert result.returncode == 1

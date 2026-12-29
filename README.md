@@ -10,7 +10,7 @@
 
 ## 📋 Требования
 
-- Python 3.10+ (проект проверен на 3.11)
+- CPython 3.11 (macOS, Linux, включая Docker API)
 - `pip` и модуль `venv` для управления зависимостями
 - Node.js и `npm` для web-интерфейса
 - Хотя бы один источник данных: Intervals.icu рекомендуется для нового запуска,
@@ -23,27 +23,73 @@
 
 ### 1. Установка зависимостей
 
+В новом клоне создайте чистое окружение. Если каталог `ai_trainer_env`
+уже используется, выберите другой путь для проверки и не запускайте
+`run_web.sh` из рабочего клона. Скрипт автоматически активирует этот каталог.
+
 ```bash
-# Создание виртуального окружения
-python -m venv ai_trainer_env
-
-# Активация окружения
-source ai_trainer_env/bin/activate  # macOS/Linux
-# или
-ai_trainer_env\Scripts\activate     # Windows
-
-# Установка runtime-зависимостей
-pip install -r requirements.txt
-
-# Web/API слой
-pip install -r requirements-web.txt
-
-# Для разработки и тестов
-pip install -r requirements-dev.txt
-
-# One-time browser install for Playwright-based acceptance probes
+python3.11 -m venv ai_trainer_env
+source ai_trainer_env/bin/activate
+# Для разработки с web E2E
+python -m pip install -r requirements-dev.txt -r requirements-web.txt
+python -m pip check
+npm --prefix web ci
 python -m playwright install chromium
 ```
+
+Для отдельного контура замените команду установки Python одной из следующих.
+Node и Chromium нужны для соответствующих web-проверок.
+
+| Контур | Команда |
+| --- | --- |
+| Runtime | `python -m pip install -r requirements.txt` |
+| API / web, включая Docker | `python -m pip install -r requirements-web.txt` |
+| Разработка и contributor-safe | `python -m pip install -r requirements-dev.txt` |
+
+#### Фиксация и обновление версий Python (#941)
+
+Три файла `requirements*.txt` задают прямые требования и дополнительные
+компоненты. Dev и web включают базовый файл. Через его `-c` pip получает
+единственный набор точных версий `constraints-py311.txt`, включая транзитивные
+зависимости. pip устанавливает только зависимости выбранного контура и
+учитывает условия пакетов для текущей ОС. Сейчас для macOS arm64 и Linux x86_64
+не нужны разные версии одной библиотеки. Проверяем каждую платформу отдельно.
+Гарантия касается версий библиотек. Образы ОС, инструменты сборки, сам pip,
+содержимое колёс и Chromium могут отличаться.
+
+Чтобы проверить согласованность в чистом окружении из корня репозитория:
+
+```bash
+D=$(mktemp -d)
+python -m pip install --ignore-installed --dry-run --report "$D/resolution.json" \
+  -r requirements-dev.txt -r requirements-web.txt
+python scripts/python_constraints.py "$D/resolution.json"
+python scripts/verify_python_installs.py
+```
+
+Первая проверка сравнивает полный результат pip и контрольные суммы входных
+файлов и версий. Вторая создаёт восемь временных venv, запускает `pip check`,
+импортирует FastAPI, Uvicorn и pyHRV, сверяет установленные библиотеки с
+constraints и сравнивает имена и версии внутри каждой пары. Нужен доступ к индексу пакетов.
+
+Для импорта pyHRV нужен PeakUtils, который BioSPPy импортирует без объявления
+зависимости. На Python 3.11 `nolds 0.6.3` выдаёт ошибку при чтении
+`nolds.datasets`. Версия 0.6.2 использует устаревший `pkg_resources`
+из `setuptools 81.0.0`. Обновляйте эту пару вместе с проверкой импорта.
+
+Обновляйте зависимости в отдельной ветке с обоснованием каждой смены версии.
+
+1. Измените нужный диапазон или extra в требованиях. Для точечного обновления
+   замените только выбранную строку `имя==версия` в constraints. При конфликте
+   проверьте сообщение pip и согласуйте только необходимые связанные версии.
+2. Заново выполните команды от `D=$(mktemp -d)` до создания JSON включительно.
+   Проверьте разницу командой `python scripts/python_constraints.py "$D/resolution.json"`.
+   При ожидаемом расхождении выполните
+   `python scripts/python_constraints.py "$D/resolution.json" --write`.
+   Просмотрите `git diff`. Не используйте отчёт от другого дерева или профиля.
+3. Повторите весь блок проверки на macOS и Linux. Запустите Ruff, тесты,
+   контракты, web E2E и Docker CI. Включите входы и constraints в один PR.
+   Для отката восстановите их вместе и пересоздайте окружение.
 
 ### 2. Настройка окружения
 
@@ -463,7 +509,7 @@ ollama pull mistral
 
 ```bash
 python scripts/doctor_env.py check --runtime --workspace
-python -m pip install -r requirements.txt -r requirements-web.txt
+python -m pip install -r requirements-web.txt
 ./run_web.sh
 ```
 
@@ -475,7 +521,7 @@ python -m pip install -r requirements.txt -r requirements-web.txt
 - Причина: dev-зависимости установлены не полностью или пакет `pytest` в текущем `venv` повреждён.
 - Решение:
 ```bash
-pip install -r requirements-dev.txt
+python -m pip install -r requirements-dev.txt
 python scripts/doctor_env.py repair --dev
 python -m pytest tests/smoke -q
 ```
