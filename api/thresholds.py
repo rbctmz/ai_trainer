@@ -7,12 +7,50 @@ import sqlite3
 from typing import Any, Literal
 from uuid import uuid4
 
-from data.data_processor import resolve_threshold_contexts
+from data.data_processor import resolve_legacy_lthr, resolve_threshold_contexts
 from data.database import Database
-from data.threshold_override_store import ThresholdOverrideStore
+from data.threshold_override_store import DISCIPLINES, ThresholdOverrideStore
 from models.coach_decisions import NO_REVISIT_REQUIRED
 from services.agent_log import record_agent_decision
 from services.snapshot_runtime import backup_boundary
+
+
+def _contexts(resolved: dict[str, Any]) -> dict[str, Any]:
+    return {
+        name: {"value": resolved[f"{name}_value"], "source": resolved[f"{name}_source"]}
+        for name in ("tss", "planning")
+    }
+
+
+def _read_threshold(
+    db: Database,
+    conn: sqlite3.Connection,
+    profile: dict[str, Any] | None,
+    field: Literal["ftp", "lthr"],
+    sport: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Read one key and preview reset against the same imported snapshot."""
+    manual = db._get_manual_threshold_state(conn, field, sport)
+    resolved = resolve_threshold_contexts(
+        db, field, sport, profile=profile, manual_state=manual
+    )
+    auto = resolved if manual is None else resolve_threshold_contexts(
+        db, field, sport, profile=profile, manual_state=None
+    )
+    result = {
+        "manual_value": resolved["manual_value"],
+        "manual_at": resolved["manual_at"],
+        "profile_value": resolved["profile_value"],
+        "profile_synced_at": (profile or {}).get("synced_at"),
+        **_contexts(resolved),
+        "after_reset": _contexts(auto),
+    }
+    if field == "lthr":
+        result.update(
+            profile_status=resolved["profile_status"],
+            planning_usage="run_fallback" if sport == "run" else "not_used",
+        )
+    return resolved, result
 
 
 def read_thresholds(
@@ -21,34 +59,20 @@ def read_thresholds(
 ) -> tuple[dict[str, Any] | None, dict[str, Any], dict[str, Any]]:
     """Read the raw profile, drift inputs and API payload from one snapshot."""
     profile = db._get_athlete_profile(conn)
-    manual = db._get_manual_threshold_state(conn, "ftp", "bike")
-    ftp = resolve_threshold_contexts(db, "ftp", profile=profile, manual_state=manual)
-    auto = resolve_threshold_contexts(db, "ftp", profile=profile, manual_state=None)
-    lthr = resolve_threshold_contexts(db, "lthr", profile=profile, manual_state=None)
-
-    def pair(context):
-        return {
-            key: {"value": context[f"{key}_value"], "source": context[f"{key}_source"]}
-            for key in ("tss", "planning")
-        }
-
+    ftp, ftp_payload = _read_threshold(db, conn, profile, "ftp", "bike")
     return (
         profile,
         ftp,
         {
-            "ftp": {
-                "manual_value": ftp["manual_value"],
-                "manual_at": ftp["manual_at"],
-                "profile_value": ftp["profile_value"],
-                "profile_synced_at": (profile or {}).get("synced_at"),
-                **pair(ftp),
-                "after_reset": pair(auto),
-            },
-            # Actual load still uses the scalar. There is no single planning
-            # LTHR across sports. The profile supplies the per-sport evidence.
+            "ftp": ftp_payload,
+            # Compatibility for clients which cannot distinguish disciplines.
             "lthr": {
-                "tss": {"value": lthr["tss_value"], "source": lthr["tss_source"]},
+                "tss": resolve_legacy_lthr(profile),
                 "planning": {"value": None, "source": None},
+            },
+            "lthr_by_sport": {
+                sport: _read_threshold(db, conn, profile, "lthr", sport)[1]
+                for sport in DISCIPLINES
             },
         },
     )
