@@ -16,6 +16,24 @@
         {"state": "empty", "expect": 200, "threshold_fixture": "profile", "after_reset": {"tss": {"value": 245, "source": "profile"}, "planning": {"value": 245, "source": "profile"}}}
       ]
     },
+    "/api/settings/thresholds/lthr/{sport}": {
+      "interface": "EffectiveLthrThreshold",
+      "method": "PUT",
+      "scenarios": [
+        {"state": "empty", "expect": 200, "path_params": {"sport": "bike"}, "json": {"value": 155}},
+        {"state": "empty", "expect": 200, "path_params": {"sport": "run"}, "json": {"value": 185}, "sport_lthr": "valid"},
+        {"state": "empty", "expect": 200, "path_params": {"sport": "swim"}, "json": {"value": 145}, "sport_lthr": "gaps"}
+      ]
+    },
+    "/api/settings/thresholds/lthr/{sport}/reset": {
+      "interface": "EffectiveLthrThreshold",
+      "method": "POST",
+      "scenarios": [
+        {"state": "empty", "expect": 200, "path_params": {"sport": "bike"}, "sport_lthr": "valid"},
+        {"state": "empty", "expect": 200, "path_params": {"sport": "run"}, "sport_lthr": "valid"},
+        {"state": "empty", "expect": 200, "path_params": {"sport": "swim"}, "sport_lthr": "gaps"}
+      ]
+    },
     "/api/activities/{id}": {
       "interface": "ActivityDetailResponse",
       "scenarios": [
@@ -84,6 +102,7 @@
       "scenarios": [
         {"state": "empty", "expect": 200, "sport_lthr": "valid"},
         {"state": "empty", "expect": 200, "sport_lthr": "gaps"},
+        {"state": "empty", "expect": 200, "sport_lthr": "manual"},
         {"state": "empty", "expect": 200},
         {"state": "demo", "expect": 200},
         {"state": "empty", "expect": 200, "threshold_fixture": "env", "after_reset": {"tss": {"value": 220, "source": "env"}, "planning": {"value": null, "source": null}}},

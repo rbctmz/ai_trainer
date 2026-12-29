@@ -1,4 +1,4 @@
-"""Threshold responses and manual FTP commands for the selected database."""
+"""Threshold responses and manual FTP and LTHR commands for the selected database."""
 
 from __future__ import annotations
 
@@ -80,25 +80,26 @@ def read_thresholds(
 
 def _audit(
     db: Database,
-    action: str,
+    field: Literal["ftp", "lthr"],
+    sport: str,
+    action: Literal["set", "reset"],
     outcome: str,
     *,
     transaction: sqlite3.Connection | None = None,
 ) -> None:
-    # Never accept a threshold, request body or validation error as audit input.
+    # Never include the request body, raw path parameter or validation errors.
     token = str(uuid4())
-    reason = (
-        "Установка FTP для велосипеда"
-        if action == "set"
-        else "Сброс FTP для велосипеда"
-    )
+    sport = sport if sport in DISCIPLINES else "unknown"
+    names = {"bike": "велосипеда", "run": "бега", "swim": "плавания", "unknown": "неизвестной дисциплины"}
+    command = "Установка" if action == "set" else "Сброс"
+    label = "FTP" if field == "ftp" else "порога ЧСС"
     record_agent_decision(
         db,
         decision_type="Monitor",
-        reason=reason,
+        reason=f"{command} {label} для {names[sport]}",
         decision_event_id=f"settings_change:{token}",
         trigger="settings_change",
-        trigger_source=f"settings:thresholds:ftp:bike:{action}:{token}",
+        trigger_source=f"settings:thresholds:{field}:{sport}:{action}:{token}",
         scope="plan",
         outcome=outcome,
         revisit_reason=NO_REVISIT_REQUIRED,
@@ -106,22 +107,29 @@ def _audit(
     )
 
 
-def reject_ftp(db: Database, action: Literal["set", "reset"]) -> None:
-    _audit(db, action, "rejected")
+def reject_threshold(
+    db: Database,
+    field: Literal["ftp", "lthr"],
+    sport: str,
+    action: Literal["set", "reset"],
+) -> None:
+    _audit(db, field, sport, action, "rejected")
 
 
 @backup_boundary("user_command")
-def change_ftp(db: Database, *, value: int | None) -> dict[str, Any]:
-    """Only the explicit reset route passes None. Commit before backup runs."""
+def change_threshold(
+    db: Database, field: Literal["ftp", "lthr"], sport: str, *, value: int | None
+) -> dict[str, Any]:
+    """Only explicit reset routes pass None. Commit before backup runs."""
     with closing(db._connect()) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
         journal = ThresholdOverrideStore(conn)
         if value is None:
             action = "reset"
-            changed = journal.record_reset("ftp", "bike")
+            changed = journal.record_reset(field, sport)
         else:
             action = "set"
-            changed = journal.record_set("ftp", "bike", value)
-        _, _, thresholds = read_thresholds(db, conn)
-        _audit(db, action, "applied" if changed else "no_change", transaction=conn)
-        return thresholds["ftp"]
+            changed = journal.record_set(field, sport, value)
+        _, result = _read_threshold(db, conn, db._get_athlete_profile(conn), field, sport)
+        _audit(db, field, sport, action, "applied" if changed else "no_change", transaction=conn)
+        return result

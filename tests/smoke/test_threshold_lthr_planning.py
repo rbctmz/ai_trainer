@@ -165,3 +165,54 @@ def test_pace_stays_first_in_the_presence_of_manual_lthr(athlete):
     db.record_manual_threshold("lthr", "run", 185)
     runs = _runs(ps._capture_plan_build_inputs(db, _params(db)))
     assert all(r["target_provenance"]["kind"] == "threshold_pace" for r in runs)
+
+
+def test_http_edit_invalidates_preview_retries_replay_frozen_steps(athlete, monkeypatch):
+    from fastapi.testclient import TestClient
+    from api.deps import get_database
+    from api.main import app
+    from data.planning_build_preview_store import get_preview
+    from models.planning_build_readiness import assess_plan_build_readiness
+
+    db = athlete
+    monkeypatch.setitem(app.dependency_overrides, get_database, lambda: db)
+    client = TestClient(app)
+    url = "/api/settings/thresholds/lthr/run"
+    build = "/api/planning/build"
+
+    def prepare():
+        result = client.post(build, json=_params(db).as_dict())
+        assert result.status_code == 200
+        return {"preview_id": result.json()["confirmation"]["preview_id"], "confirm": True}
+
+    _import_profile(db, 175)
+    stale = prepare()
+    assert client.put(url, json={"value": 185}).status_code == 200
+    reply = client.post(build + "/confirm", json=stale)
+    assert reply.status_code == 409 and reply.json()["code"] == "preview_stale"
+    fresh = prepare()
+    row = get_preview(db, fresh["preview_id"], origin="planning_ui")
+    plan = json.loads(row["checkpoint_json"])["goal_plan_snapshot"]
+    response = json.loads(row["response_json"])
+    context = json.loads(row["dependency_context_json"])
+    context["parameters"] = json.loads(row["parameters_json"])
+    assert assess_plan_build_readiness(plan, response, context)["status"] == "ready"
+    run = next(_running_leaf_prescriptions(plan))
+    proof = run["target_provenance"]
+    assert proof["source"] == "manual.lthr.run" and proof["value"] == 185
+    proof["manual_event_id"] = False
+    report = assess_plan_build_readiness(plan, response, context)
+    assert any(b["code"] == "target_semantics_unverified" for b in report["blockers"])
+    # The tampering exercise affects a decoded copy only. An identical PUT
+    # must keep the original pending command confirmable.
+    assert client.put(url, json={"value": 185}).status_code == 200
+    applied = client.post(build + "/confirm", json=fresh)
+    assert applied.status_code == 200 and not applied.json()["confirmation"]["replayed"]
+    saved = protected_state(db)["checkpoints"]
+    pending = prepare()
+    assert client.post(url + "/reset").status_code == 200
+    stale_again = client.post(build + "/confirm", json=pending)
+    assert stale_again.status_code == 409 and stale_again.json()["code"] == "preview_stale"
+    replay = client.post(build + "/confirm", json=fresh)
+    assert replay.status_code == 200 and replay.json()["confirmation"]["replayed"]
+    assert protected_state(db)["checkpoints"] == saved
