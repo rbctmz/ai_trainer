@@ -7,6 +7,31 @@ on:
       - main
 
 jobs:
+  python-constraints:
+    name: Python 3.11 reproducibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            constraints-py311.txt
+            requirements*.txt
+      - name: Check inputs and complete dependency resolution
+        run: |
+          python -m pip install --ignore-installed --dry-run --report "$RUNNER_TEMP/resolution.json" -r requirements-dev.txt -r requirements-web.txt
+          python scripts/python_constraints.py "$RUNNER_TEMP/resolution.json"
+      - name: Compare independent clean installs
+        shell: bash
+        run: |
+          python scripts/verify_python_installs.py | tee "$RUNNER_TEMP/installs.txt"
+          grep 'matched ' "$RUNNER_TEMP/installs.txt" | while read -r pair; do
+            echo "::notice::$pair"
+          done
+
   contributor-safe-tests:
     name: Contributor-safe pytest
     runs-on: ubuntu-latest
@@ -21,14 +46,14 @@ jobs:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: |
+            constraints-py311.txt
             requirements.txt
             requirements-dev.txt
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
           python -m pip install -r requirements-dev.txt
+          python -m pip check
 
       - name: Set up Node 20
         uses: actions/setup-node@v5
@@ -73,7 +98,9 @@ jobs:
 
       # tests/conftest.py импортирует config.settings.Settings → нужен python-dotenv.
       - name: Install minimal test dependencies
-        run: python -m pip install pytest python-dotenv
+        run: |
+          python -m pip install -c constraints-py311.txt pytest python-dotenv
+          python -m pip check
 
       - name: Set up Node 20
         uses: actions/setup-node@v5
@@ -113,14 +140,15 @@ jobs:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: |
+            constraints-py311.txt
             requirements.txt
             requirements-web.txt
             requirements-dev.txt
 
       - name: Install Python dependencies
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt -r requirements-web.txt -r requirements-dev.txt
+          python -m pip install -r requirements-web.txt -r requirements-dev.txt
+          python -m pip check
 
       - name: Set up Node 20
         uses: actions/setup-node@v5
@@ -169,12 +197,18 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Build API image and verify SQLite survives API recreation
+        shell: bash
         env:
           COMPOSE_PROJECT_NAME: ai-trainer-eol-ci
         run: |
           printf '%s\n' BASIC_AUTH_USER=ci BASIC_AUTH_HASH=ci-placeholder AUTO_BACKUP_ENABLED=0 ACCEPTANCE_MODE=1 > .env
           trap 'docker compose down' EXIT
-          docker compose build api
+          for attempt in 1 2; do
+            docker compose build --no-cache api
+            docker compose run --rm --no-deps -T api python -m pip list --format=freeze --disable-pip-version-check | LC_ALL=C sort > "$RUNNER_TEMP/api-$attempt.txt"
+          done
+          diff -u "$RUNNER_TEMP/api-1.txt" "$RUNNER_TEMP/api-2.txt"
+          echo "::notice::Docker matched $(wc -l < "$RUNNER_TEMP/api-1.txt") packages, $(sha256sum "$RUNNER_TEMP/api-1.txt" | cut -d' ' -f1)"
           docker compose run --rm --no-deps api python -c \
             'from importlib.util import find_spec; assert find_spec("streamlit") is None; from data.database import Database; Database("/data/ai_trainer.db").set_user_setting("eol_ci_probe", "persisted")'
           docker compose up -d --wait --no-deps api

@@ -90,15 +90,16 @@ jobs:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: |
+            constraints-py311.txt
             requirements.txt
             requirements-dev.txt
 
       - name: Install trusted default-branch dependencies
         if: steps.executable-context.outputs.result == 'true'
         run: |
-          python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
           python -m pip install -r requirements-dev.txt
+          python -m pip check
 
       - name: Check out executable issue or PR branch
         if: steps.executable-context.outputs.result == 'true'
@@ -117,6 +118,7 @@ jobs:
         run: |
           python -m pip install -r requirements.txt
           python -m pip install -r requirements-dev.txt
+          python -m pip check
 
       # Issue #222 p.3: web-touching slices must be verifiable inside the run.
       - name: Set up Node for web verification

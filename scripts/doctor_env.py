@@ -199,7 +199,7 @@ def repair_runtime() -> list[str]:
         return ["Runtime environment already consistent"]
     return [
         "Reinstall runtime dependencies in the active environment with "
-        "python -m pip install -r requirements.txt -r requirements-web.txt"
+        "python -m pip install -r requirements-web.txt"
     ]
 
 
