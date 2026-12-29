@@ -14,9 +14,12 @@ pin (a dependency required by another package) should fail CI.
 
 
 - [x] 2026-12-29 06:04Z Supervisor verified main f6a7ffe and isolated the checkout. Spec / Architecture Owner classified the work and inventoried paths.
-- [x] 2026-12-29 06:06Z Captured 105 packages, pip 25.0.1 on macOS arm64. Four RED cases at 3cfea46.
+- [x] 2026-12-29 06:06Z Captured 105 packages, pip 25.0.1 on macOS arm64. Four RED cases at 75037cf after rebase.
 - [x] 2026-12-29 06:11Z Implemented 106 pins, installation paths, drift checks and guide. Four focused cases green.
-- [ ] Validate clean installs, regressions, independent review and CI on the PR head.
+- [x] 2026-12-29 06:15Z Independent read-only review and focused recheck closed one P2. Five drift tests passed.
+- [x] 2026-12-29 06:48Z macOS and Linux pairs matched (90 runtime, 103 dev, 94 web, 107 combined including pip). Docker CI matched 95 entries in each build.
+- [x] 2026-12-29 17:06Z Rebased #949 on 6fcb74e. All 50 previously failing planning cases passed unchanged.
+- [x] 2026-12-29 17:06Z Handed off final per-SHA regression and CI tracking to the evidence bundle in PR #949.
 
 ## Surprises & Discoveries
 
@@ -40,12 +43,20 @@ in these three packages.
 **Verified by** test_check_constraints[version] failed before binding the sorted
 version list to a digest and passed afterwards.
 
-**Observed** Independent review of 7160755 flagged loss of foreign pins on
+**Observed** Independent review of 289452b (original 7160755) flagged loss of foreign pins on
 refresh (P2). **Inferred** Rebuilding from only the native report may drop an
 inactive dependency. **Verified by** test_native_refresh_keeps_foreign_pins
 lost a Darwin pin with a Linux fixture before the fix. Both fixture reports
 now validate, including different versions for the same name. The installed
 set check selects only applicable pins. Fixtures are regression tests only.
+
+**Observed** On the original base, 50 planning tests failed in the local
+contributor suite. **Inferred** The fixture and activity history may read
+different clocks. **Verified by** All 50 also failed on unmodified f6a7ffe
+with the original packages. Aligning the synthetic clocks in a diagnostic
+control passed 50/50. Upstream #948 then landed the fixture correction in
+main. After rebase, the same 50 passed without the diagnostic control.
+No planning or fixture changes belong to this diff.
 
 ## Decision Log
 
@@ -135,8 +146,9 @@ Use scripts/python_constraints.py with a fresh combined pip report as below.
 Only --write replaces constraints. In an update branch, change just the intended
 range or pin, inspect the diff, regenerate, then repeat the checks. The current
 combined graphs use the same pins. pip evaluates upstream markers for each
-profile. If graphs diverge, review platform-specific constraints before accepting
-a new resolution. A failed comparison must not be bypassed.
+profile. Use a sys_platform equality marker for any Darwin-only or Linux-only
+pin as shown in README.md. Check both native resolutions before accepting
+a graph change. A failed comparison must not be bypassed.
 
     python -m pip install --dry-run --ignore-installed --report "$D/check.json" -r requirements-dev.txt -r requirements-web.txt
     python scripts/python_constraints.py "$D/check.json"
@@ -149,3 +161,9 @@ SHA updates.
 Initial revision records scope and acceptance before implementation.
 Revision 2 records import failures, the narrow compatibility adjustment and
 the extra version drift control found during self-review.
+
+Revision 3 records the initial validation and the reason for updating the
+base. The three original patches compare equal under git range-diff, with
+the platform fix at 2fbd361 (original f6fb8c9). See the description of
+https://github.com/rbctmz/ai_trainer/pull/949 for the final SHA, CI results
+and remaining owner decisions.
