@@ -1,0 +1,60 @@
+{
+  "cases": {
+    "event_goal:existing": {
+      "checkpoint": "ba9cd21df3699bff46353d0dd98730f7a211c772cd93f93113a6014c5275183f",
+      "daily_plan": "5bf611d49adf6c7ad7951bfb914a5cbb230250e0c73098e3f5099385e644143f",
+      "events": "095a09fbffc93d5b1920c9038955488dc4c23989ed3de6c1951a53d4ac77c5bc",
+      "forecast": "68930cc5741a89c4a1dd4abb637fdadc677ff6d5193fb95f135b064d07474a78",
+      "response": "5f54c50a9bb8a5a2a2a40704962ee912e98bebd1da5d79e11f9a226967824d8b",
+      "science_audit": "c016f8afcc22a7b35e0506272eebd84f869ab2aef4a9339fafab538ebd10d5a8",
+      "session_templates": "fa4521314ab563a046878de7af1e604036b9bcc13b31c69216a05d921859feb0"
+    },
+    "event_goal:first": {
+      "checkpoint": "9202d114fbf3ee0f80da5c909caba4d841626473ed99483f74fe21336005a646",
+      "daily_plan": "5bf611d49adf6c7ad7951bfb914a5cbb230250e0c73098e3f5099385e644143f",
+      "events": "095a09fbffc93d5b1920c9038955488dc4c23989ed3de6c1951a53d4ac77c5bc",
+      "forecast": "68930cc5741a89c4a1dd4abb637fdadc677ff6d5193fb95f135b064d07474a78",
+      "response": "38928785ce21d973f0531f38db4ee07286841d9e5ab130d6148b908230e598a6",
+      "science_audit": "c016f8afcc22a7b35e0506272eebd84f869ab2aef4a9339fafab538ebd10d5a8",
+      "session_templates": "d2fd8c07d85e8ed761cac72a20ed6b57036642bd8526a4847bf4eef2b5875d37"
+    },
+    "manual:existing": {
+      "checkpoint": "a4a74f5b982b25247b3b3a009812b03c685820242a59cfa810c83866226b5239",
+      "daily_plan": "40e79d3a8f43256807ebc794713b42e76c85b92baa87ee30c3b22af0bd8f84cb",
+      "events": "095a09fbffc93d5b1920c9038955488dc4c23989ed3de6c1951a53d4ac77c5bc",
+      "forecast": "6a529318ff55e3abf51f2342fa10d44e9f364549db754a03b5604b2d5a6f8139",
+      "response": "26fa5c2bafc513522da53af26f56b727a26f8aa4e68174bb93cf783950c3d033",
+      "science_audit": "201b764b345406b5e020b51f42eeb918a8560be6df02d7f255f281f2696da012",
+      "session_templates": "67b793cb304bec119167c2112cf302199f404e4558d2ae62bd8a378b845c9ef2"
+    },
+    "manual:first": {
+      "checkpoint": "892e06dcff4cc1163b8781f24cec346c68628554dc59302f00acdb37dad1212d",
+      "daily_plan": "40e79d3a8f43256807ebc794713b42e76c85b92baa87ee30c3b22af0bd8f84cb",
+      "events": "095a09fbffc93d5b1920c9038955488dc4c23989ed3de6c1951a53d4ac77c5bc",
+      "forecast": "6a529318ff55e3abf51f2342fa10d44e9f364549db754a03b5604b2d5a6f8139",
+      "response": "405dd90418baa7fc59eda5cd10b2fbeee2ad356c02a82a3f05ca0bc7e82dc841",
+      "science_audit": "201b764b345406b5e020b51f42eeb918a8560be6df02d7f255f281f2696da012",
+      "session_templates": "a16eea92fcdbc8da3ccac265aa203a78b12d74ce7174aa719230c045da073145"
+    },
+    "training_goal:existing": {
+      "checkpoint": "403aee6319dfa7b89742f27e342f8b12376f1ea92cb2e369b759afaa34bf8a92",
+      "daily_plan": "5d7d58f0c9a758021b8d3cb3ac623f9903bd5da31eaecf2791b7ce0c5a240065",
+      "events": "095a09fbffc93d5b1920c9038955488dc4c23989ed3de6c1951a53d4ac77c5bc",
+      "forecast": "2a2055355ef840c3be6f4fa114e81060fd4a5e8dc830bf269183fa43064a8a90",
+      "response": "1d25b1e7fd1d8c591ec267fe374442284207b70317af67ac479c9282617cbbd2",
+      "science_audit": "505cf00a493a922f0ebf734abdb03f37aea60b367e3ee6f53d7950417044a69f",
+      "session_templates": "10c1a21222223edaeaecf527fbfbe41981d7666e3a1fb3338acc103a96e787c3"
+    },
+    "training_goal:first": {
+      "checkpoint": "6046959618b0efe73b73d75ede9d87131d23a3680ea5722a1c734d469124f337",
+      "daily_plan": "5d7d58f0c9a758021b8d3cb3ac623f9903bd5da31eaecf2791b7ce0c5a240065",
+      "events": "095a09fbffc93d5b1920c9038955488dc4c23989ed3de6c1951a53d4ac77c5bc",
+      "forecast": "2a2055355ef840c3be6f4fa114e81060fd4a5e8dc830bf269183fa43064a8a90",
+      "response": "bc65f09fb3646bb471d32486264e189ff06f479cfb65671e6000ca7b480a43d5",
+      "science_audit": "505cf00a493a922f0ebf734abdb03f37aea60b367e3ee6f53d7950417044a69f",
+      "session_templates": "10c1a21222223edaeaecf527fbfbe41981d7666e3a1fb3338acc103a96e787c3"
+    }
+  },
+  "description": "#735 sport_lthr_v1. Only the readiness binding in the checkpoint and response changes for these six pace-first plans. Session identities, steps, daily load, events, forecast and science match entry-capture-v1.",
+  "prior_fixture": "planning_build_entry_capture_v1_baseline.json"
+}

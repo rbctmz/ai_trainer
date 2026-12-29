@@ -161,3 +161,44 @@ def test_unusable_sport_provenance_is_not_a_heart_rate_target():
         proof = _resolve_provenance(run, zones)
         assert proof["kind"] == "relative_rpe"
         assert proof["lthr_status"] == "invalid"
+
+
+def test_only_changed_run_targets_replace_session_identity():
+    from datetime import datetime
+    from models.session_identity import ensure_session_identities
+    from models.workout_catalog import materialize_session_template
+
+    def build(run, previous=None):
+        slots = {"bike": _entry(155), "run": _entry(run)}
+        dates = [datetime(2026, 10, 19), datetime(2026, 10, 20)]
+        daily, templates = [], []
+        for day, sport in zip(dates, ("bike", "run")):
+            prescription = materialize_session_template(
+                phase="Base",
+                sport=sport,
+                session_role="easy",
+                target_tss=50,
+                estimated_duration_minutes=60,
+                goal_type="triathlon",
+                zone_snapshot={"ftp": 250, "lthr_by_sport": slots},
+            )
+            assert prescription["materialization_status"] == "materialized"
+            assert prescription["target_provenance"]["kind"] == (
+                "ftp" if sport == "bike" else "lthr"
+            )
+            tss = prescription["parameter_snapshot"]["target_tss"]
+            daily.append((day, tss, {sport: tss}))
+            templates.append({**prescription, "sport": sport})
+        return ensure_session_identities(
+            {"daily_plan": daily, "session_templates": templates}, previous_goal_plan=previous
+        )
+
+    prior = build(175)
+    changed = build(185, prior)
+    before_bike, before_run = prior["session_templates"]
+    after_bike, after_run = changed["session_templates"]
+    assert before_bike == after_bike
+    assert before_run["session_id"] != after_run["session_id"]
+    assert after_run["replaces_session_id"] == before_run["session_id"]
+    assert before_run["prescription_fingerprint"] != after_run["prescription_fingerprint"]
+    assert after_run["target_provenance"]["value"] == 185

@@ -123,6 +123,7 @@ def test_sync_and_confirm_preserve_history_and_reject_stale_run(scenario, tmp_pa
         assert proof["value"] == 175
         assert proof["sport"] == "run"
         assert proof["source"] == "athlete_profile.lthr_by_sport.run"
+        assert proof["policy_version"] == "sport_lthr_v1"
         assert proof["profile_source"] == "intervals_icu"
         assert proof["observed_at"] == "2026-10-16 12:01:00"
     response = client.post(CONFIRM, json=a)

@@ -8,12 +8,12 @@ import json
 import math
 from typing import Any, Mapping, Sequence
 
-from models.sport_lthr import matches_lthr_target, sport_lthr
+from models.sport_lthr import SPORT_LTHR_RULE_VERSION, matches_lthr_target, sport_lthr
 
 
 CATALOG_VERSION = "workout_catalog_v4"
 SELECTOR_RULE_VERSION = "workout_selector_v2"
-MATERIALIZER_RULE_VERSION = "workout_materializer_v9"
+MATERIALIZER_RULE_VERSION = "workout_materializer_v8"
 PRESCRIPTION_NP_TSS_RULE_VERSION = "prescription_np_tss_v1"
 STRUCTURE_RULE_VERSION = "workout_structure_v2"
 
@@ -849,6 +849,7 @@ def _resolve_provenance(
             if sport_entry is not None:
                 result.update(
                     sport=definition.sport,
+                    policy_version=SPORT_LTHR_RULE_VERSION,
                     source=f"athlete_profile.lthr_by_sport.{definition.sport}",
                     profile_source=sport_entry["source"],
                     observed_at=sport_entry["observed_at"],

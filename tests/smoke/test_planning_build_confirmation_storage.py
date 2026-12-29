@@ -7,7 +7,11 @@ new hashes. The pre-extraction v3, catalog-v4 and readiness-v1 fixtures remain u
 separate readiness-v2 oracle after reproducing all six old M3 cases before integration.
 M4b uses entry-capture-v1 after six paired whole-payload probes proved that the
 added frozen rule-version changes only candidate_fingerprint; prescriptions,
-load, forecast and science hashes are unchanged. Historical fixtures are retained. DB row creation time and assigned response plan ID are excluded;
+load, forecast and science hashes are unchanged. #735 separately binds the
+sport-specific LTHR policy. All six pre-policy plans still use pace. Paired
+comparisons found only the readiness candidate fingerprint changed. Keep
+the previous oracle as an independent guard on everything else.
+DB row creation time and assigned response plan ID are excluded;
 plan_revision, prescriptions and all provenance inside checkpoint_data are not.
 """
 from __future__ import annotations
@@ -30,7 +34,7 @@ from tests.smoke._planning_build_confirmation import (
 )
 
 PRIOR_BASELINE = Path(__file__).resolve().parents[1] / "fixtures/planning_build_entry_capture_v1_baseline.json"
-BASELINE = PRIOR_BASELINE
+BASELINE = PRIOR_BASELINE.with_name("planning_build_sport_lthr_v1_baseline.json")
 
 
 @pytest.fixture(autouse=True)

@@ -6,6 +6,9 @@ import math
 from datetime import datetime
 from typing import Any, Mapping
 
+# Bound to preview freshness independently of unrelated session identities.
+SPORT_LTHR_RULE_VERSION = "sport_lthr_v1"
+
 
 def valid_lthr_bpm(value: object) -> bool:
     """Return whether value is a finite JSON number in the supported range."""
