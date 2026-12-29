@@ -4,9 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { fetcher, postJSON, putJSON } from "@/lib/api";
 import { thresholdSourceLabel } from "@/lib/thresholdLabels";
-import type { AthleteProfileResponse, EffectiveLthrThreshold, ThresholdValue } from "@/lib/types";
+import type { AthleteProfileResponse, EffectiveLthrThreshold, LthrSport, SetLthrThresholdRequest, ThresholdValue } from "@/lib/types";
 
-type Sport = "bike" | "run" | "swim";
+type Sport = LthrSport;
 const sports: [Sport, string][] = [["bike", "Велосипед"], ["run", "Бег"], ["swim", "Плавание"]];
 const display = (v: ThresholdValue) => v.value == null ? "Нет значения" : `${v.value} уд/мин · ${thresholdSourceLabel(v.source)}`;
 const statusLabel = { valid: "Из профиля", missing: "Нет данных", invalid: "Некорректное значение", ambiguous: "Неоднозначное значение", legacy: "Дисциплина не указана" };
@@ -21,13 +21,26 @@ function SportEditor({ sport, label, value, update, busy, acquire, release }: { 
   const already = valid && value.manual_value === Number(draft);
   async function change(reset: boolean) {
     if (lock.current || (!reset && (!valid || already)) || !acquire()) return;
-    lock.current = true; setPending(reset ? "reset" : "save"); setMessage(""); setFailed(false);
+    lock.current = true;
+    setPending(reset ? "reset" : "save");
+    setMessage("");
+    setFailed(false);
     try {
-      const path = `/api/settings/thresholds/lthr/${sport}`;
-      const next = reset ? await postJSON<EffectiveLthrThreshold>(`${path}/reset`, undefined) : await putJSON<EffectiveLthrThreshold>(path, { value: Number(draft) });
-      await update(next); setDraft(""); setMessage(reset ? "Автоматический выбор восстановлен." : "Порог сохранён.");
-    } catch { setFailed(true); setMessage("Не удалось сохранить изменение. Попробуйте ещё раз."); }
-    finally { lock.current = false; setPending(null); release(); }
+      const payload: SetLthrThresholdRequest = { value: Number(draft) };
+      const next = reset
+        ? await postJSON<EffectiveLthrThreshold>(`/api/settings/thresholds/lthr/${sport}/reset`, undefined)
+        : await putJSON<EffectiveLthrThreshold>(`/api/settings/thresholds/lthr/${sport}`, payload);
+      await update(next);
+      setDraft("");
+      setMessage(reset ? "Автоматический выбор восстановлен." : "Порог сохранён.");
+    } catch {
+      setFailed(true);
+      setMessage("Не удалось сохранить изменение. Попробуйте ещё раз.");
+    } finally {
+      lock.current = false;
+      setPending(null);
+      release();
+    }
   }
   const id = `lthr-${sport}`;
   return <fieldset className="min-w-0 rounded-xl border border-surface-border p-3">
@@ -44,7 +57,7 @@ function SportEditor({ sport, label, value, update, busy, acquire, release }: { 
     <div id={`${id}-preview`} aria-live="polite" className="mt-2 text-sm text-ink">
       {draft && !valid && "Введите целое число от 1 до 250."}
       {already && "Это значение уже установлено вручную."}
-      {valid && !already && <p className="rounded-lg border-l-4 border-tone-warning bg-tone-warning/10 px-3 py-2">Было: {display(value.tss)}. Станет: {draft} уд/мин вручную для локальной нагрузки и доступных новых планов.</p>}
+      {valid && !already && <p className="rounded-lg border-l-4 border-tone-warning bg-tone-warning/10 px-3 py-2">Было: {display(value.tss)}. Станет: {draft} уд/мин вручную. Локальная нагрузка по среднему пульсу учитывает порог с момента установки. {value.planning_usage === "run_fallback" && "Новые беговые планы используют его при отсутствии порогового темпа. "}История и готовые планы не изменятся.</p>}
     </div>
     <button type="button" disabled={!valid || already || busy} onClick={() => change(false)} className="mt-2 min-h-11 rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-foreground disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">{pending === "save" ? "Сохраняем…" : "Сохранить LTHR"}</button>
     {value.manual_value != null && <div className="mt-3 border-t border-surface-border pt-3 text-sm text-ink-soft"><p className="font-semibold text-ink">После сброса</p><p>Нагрузка: {display(value.after_reset.tss)}</p><p>Для планов: {display(value.after_reset.planning)}</p><button type="button" disabled={busy} onClick={() => change(true)} className="mt-2 min-h-11 rounded-lg border border-surface-border px-3 font-semibold text-ink disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">{pending === "reset" ? "Возвращаем…" : "Вернуть автоматический выбор"}</button></div>}
@@ -61,8 +74,16 @@ export function LthrSettings() {
   }, [hasValues]);
   const lock = useRef(false);
   const [busy, setBusy] = useState(false);
-  function acquire() { if (lock.current) return false; lock.current = true; setBusy(true); return true; }
-  function release() { lock.current = false; setBusy(false); }
+  function acquire() {
+    if (lock.current) return false;
+    lock.current = true;
+    setBusy(true);
+    return true;
+  }
+  function release() {
+    lock.current = false;
+    setBusy(false);
+  }
   async function update(sport: Sport, value: EffectiveLthrThreshold) {
     await mutate(current => current?.effective_thresholds?.lthr_by_sport ? { ...current, effective_thresholds: { ...current.effective_thresholds, lthr_by_sport: { ...current.effective_thresholds.lthr_by_sport, [sport]: value } } } : current, { revalidate: false });
     void mutate();
@@ -72,6 +93,13 @@ export function LthrSettings() {
     <p className="mt-1 text-sm text-ink-soft">Изменение действует здесь. В Intervals.icu цели по пульсу рассчитываются от порога в самом сервисе.</p>
     {isLoading && !data && <p role="status" className="mt-3 text-sm text-ink-soft">Загружаем пороги ЧСС…</p>}
     {error && <p role="alert" className="mt-3 text-sm text-ink">Не удалось загрузить пороги. <button type="button" className="underline" onClick={() => void mutate()}>Повторить</button></p>}
-    {values && <div className="mt-3 grid gap-3 lg:grid-cols-3">{sports.map(([sport, label]) => values[sport] && <SportEditor key={sport} sport={sport} label={label} value={values[sport]} update={v => update(sport, v)} busy={busy} acquire={acquire} release={release} />)}</div>}
+    {values && (
+      <div className="mt-3 grid gap-3 lg:grid-cols-3">
+        {sports.map(([sport, label]) => values[sport] && (
+          <SportEditor key={sport} sport={sport} label={label} value={values[sport]}
+            update={v => update(sport, v)} busy={busy} acquire={acquire} release={release} />
+        ))}
+      </div>
+    )}
   </section>;
 }
