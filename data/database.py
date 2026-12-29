@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import math
 import re
 import sqlite3
 from typing import Any, Callable, Mapping
@@ -14,6 +15,8 @@ from data.athlete_profile_store import (
     ensure_athlete_profile_columns,
 )
 from data.threshold_override_store import (
+    DISCIPLINES,
+    ManualThresholdTimeline,
     ThresholdOverrideStore,
     create_manual_threshold_events_table,
 )
@@ -1058,11 +1061,13 @@ class Database:
         """
         from data.data_processor import (
             ActivityProcessor,
-            parse_utc_instant,
+            resolve_activity_lthr,
             resolve_activity_proven_instant,
             resolve_auto_threshold,
             resolve_ftp_for_activity,
         )
+
+        from utils.product_semantics import normalize_sport_key
 
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
@@ -1085,26 +1090,16 @@ class Database:
         # would backfill today's manual FTP into historical rows on reopen.
         profile_snapshot = profile_store.get() or {}
         ftp = resolve_auto_threshold(self, "ftp", profile=profile_snapshot)["value"]
-        lthr = profile_snapshot.get("lthr") or Settings.USER_LTHR
         swim_css = profile_snapshot.get("swim_threshold_pace_seconds_per_100m")
 
-        # #887: fetch the manual journal once for the whole repair pass
-        # (per-row facade reads would open a connection per activity).
-        manual_events = []
-        for event in ThresholdOverrideStore(conn).history("ftp", "bike"):
-            effective = parse_utc_instant(event["effective_at"])
-            if effective is not None and effective == effective:
-                manual_events.append((effective, event))
-
-        def manual_at(instant):
-            active = None
-            for effective, event in manual_events:
-                if effective > instant:
-                    continue
-                active = (
-                    float(event["value"]) if event["action"] == "set" else None
-                )
-            return active
+        # Parse each history once. Opening the database must not open another
+        # connection per activity or substitute today's override for an older one.
+        journal = ThresholdOverrideStore(conn)
+        ftp_manual = ManualThresholdTimeline(journal.history("ftp", "bike"))
+        lthr_timelines = {
+            sport: ManualThresholdTimeline(journal.history("lthr", sport))
+            for sport in DISCIPLINES
+        }
 
         # #887 R2 остаток: pairs written by pre-provenance code may carry
         # ftp_verified=1 from an invented midnight. Re-derive the flag (and
@@ -1113,11 +1108,11 @@ class Database:
         existing_pairs = {}
         try:
             for pair_row in conn.execute(
-                "SELECT activity_id, ftp_on_date, ftp_verified "
+                "SELECT activity_id, ftp_on_date, ftp_verified, lthr "
                 "FROM bike_hr_quality_pairs"
             ):
                 if pair_row[0] is not None:
-                    existing_pairs[str(pair_row[0])] = (pair_row[1], pair_row[2])
+                    existing_pairs[str(pair_row[0])] = (pair_row[1], pair_row[2], pair_row[3])
         except sqlite3.OperationalError:
             existing_pairs = {}
 
@@ -1128,9 +1123,7 @@ class Database:
                 activity.get("started_at_utc"),
                 activity.get("started_at_proven"),
             )
-            manual_value = (
-                manual_at(proven_instant) if proven_instant is not None else None
-            )
+            manual_value = ftp_manual.value_at(proven_instant)
             dated_ftp = None
             dated_verified = False
             if manual_value is not None:
@@ -1150,12 +1143,28 @@ class Database:
                         activity_started_at_utc=proven_instant,
                     )
                     row_ftp = dated_ftp or ftp
+            sport = normalize_sport_key(activity.get("sport"))
+            row_lthr = resolve_activity_lthr(
+                self, sport, profile=profile_snapshot, proven_instant=proven_instant,
+                timeline=lthr_timelines[sport],
+            ) if sport in lthr_timelines else None
             resolved = ActivityProcessor.resolve_tss(
                 activity,
                 ftp=row_ftp,
-                lthr=lthr,
+                lthr=row_lthr["value"] if row_lthr else None,
                 swim_threshold_pace_seconds_per_100m=swim_css,
             )
+            # We have no dated import history for LTHR. A newer profile or a
+            # change from scalar to sport-specific auto values must not revalue
+            # an already computed HR load. Missing TSS and better methods (power,
+            # zones or CSS) still take the normal repair path.
+            saved = activity.get("tss")
+            if (
+                row_lthr and row_lthr["source"] != "manual"
+                and resolved["tss_method"] == activity.get("tss_method") == f"hr_tss_{sport}"
+                and isinstance(saved, (int, float)) and math.isfinite(saved) and saved > 0
+            ):
+                resolved["tss"] = saved
             # Pair provenance maintenance (independent of the TSS update
             # below): only existing pairs, only when the derivation moved.
             activity_id = activity.get("activity_id")
@@ -1166,22 +1175,29 @@ class Database:
                 else:
                     expected_ftp = dated_ftp
                     expected_verified = 1 if dated_verified else 0
-                stored_ftp, stored_verified = existing_pairs[pair_key]
+                stored_ftp, stored_verified, stored_lthr = existing_pairs[pair_key]
+                expected_lthr = stored_lthr
+                if sport == "bike" and row_lthr and (
+                    row_lthr["source"] == "manual" or stored_lthr is None
+                ):
+                    expected_lthr = row_lthr["value"]
                 if not (
                     self._numeric_equal(stored_ftp, expected_ftp)
                     and int(stored_verified or 0) == expected_verified
+                    and stored_lthr == expected_lthr
                 ):
                     cursor.execute(
                         "UPDATE bike_hr_quality_pairs "
-                        "SET ftp_on_date = ?, ftp_verified = ? "
+                        "SET ftp_on_date = ?, ftp_verified = ?, lthr = ? "
                         "WHERE activity_id = ?",
                         (
                             self.clean_value(expected_ftp),
                             expected_verified,
+                            self.clean_value(expected_lthr),
                             pair_key,
                         ),
                     )
-                    existing_pairs[pair_key] = (expected_ftp, expected_verified)
+                    existing_pairs[pair_key] = (expected_ftp, expected_verified, expected_lthr)
             needs_update = (
                 not self._numeric_equal(activity.get('tss'), resolved['tss'])
                 or activity.get('tss_method') != resolved['tss_method']

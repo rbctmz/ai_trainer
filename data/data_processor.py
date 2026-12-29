@@ -5,6 +5,7 @@ import logging
 from typing import Optional
 
 from config.settings import Settings
+from data.threshold_override_store import ManualThresholdTimeline
 from models.sport_lthr import valid_lthr_bpm, sport_lthr
 from utils.product_semantics import normalize_sport_key
 
@@ -114,10 +115,6 @@ def resolve_threshold_contexts(
         tss_value, tss_source = env_value, env_source
         planning_value, planning_source = None, None
 
-    if field == "lthr":
-        if manual_value is None and profile_value is None:
-            planning_value, planning_source = None, None
-
     return {
         "manual_value": manual_value,
         "manual_at": manual_at,
@@ -214,81 +211,30 @@ def resolve_auto_threshold(database, field, discipline="bike", *, profile=_PROFI
     whose start proves no manual value was in force (#887 D7): today's
     manual value must never backfill into those rows.
     """
-    _validate_threshold_key(field, discipline)
-    snapshot = (
-        database.get_athlete_profile() if profile is _PROFILE_UNSET else profile
-    ) or {}
-    if field == "lthr":
-        resolved = resolve_threshold_contexts(
-            database, field, discipline, profile=snapshot, manual_state=None
-        )
-        return {"value": resolved["tss_value"], "source": resolved["tss_source"]}
-
-    from config.settings import Settings as _Settings
-
-    profile_value = snapshot.get(field) or None
-    if profile_value is not None:
-        return {"value": profile_value, "source": "profile"}
-    if field == "ftp":
-        env_value, env_explicit = _Settings.USER_FTP, _Settings.USER_FTP_EXPLICIT
-    else:
-        env_value, env_explicit = _Settings.USER_LTHR, _Settings.USER_LTHR_EXPLICIT
-    return {
-        "value": env_value,
-        "source": "env" if env_explicit else "builtin_default",
-    }
-
-
-def manual_threshold_value_from_history(events, instant):
-    """Return the active value from an already loaded ordered event history."""
-    at = parse_utc_instant(instant)
-    if at is None or at != at:
-        return None
-    active = None
-    for event in events:
-        effective = parse_utc_instant(event.get("effective_at"))
-        if effective is None or effective != effective or effective > at:
-            continue
-        active = float(event["value"]) if event.get("action") == "set" else None
-    return active
+    resolved = resolve_threshold_contexts(
+        database, field, discipline, profile=profile, manual_state=None
+    )
+    return {"value": resolved["tss_value"], "source": resolved["tss_source"]}
 
 
 def resolve_activity_lthr(
     database,
-    sport,
+    sport: str,
     *,
-    profile=_PROFILE_UNSET,
-    started_at_utc=None,
-    started_at_proven=None,
-    manual_history=None,
-):
-    """Resolve one activity's LTHR, applying only a proven manual-at-start.
-
-    ``manual_history`` can be preloaded for a whole batch/repair pass. If it is
-    omitted, the database facade performs one lookup for this activity.
-    """
+    profile: dict,
+    proven_instant: Optional[datetime],
+    timeline: Optional[ManualThresholdTimeline] = None,
+) -> dict:
+    """Apply the manual LTHR in force at a proven start, else the sport's automatic base."""
     _validate_threshold_key("lthr", sport)
-    snapshot = (
-        database.get_athlete_profile() if profile is _PROFILE_UNSET else profile
-    ) or {}
-    instant = resolve_activity_proven_instant(started_at_utc, started_at_proven)
-    manual_value = None
-    if instant is not None:
-        if manual_history is None:
-            manual_value = _manual_at(database, "lthr", sport, instant)
-        else:
-            manual_value = manual_threshold_value_from_history(manual_history, instant)
-    automatic = resolve_threshold_contexts(
-        database, "lthr", sport, profile=snapshot, manual_state=None
-    )
-    return {
-        "value": manual_value if manual_value is not None else automatic["tss_value"],
-        "source": "manual" if manual_value is not None else automatic["tss_source"],
-        "manual_value": manual_value,
-        "manual_at": instant.isoformat() if manual_value is not None else None,
-        "profile_value": automatic["profile_value"],
-        "profile_status": automatic["profile_status"],
-    }
+    if proven_instant is not None:
+        manual = (
+            timeline.value_at(proven_instant) if timeline is not None
+            else _manual_at(database, "lthr", sport, proven_instant)
+        )
+        if manual is not None:
+            return {"value": manual, "source": "manual"}
+    return resolve_auto_threshold(database, "lthr", sport, profile=profile)
 
 
 def resolve_athlete_ftp_lthr(database):

@@ -1,7 +1,7 @@
 """SQLite persistence for the manual threshold journal (#887, M1).
 
-Append-only set/reset events for athlete-set FTP (and, reserved for the
-post-#735 release, per-discipline LTHR). The journal lives apart from the
+Append-only set/reset events for athlete-set FTP and per-discipline LTHR.
+The journal lives apart from the
 imported ``athlete_profile`` snapshot so a manual FTP edit never rewrites the
 provenance of the other profile fields. Current state is derived from the
 last event per ``(field, discipline)`` key ordered by ``(effective_at, id)``;
@@ -9,11 +9,10 @@ reset is an event too, never a delete (ADR-0006 pattern).
 """
 from __future__ import annotations
 
+from bisect import bisect_right
 import sqlite3
 from typing import Any, Optional
 
-# field -> (unit, disciplines). LTHR keys are reserved by the schema; the
-# release-1 resolver ignores manual LTHR events (legacy scalar behavior).
 FIELD_UNITS = {"ftp": "W", "lthr": "bpm"}
 DISCIPLINES = ("bike", "run", "swim")
 # Manual input ranges are strict schema-level guards (D10): a tiny positive
@@ -59,6 +58,35 @@ def _validate_value(field: str, value: Any) -> float:
     return float(value)
 
 
+class ManualThresholdTimeline:
+    """One ordered journal snapshot for a batch or a database repair pass."""
+
+    def __init__(self, events: list[dict[str, Any]]) -> None:
+        from data.data_processor import parse_utc_instant
+
+        # The store orders equal timestamps by event id. A stable sort also
+        # handles older timestamp strings with explicit UTC offsets.
+        changes = []
+        for event in events:
+            at = parse_utc_instant(event["effective_at"])
+            if at is not None and at == at:
+                value = float(event["value"]) if event["action"] == "set" else None
+                changes.append((at, value))
+        changes.sort(key=lambda pair: pair[0])
+        self._times = [at for at, _ in changes]
+        self._values = [value for _, value in changes]
+
+    def value_at(self, instant: Any) -> Optional[float]:
+        """Include a set at the instant and exclude a reset at the instant."""
+        from data.data_processor import parse_utc_instant
+
+        at = parse_utc_instant(instant)
+        if at is None or at != at:  # pandas.NaT
+            return None
+        index = bisect_right(self._times, at)
+        return self._values[index - 1] if index else None
+
+
 class ThresholdOverrideStore:
     """Append/read access to manual_threshold_events on one connection."""
 
@@ -78,22 +106,27 @@ class ThresholdOverrideStore:
             """,
             (field, discipline),
         )
-        return [
-            {
-                "id": row[0],
-                "field": row[1],
-                "discipline": row[2],
-                "action": row[3],
-                "value": row[4],
-                "unit": row[5],
-                "effective_at": row[6],
-            }
-            for row in cursor.fetchall()
-        ]
+        return [self._event(row) for row in cursor.fetchall()]
+
+    @staticmethod
+    def _event(row) -> dict[str, Any]:
+        return {
+            "id": row[0], "field": row[1], "discipline": row[2],
+            "action": row[3], "value": row[4], "unit": row[5], "effective_at": row[6],
+        }
 
     def current(self, field: str, discipline: str) -> Optional[dict[str, Any]]:
-        rows = self._rows(field, discipline)
-        return rows[-1] if rows else None
+        row = self._conn.execute(
+            """
+            SELECT id, field, discipline, action, value, unit, effective_at
+            FROM manual_threshold_events
+            WHERE field = ? AND discipline = ?
+            ORDER BY effective_at DESC, id DESC
+            LIMIT 1
+            """,
+            (field, discipline),
+        ).fetchone()
+        return self._event(row) if row is not None else None
 
     def current_manual_value(self, field: str, discipline: str) -> Optional[float]:
         event = self.current(field, discipline)
@@ -109,20 +142,7 @@ class ThresholdOverrideStore:
         Event times are naive SQLite UTC stamps; both sides go through the
         shared ``parse_utc_instant`` so offsets never silently shift state.
         """
-        from data.data_processor import parse_utc_instant
-
-        at = parse_utc_instant(instant)
-        if at is None or at != at:  # NaT parses to itself and is not equal
-            return None
-        active: Optional[float] = None
-        for event in self._rows(field, discipline):
-            effective = parse_utc_instant(event["effective_at"])
-            if effective is None or effective > at:
-                continue
-            active = (
-                float(event["value"]) if event["action"] == "set" else None
-            )
-        return active
+        return ManualThresholdTimeline(self._rows(field, discipline)).value_at(instant)
 
     def history(self, field: str, discipline: str) -> list[dict[str, Any]]:
         return self._rows(field, discipline)
