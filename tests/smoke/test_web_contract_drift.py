@@ -178,6 +178,8 @@ def _state(state_name: str) -> tuple[Database, TestClient]:
 
 def _resolve_param(db: Database, client: TestClient, source: str) -> str:
     """Декларативные источники параметров пути из реестра."""
+    if source in {"bike", "run", "swim"}:
+        return source
     if source == "current_cycle_id":
         response = client.get("/api/planning/cycles/current")
         assert response.status_code == 200, response.text
@@ -284,6 +286,8 @@ def test_endpoint_scenario(path: str, interface: str, scenario: dict, network_gu
             settings = [settings[0], settings[0], {"types": ["Run"], "lthr": True}]
         profile = normalize_athlete_profile({"sportSettings": settings})
         db.save_athlete_profile({**profile, "source": "intervals_icu"})
+        if sport_lthr == "manual" or method == "POST":
+            db.record_manual_threshold("lthr", scenario.get("path_params", {}).get("sport", "run"), 185)
         client = TestClient(app)
     elif threshold_fixture:
         from config.settings import Settings
@@ -358,9 +362,23 @@ def test_endpoint_scenario(path: str, interface: str, scenario: dict, network_gu
         ftp = payload["effective_thresholds"]["ftp"]
         assert ftp["tss"] == ftp["planning"] == {"value": 255, "source": "manual"}
         assert ftp["after_reset"] == scenario["after_reset"]
-    if sport_lthr:
+    if interface == "EffectiveLthrThreshold":
+        sport = scenario["path_params"]["sport"]
+        slots = client.get("/api/athlete-profile").json()["effective_thresholds"]["lthr_by_sport"]
+        assert payload == slots[sport]
+        if method == "PUT":
+            assert payload["tss"] == payload["planning"] == {"value": body["value"], "source": "manual"}
+        else:
+            assert payload["manual_value"] is None
+            assert payload["after_reset"] == {k: payload[k] for k in ("tss", "planning")}
+    elif sport_lthr:
         slots = payload["profile"]["lthr_by_sport"]
-        if sport_lthr == "valid":
+        if sport_lthr == "manual":
+            run = payload["effective_thresholds"]["lthr_by_sport"]["run"]
+            assert run["tss"] == run["planning"] == {"value": 185, "source": "manual"}
+            assert run["after_reset"]["planning"] == {"value": 175, "source": "profile"}
+            assert slots["run"]["bpm"] == 175
+        elif sport_lthr == "valid":
             assert {k: v["bpm"] for k, v in slots.items()} == {"bike": 155, "run": 175, "swim": 145}
         else:
             assert {k: v["status"] for k, v in slots.items()} == {

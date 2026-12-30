@@ -783,7 +783,7 @@ export interface ThresholdDriftWarning {
   message: string;
 }
 
-export type ThresholdSource = "manual" | "profile" | "env" | "builtin_default" | null;
+export type ThresholdSource = "manual" | "profile" | "legacy_profile" | "env" | "builtin_default" | null;
 
 export interface ThresholdValue {
   value: number | null;
@@ -807,9 +807,33 @@ export interface SetFtpThresholdRequest {
   value: number;
 }
 
+export type LthrSport = "bike" | "run" | "swim";
+
+export interface EffectiveLthrThreshold extends ThresholdContexts {
+  manual_value: number | null;
+  manual_at: string | null;
+  profile_value: number | null;
+  profile_synced_at: string | null;
+  profile_status: "valid" | "missing" | "invalid" | "ambiguous" | "legacy";
+  planning_usage: "run_fallback" | "not_used";
+  after_reset: ThresholdContexts;
+}
+
+export interface EffectiveLthrBySport {
+  bike: EffectiveLthrThreshold;
+  run: EffectiveLthrThreshold;
+  swim: EffectiveLthrThreshold;
+}
+
+export interface SetLthrThresholdRequest {
+  value: number;
+}
+
 export interface EffectiveThresholds {
   ftp: EffectiveFtpThreshold;
+  /** Compatibility only. Sport-specific clients should read lthr_by_sport. */
   lthr: ThresholdContexts;
+  lthr_by_sport: EffectiveLthrBySport;
 }
 
 export interface AthleteProfileResponse {

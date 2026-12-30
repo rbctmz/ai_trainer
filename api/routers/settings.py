@@ -1,4 +1,4 @@
-"""FastAPI contract for athlete settings and manual cycling FTP.
+"""FastAPI contract for athlete settings and manual thresholds.
 
 GET/PUT /api/settings/briefing — issue #235 briefing frequency (daily vs
 conflicts-only /today rendering). Persisted via the generic user_settings
@@ -8,17 +8,18 @@ routing as every other endpoint (api/deps.py::get_database).
 
 from __future__ import annotations
 
-from typing import Any, Literal
+import json
+from typing import Annotated, Any, Literal
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from fastapi import APIRouter, Depends, HTTPException, Path, Request
+from pydantic import BaseModel, ConfigDict, Field
 
 from api.briefing_settings import get_briefing_frequency, set_briefing_frequency
 from api.deps import get_database
-from api.thresholds import change_ftp, reject_ftp
+from api.thresholds import change_threshold, reject_threshold
 from data.database import Database
-from data.threshold_override_store import FIELD_RANGES
+from data.threshold_override_store import DISCIPLINES, FIELD_RANGES
 from models.coach_decisions import NO_REVISIT_REQUIRED
 from services.agent_log import record_agent_decision
 
@@ -69,6 +70,13 @@ class SetFtpThresholdRequest(BaseModel):
     )
 
 
+class SetLthrThresholdRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    value: int = Field(
+        strict=True, ge=FIELD_RANGES["lthr"][0], le=FIELD_RANGES["lthr"][1]
+    )
+
+
 def _media_type(request: Request) -> str:
     return request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
 
@@ -79,32 +87,57 @@ async def _request_body(request: Request) -> bytes:
     return await request.body()
 
 
-@router.put(
-    "/thresholds/ftp",
-    openapi_extra={
+def _threshold_body(model: type[BaseModel]) -> dict[str, Any]:
+    return {
         "requestBody": {
             "required": True,
-            "content": {
-                "application/json": {
-                    "schema": SetFtpThresholdRequest.model_json_schema()
-                }
-            },
+            "content": {"application/json": {"schema": model.model_json_schema()}},
         }
-    },
-)
+    }
+
+
+def _single_field(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    # The normal JSON decoder silently keeps the last of duplicate keys.
+    if len(pairs) != 1:
+        raise ValueError("Expected one field")
+    return dict(pairs)
+
+
+def _put_threshold(
+    db: Database, request: Request, body: bytes, field: Literal["ftp", "lthr"], sport: str,
+) -> dict[str, Any]:
+    model = SetFtpThresholdRequest if field == "ftp" else SetLthrThresholdRequest
+    try:
+        raw = json.loads(body.decode("utf-8"), object_pairs_hook=_single_field)
+        payload = model.model_validate(raw)
+    except (ValueError, RecursionError):
+        payload = None
+    if sport not in DISCIPLINES or payload is None or _media_type(request) != "application/json":
+        reject_threshold(db, field, sport, "set")
+        message = "Проверьте значение FTP." if field == "ftp" else "Проверьте дисциплину и порог ЧСС."
+        raise HTTPException(422, message)
+    return change_threshold(db, field, sport, value=payload.value)
+
+
+def _reset_threshold(
+    db: Database, request: Request, body: bytes, field: Literal["ftp", "lthr"], sport: str,
+) -> dict[str, Any]:
+    if sport not in DISCIPLINES or body or _media_type(request) not in {"", "application/json"}:
+        reject_threshold(db, field, sport, "reset")
+        if sport not in DISCIPLINES:
+            raise HTTPException(422, "Проверьте дисциплину.")
+        label = "FTP" if field == "ftp" else "порога ЧСС"
+        raise HTTPException(422, f"Для сброса {label} не нужно передавать данные.")
+    return change_threshold(db, field, sport, value=None)
+
+
+@router.put("/thresholds/ftp", openapi_extra=_threshold_body(SetFtpThresholdRequest))
 def put_ftp(
     request: Request,
     body: bytes = Depends(_request_body),
     db: Database = Depends(get_database),
 ) -> dict[str, Any]:
-    try:
-        payload = SetFtpThresholdRequest.model_validate_json(body)
-    except ValidationError:
-        payload = None
-    if payload is None or _media_type(request) != "application/json":
-        reject_ftp(db, "set")
-        raise HTTPException(422, "Проверьте значение FTP.")
-    return change_ftp(db, value=payload.value)
+    return _put_threshold(db, request, body, "ftp", "bike")
 
 
 @router.post("/thresholds/ftp/reset")
@@ -113,10 +146,31 @@ def reset_ftp(
     body: bytes = Depends(_request_body),
     db: Database = Depends(get_database),
 ) -> dict[str, Any]:
-    if body or _media_type(request) not in {"", "application/json"}:
-        reject_ftp(db, "reset")
-        raise HTTPException(422, "Для сброса FTP не нужно передавать данные.")
-    return change_ftp(db, value=None)
+    return _reset_threshold(db, request, body, "ftp", "bike")
+
+
+# Document the closed set but validate in the handler for redacted errors.
+LthrSport = Annotated[str, Path(json_schema_extra={"enum": list(DISCIPLINES)})]
+
+
+@router.put("/thresholds/lthr/{sport}", openapi_extra=_threshold_body(SetLthrThresholdRequest))
+def put_lthr(
+    sport: LthrSport,
+    request: Request,
+    body: bytes = Depends(_request_body),
+    db: Database = Depends(get_database),
+) -> dict[str, Any]:
+    return _put_threshold(db, request, body, "lthr", sport)
+
+
+@router.post("/thresholds/lthr/{sport}/reset")
+def reset_lthr(
+    sport: LthrSport,
+    request: Request,
+    body: bytes = Depends(_request_body),
+    db: Database = Depends(get_database),
+) -> dict[str, Any]:
+    return _reset_threshold(db, request, body, "lthr", sport)
 
 
 __all__ = [
@@ -124,6 +178,9 @@ __all__ = [
     "SetFtpThresholdRequest",
     "put_ftp",
     "reset_ftp",
+    "SetLthrThresholdRequest",
+    "put_lthr",
+    "reset_lthr",
     "BriefingFrequencyRequest",
     "BriefingFrequencyResponse",
     "get_briefing_settings",

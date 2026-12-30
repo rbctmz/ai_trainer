@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { LthrSettings } from "@/components/settings/LthrSettings";
 import useSWR from "swr";
 import { fetcher, postJSON, putJSON } from "@/lib/api";
 import { formatWatts, thresholdSourceLabel } from "@/lib/thresholdLabels";
@@ -92,7 +93,7 @@ export function ThresholdsSection() {
       {/* Reserve space while loading to keep the #coverage anchor below in view. */}
       {isLoading && !data ? (
         <p role="status" className="mt-4 min-h-80 text-sm text-ink-soft sm:min-h-48">Загружаем пороги…</p>
-      ) : error || !ftp?.tss || !ftp.planning || !ftp.after_reset?.tss || !ftp.after_reset.planning ? (
+      ) : (!data && error) || !ftp?.tss || !ftp.planning || !ftp.after_reset?.tss || !ftp.after_reset.planning ? (
         <p role="alert" className="mt-4 text-sm text-ink">
           Не удалось загрузить пороги.{" "}
           <button type="button" onClick={() => void mutate()} className={`font-medium underline ${focus}`}>Повторить</button>
@@ -156,6 +157,15 @@ export function ThresholdsSection() {
           )}
           {message && <p role={failure ? "alert" : "status"} className="mt-3 text-sm font-medium text-ink">{message}</p>}
         </>
+      )}
+      {data && <LthrSettings data={data} mutate={mutate} />}
+      {error && data && (
+        <div role="alert" className="mt-4 rounded-lg border border-tone-warning/50 p-3 text-sm text-ink">
+          Не удалось обновить пороги. Показаны последние полученные значения.{" "}
+          <button type="button" onClick={() => void mutate()} className={`font-medium underline ${focus}`}>
+            Обновить пороги
+          </button>
+        </div>
       )}
     </section>
   );

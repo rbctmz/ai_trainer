@@ -103,7 +103,7 @@ def test_http_profile_distinguishes_legacy_from_current_evidence(scenario):
         }
         ctx = resolve_threshold_contexts(db, "lthr", sport)
         assert ctx["planning_value"] == bpm
-        assert ctx["tss_value"] == 155
+        assert ctx["tss_value"] == bpm
     assert payload["effective_thresholds"]["lthr"] == {
         "planning": {"value": None, "source": None},
         "tss": {"value": 155, "source": "profile"},
@@ -112,6 +112,74 @@ def test_http_profile_distinguishes_legacy_from_current_evidence(scenario):
     missing = client.get("/api/athlete-profile").json()["profile"]["lthr_by_sport"]["run"]
     assert missing == {"status": "missing", "bpm": None, "observed_at": None, "source": None}
     assert resolve_threshold_contexts(db, "lthr", "run")["planning_value"] is None
+
+
+def test_lthr_resolver_is_sport_scoped_and_keeps_legacy_helper(tmp_path, monkeypatch):
+    from config.settings import Settings
+    from data.data_processor import resolve_legacy_lthr
+
+    monkeypatch.setattr(Settings, "USER_LTHR", 170)
+    monkeypatch.setattr(Settings, "USER_LTHR_EXPLICIT", False)
+    db = Database(str(tmp_path / "sport-lthr-resolver.db"))
+    db.save_athlete_profile(
+        {
+            "lthr": 155,
+            "lthr_by_sport": {
+                "bike": {"status": "valid", "bpm": 155},
+                "run": {"status": "valid", "bpm": 175},
+                "swim": {"status": "valid", "bpm": 145},
+            },
+            "source": "intervals_icu",
+        }
+    )
+    profile = db.get_athlete_profile()
+    for sport, expected in {"bike": 155, "run": 175, "swim": 145}.items():
+        resolved = resolve_threshold_contexts(
+            db, "lthr", sport, profile=profile, manual_state=None
+        )
+        assert resolved["profile_value"] == expected
+        assert resolved["tss_value"] == expected
+        assert resolved["tss_source"] == "profile"
+        assert resolved["planning_value"] == expected
+        assert resolved["planning_source"] == "profile"
+
+    manual = resolve_threshold_contexts(
+        db,
+        "lthr",
+        "run",
+        profile=profile,
+        manual_state={"value": 185, "effective_at": "2026-07-09 08:00:00"},
+    )
+    assert (manual["manual_value"], manual["manual_at"]) == (
+        185,
+        "2026-07-09 08:00:00",
+    )
+    assert (manual["tss_value"], manual["tss_source"]) == (185, "manual")
+    assert (manual["planning_value"], manual["planning_source"]) == (185, "manual")
+    assert resolve_legacy_lthr(profile) == {"value": 155.0, "source": "profile"}
+    assert resolve_athlete_tss_profile(db)[1] == 155.0
+
+
+def test_lthr_scalar_compatibility_is_bike_tss_only(tmp_path, monkeypatch):
+    from config.settings import Settings
+
+    monkeypatch.setattr(Settings, "USER_LTHR", 170)
+    monkeypatch.setattr(Settings, "USER_LTHR_EXPLICIT", False)
+    db = Database(str(tmp_path / "legacy-scalar-only-bike.db"))
+    db.save_athlete_profile({"lthr": 155, "source": "legacy"})
+    profile = db.get_athlete_profile()
+
+    bike = resolve_threshold_contexts(
+        db, "lthr", "bike", profile=profile, manual_state=None
+    )
+    run = resolve_threshold_contexts(
+        db, "lthr", "run", profile=profile, manual_state=None
+    )
+    assert bike["profile_value"] is None
+    assert (bike["tss_value"], bike["tss_source"]) == (155.0, "legacy_profile")
+    assert bike["planning_value"] is None
+    assert (run["tss_value"], run["tss_source"]) == (170, "builtin_default")
+    assert run["planning_value"] is None
 
 
 def test_sync_and_confirm_preserve_history_and_reject_stale_run(scenario, tmp_path):

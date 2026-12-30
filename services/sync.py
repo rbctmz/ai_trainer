@@ -14,13 +14,17 @@ from data.data_processor import (
     ActivityProcessor,
     resolve_auto_threshold,
     resolve_historical_manual_threshold,
+    resolve_activity_lthr,
+    resolve_activity_proven_instant,
 )
 from data.data_processor_phase1 import Phase1DataProcessor
+from data.threshold_override_store import DISCIPLINES, ManualThresholdTimeline
 from models.activity_intervals import normalize_garmin_splits_payload
 from services.activity_ingest import ingest_provider_activity, normalize_provider_activity
 from services.swim_workout_fact import sync_garmin_swim_references
 from services.sync_cursor import bounded_cursor_date, resolve_window_from_cursor
 from utils.app_state import HeadlessState
+from utils.product_semantics import normalize_sport_key
 
 from . import garmin as garmin_service
 from . import intervals_icu as intervals_icu_service
@@ -72,6 +76,20 @@ def _resolve_batch_activity_ftp(database, activity, auto_ftp):
             started_at_raw=activity.get("started_at_utc"),
         )
     return hist["manual_value"] if hist["manual_value"] is not None else auto_ftp
+
+
+def _resolve_batch_activity_lthr(database, activity, profile, *, timelines=None):
+    """The normalized Garmin row retains whether its raw start contained a time."""
+    sport = normalize_sport_key(activity.get("sport"))
+    if sport not in DISCIPLINES:
+        return None
+    instant = resolve_activity_proven_instant(
+        activity.get("started_at_utc"), activity.get("started_at_proven")
+    )
+    return resolve_activity_lthr(
+        database, sport, profile=profile, proven_instant=instant,
+        timeline=timelines[sport] if timelines is not None else None,
+    )["value"]
 
 
 def _empty_activity_counts() -> SyncCounts:
@@ -735,7 +753,13 @@ def _sync_activities(
     ftp_auto = resolve_auto_threshold(
         database, "ftp", profile=profile_snapshot
     )["value"]
-    lthr = profile_snapshot.get("lthr") or Settings.USER_LTHR
+    manual_history_getter = getattr(database, "get_manual_threshold_history", None)
+    lthr_timelines = {
+        sport: ManualThresholdTimeline(
+            manual_history_getter("lthr", sport) if callable(manual_history_getter) else []
+        )
+        for sport in DISCIPLINES
+    }
     swim_css = profile_snapshot.get("swim_threshold_pace_seconds_per_100m")
     for _, row in df.iterrows():
         # The ENTIRE per-activity pipeline — row.to_dict → resolve_tss → pre-clean →
@@ -755,11 +779,14 @@ def _sync_activities(
             activity_ftp = _resolve_batch_activity_ftp(
                 database, activity_dict, ftp_auto
             )
+            activity_lthr = _resolve_batch_activity_lthr(
+                database, activity_dict, profile_snapshot, timelines=lthr_timelines
+            )
             activity_dict.update(
                 ActivityProcessor.resolve_tss(
                     activity_dict,
                     ftp=activity_ftp,
-                    lthr=lthr,
+                    lthr=activity_lthr,
                     swim_threshold_pace_seconds_per_100m=swim_css,
                 )
             )

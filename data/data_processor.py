@@ -5,7 +5,8 @@ import logging
 from typing import Optional
 
 from config.settings import Settings
-from models.sport_lthr import sport_lthr
+from data.threshold_override_store import ManualThresholdTimeline
+from models.sport_lthr import valid_lthr_bpm, sport_lthr
 from utils.product_semantics import normalize_sport_key
 
 logger = logging.getLogger(__name__)
@@ -61,20 +62,15 @@ def resolve_threshold_contexts(
     """Effective threshold values per context for one (field, discipline).
 
     Returns manual/profile components plus the TSS and planning resolutions.
-    Priority: manual -> imported profile -> env -> builtin (TSS only);
-    planning never inherits env/builtin (#887 D5). For LTHR, profile_value
-    and actual TSS keep the legacy scalar. Only a confirmed sport value
-    can supply planning, and the template still decides the target kind.
-    Manual LTHR remains reserved. Sources: 'manual' | 'profile' | 'env' |
-    'builtin_default' | None.
+    For either field, manual wins, followed by the applicable profile value.
+    LTHR is discipline-scoped; only bike may use a valid pre-map scalar for
+    TSS compatibility. Planning never inherits env/builtin or that scalar.
     """
     from config.settings import Settings as _Settings
 
     _validate_threshold_key(field, discipline)
 
-    if field != "ftp":
-        manual_state = None
-    elif manual_state is _PROFILE_UNSET:
+    if manual_state is _PROFILE_UNSET:
         manual_state = _manual_threshold_state(database, field, discipline)
     manual_value = manual_state["value"] if manual_state else None
     manual_at = manual_state["effective_at"] if manual_state else None
@@ -84,7 +80,15 @@ def resolve_threshold_contexts(
     snapshot = (
         database.get_athlete_profile() if profile is _PROFILE_UNSET else profile
     ) or {}
-    profile_value = snapshot.get(field) or None
+    profile_status = None
+    if field == "lthr":
+        sport_entry = sport_lthr(snapshot, discipline)
+        profile_status = sport_entry.get("status", "invalid")
+        profile_value = (
+            sport_entry.get("bpm") if profile_status == "valid" else None
+        )
+    else:
+        profile_value = snapshot.get(field) or None
 
     env_value, env_explicit = (
         (_Settings.USER_FTP, _Settings.USER_FTP_EXPLICIT)
@@ -99,18 +103,23 @@ def resolve_threshold_contexts(
     elif profile_value is not None:
         tss_value, tss_source = profile_value, "profile"
         planning_value, planning_source = profile_value, "profile"
+    elif (
+        field == "lthr"
+        and discipline == "bike"
+        and snapshot.get("lthr_by_sport") is None
+        and valid_lthr_bpm(snapshot.get("lthr"))
+    ):
+        tss_value, tss_source = snapshot["lthr"], "legacy_profile"
+        planning_value, planning_source = None, None
     else:
         tss_value, tss_source = env_value, env_source
         planning_value, planning_source = None, None
-
-    if field == "lthr":
-        planning_value = sport_lthr(snapshot, discipline).get("bpm")
-        planning_source = "profile" if planning_value is not None else None
 
     return {
         "manual_value": manual_value,
         "manual_at": manual_at,
         "profile_value": profile_value,
+        "profile_status": profile_status,
         "tss_value": tss_value,
         "tss_source": tss_source,
         "planning_value": planning_value,
@@ -202,23 +211,30 @@ def resolve_auto_threshold(database, field, discipline="bike", *, profile=_PROFI
     whose start proves no manual value was in force (#887 D7): today's
     manual value must never backfill into those rows.
     """
-    from config.settings import Settings as _Settings
+    resolved = resolve_threshold_contexts(
+        database, field, discipline, profile=profile, manual_state=None
+    )
+    return {"value": resolved["tss_value"], "source": resolved["tss_source"]}
 
-    _validate_threshold_key(field, discipline)
-    snapshot = (
-        database.get_athlete_profile() if profile is _PROFILE_UNSET else profile
-    ) or {}
-    profile_value = snapshot.get(field) or None
-    if profile_value is not None:
-        return {"value": profile_value, "source": "profile"}
-    if field == "ftp":
-        env_value, env_explicit = _Settings.USER_FTP, _Settings.USER_FTP_EXPLICIT
-    else:
-        env_value, env_explicit = _Settings.USER_LTHR, _Settings.USER_LTHR_EXPLICIT
-    return {
-        "value": env_value,
-        "source": "env" if env_explicit else "builtin_default",
-    }
+
+def resolve_activity_lthr(
+    database,
+    sport: str,
+    *,
+    profile: dict,
+    proven_instant: Optional[datetime],
+    timeline: Optional[ManualThresholdTimeline] = None,
+) -> dict:
+    """Apply the manual LTHR in force at a proven start, else the sport's automatic base."""
+    _validate_threshold_key("lthr", sport)
+    if proven_instant is not None:
+        manual = (
+            timeline.value_at(proven_instant) if timeline is not None
+            else _manual_at(database, "lthr", sport, proven_instant)
+        )
+        if manual is not None:
+            return {"value": manual, "source": "manual"}
+    return resolve_auto_threshold(database, "lthr", sport, profile=profile)
 
 
 def resolve_athlete_ftp_lthr(database):
@@ -228,6 +244,18 @@ def resolve_athlete_ftp_lthr(database):
     synced yet)."""
     ftp, lthr, _ = resolve_athlete_tss_profile(database)
     return ftp, lthr
+
+
+def resolve_legacy_lthr(profile):
+    """Resolve the compatible non-sport LTHR view used by old readers."""
+    snapshot = profile or {}
+    value = snapshot.get("lthr")
+    if valid_lthr_bpm(value):
+        return {"value": value, "source": "profile"}
+    return {
+        "value": Settings.USER_LTHR,
+        "source": "env" if Settings.USER_LTHR_EXPLICIT else "builtin_default",
+    }
 
 
 def resolve_athlete_tss_profile(database):
@@ -240,13 +268,12 @@ def resolve_athlete_tss_profile(database):
     """
     profile = database.get_athlete_profile()
     if not profile:
-        # #887: a manual FTP still wins over env/builtin with no profile at all.
-        ftp = resolve_threshold_contexts(database, "ftp", profile=profile)[
-            "tss_value"
-        ]
-        return ftp, Settings.USER_LTHR, None
+        # #887 manual FTP remains available without an imported profile.
+        ftp = resolve_threshold_contexts(database, "ftp", profile=profile)["tss_value"]
+        lthr = resolve_legacy_lthr(profile)["value"]
+        return ftp, lthr, None
     ftp = resolve_threshold_contexts(database, "ftp", profile=profile)["tss_value"]
-    lthr = profile.get('lthr') or Settings.USER_LTHR
+    lthr = resolve_legacy_lthr(profile)["value"]
     swim_css = profile.get('swim_threshold_pace_seconds_per_100m')
     return ftp, lthr, swim_css
 

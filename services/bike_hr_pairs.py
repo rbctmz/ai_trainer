@@ -10,8 +10,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-from config.settings import Settings
 from data.data_processor import (
+    resolve_activity_lthr,
     resolve_activity_proven_instant,
     resolve_ftp_for_activity,
 )
@@ -132,7 +132,9 @@ def record_bike_hr_pair(database, row: dict) -> bool:
         )
 
     profile = database.get_athlete_profile() or {}
-    lthr = profile.get("lthr") or Settings.USER_LTHR
+    lthr = resolve_activity_lthr(
+        database, "bike", profile=profile, proven_instant=proven_instant,
+    )["value"]
     rhr = database.get_rhr_near(date_text) if activity_day is not None else None
 
     pair = build_bike_hr_pair(row, ftp_on_date, ftp_verified, rhr, lthr)

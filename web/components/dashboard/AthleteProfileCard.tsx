@@ -93,6 +93,30 @@ export function AthleteProfileCard({ className = "" }: { className?: string }) {
           Настроить пороги
         </Link>
       </div>
+      {data?.effective_thresholds?.lthr_by_sport && (
+        <div className="mb-3 border-b border-surface-border pb-3">
+          <div className="text-xs text-ink-soft">Порог ЧСС для нагрузки (LTHR)</div>
+          <dl className="mt-1 space-y-1 text-sm text-ink">
+            {([ ["bike", "Велосипед"], ["run", "Бег"], ["swim", "Плавание"] ] as const).map(([sport, label]) => {
+              const entry = data.effective_thresholds.lthr_by_sport[sport];
+              const item = entry?.tss;
+              const imported = entry?.profile_value;
+              const differs = imported != null && item?.source === "manual" && imported !== item.value;
+              const gap = entry?.profile_status === "invalid" || entry?.profile_status === "ambiguous";
+              return (
+                <div key={sport} className="flex flex-wrap justify-between gap-x-3">
+                  <dt className="text-ink-soft">{label}</dt>
+                  <dd className="text-right font-semibold tabular-nums">
+                    {item?.value == null ? "Нет данных" : `${item.value} уд/мин · ${thresholdSourceLabel(item.source)}`}
+                    {differs && <div className="text-xs font-normal text-ink-soft">Из профиля: {imported} уд/мин</div>}
+                    {gap && <div className="text-xs font-normal text-ink-soft">Профиль: {entry.profile_status === "invalid" ? "Некорректное значение" : "Неоднозначное значение"}</div>}
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
+        </div>
+      )}
       {!data?.has_data ? (
         <p className="text-sm text-ink-soft">
           Импортированный профиль пока отсутствует.
@@ -131,7 +155,7 @@ export function AthleteProfileCard({ className = "" }: { className?: string }) {
               ) : null}
             </div>
           </div>
-          <div className="mt-3 border-t border-surface-border pt-3">
+          {!data?.effective_thresholds?.lthr_by_sport && <div className="mt-3 border-t border-surface-border pt-3">
             <div className="text-xs text-ink-soft">Порог ЧСС (LTHR)</div>
             {profile?.lthr_by_sport ? (
               <dl className="mt-1 space-y-1 text-sm text-ink">
@@ -150,7 +174,7 @@ export function AthleteProfileCard({ className = "" }: { className?: string }) {
                 {profile?.lthr != null && <div className="text-xs text-ink-soft">Дисциплина не указана</div>}
               </>
             )}
-          </div>
+          </div>}
           <div className="mt-2 text-xs text-ink-soft">
             Синхронизировано: {dataSourceLabel(profile?.source)}
             {syncedAtLabel ? ` · ${syncedAtLabel}` : null}

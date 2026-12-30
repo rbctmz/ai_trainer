@@ -21,6 +21,7 @@ import pandas as pd
 from api.readiness_snapshot import build_readiness_snapshot
 from data.database import Database
 from data.data_processor import resolve_threshold_contexts
+from data.threshold_override_store import DISCIPLINES, ThresholdOverrideStore
 from services.planning_cycles import current_plan_snapshot, actionable, checkpoint_history
 from data.planning_cycles import PlanningCycleStore
 from services.planning_cycle_build import capture_lifecycle, scoped_constraints, bound_prescriptions
@@ -1343,6 +1344,30 @@ def _build_activities_frame(payload: Mapping[str, Any]) -> pd.DataFrame:
     return frame
 
 
+def _manual_planning_lthr(
+    db: Database, conn: sqlite3.Connection, profile: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Capture only active overrides. A reset restores the original inputs."""
+    journal = ThresholdOverrideStore(conn)
+    slots = {}
+    for sport in DISCIPLINES:
+        event = journal.current("lthr", sport)
+        if not event or event["action"] != "set":
+            continue
+        resolved = resolve_threshold_contexts(
+            db, "lthr", sport, profile=profile, manual_state=event
+        )
+        if resolved["planning_source"] == "manual":
+            # SQLite timestamps have second precision. The id distinguishes
+            # reset + set at the same value from an idempotent retry.
+            slots[sport] = {
+                "status": "valid", "bpm": resolved["planning_value"],
+                "source": f"manual.lthr.{sport}", "observed_at": resolved["manual_at"],
+                "manual_event_id": event["id"],
+            }
+    return slots
+
+
 def _capture_plan_build_inputs(
     db: Database, parameters: BuildParameters, *, conn: sqlite3.Connection | None = None,
     checkpoint_source: str = "initial_plan",
@@ -1448,6 +1473,9 @@ def _capture_plan_build_inputs(
         sources["planning_ftp"] = {
             "value": ftp_context["planning_value"], "source": ftp_context["planning_source"],
         }
+    manual_lthr = _manual_planning_lthr(db, conn, sources["athlete_profile"])
+    if manual_lthr:
+        sources["planning_lthr"] = manual_lthr
     if lifecycle:
         sources["constraint_ownership"] = constraint_rows
         if include_entry:
@@ -1779,6 +1807,12 @@ def _calculate_plan_build(snapshot: BuildInputSnapshot) -> PreparedPlanBuild:
         "css": athlete_profile.get("swim_threshold_pace_seconds_per_100m"),
     }
 
+    if "planning_lthr" in inputs:
+        slots = athlete_profile.get("lthr_by_sport")
+        if slots is None and athlete_profile.get("lthr") is not None:
+            # Keep the legacy fallback reason for sports with no override.
+            slots = {sport: {"status": "legacy"} for sport in DISCIPLINES}
+        build_zone_snapshot["lthr_by_sport"] = {**(slots or {}), **inputs["planning_lthr"]}
     if inputs.get("planning_ftp", {}).get("source") == "manual":
         build_zone_snapshot["zone_snapshot_sources"] = {"ftp": "manual.ftp"}
 
