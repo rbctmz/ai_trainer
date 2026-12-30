@@ -1,7 +1,7 @@
 # Slice spec and review — #951 M0 / proposed M1
 
 - Issue: [#951](https://github.com/rbctmz/ai_trainer/issues/951); linked ExecPlan: `docs/issue_951_threshold_reconciliation_execplan.md`.
-- Author: Spec / Architecture Owner (Dot draft); checker: independent reviewer pending; merge owner: repository owner.
+- Author: Spec / Architecture Owner (Dot draft); checker: Codex round 1 completed; delta verification pending; merge owner: repository owner.
 - Date: 2026-12-30.
 - Candidate base: `1663e4229c2a605570a1542c885fb6b8444cb437`. M0 draft docs only; future implementation head not yet available.
 
@@ -9,11 +9,18 @@
 
 - Class A — Full for eventual M1 because the input identity influences imported persisted FTP, consumer provenance and future plans. M0 document-only PR, not approval of implementation.
 - Checked triggers: persisted import/provenance yes, security/live writes no, public schema unchanged, new dependencies no.
-- Review budget: 0/2. Mode manual. Review acceptance head: NOT YET. Exception: N/A.
+- Review budget: 1/2. Mode manual; further review scoped to changed decisions. Review acceptance head: NOT YET. Exception: N/A.
 
 ## Scope
 
-M0 reports read-only comparison and relevant existing architecture. M1 proposed: correct cycling identity in `services/intervals_icu.py::_cycling_sport_settings` and test the public normalizer/sync; affected tests in `tests/smoke/test_athlete_profile.py`, `test_sport_lthr_import.py` and existing manual/plan consumer suites. Preserve single legacy untyped eFTP-capable profile when no typed conflict, explicit Ride preferred, reject mixed/duplicate Ride evidence and run-only input. Do not change unrelated LTHR, pacing or TSS policy. Future M2 read-only comparator and provenance presentation needs separate scope review; no UI styling decision here.
+M0 reports read-only comparison and relevant existing architecture. M1 proposed: correct cycling identity in `services/intervals_icu.py::_cycling_sport_settings` and test the public normalizer/sync; affected tests in `tests/smoke/test_athlete_profile.py`, `test_sport_lthr_import.py` and existing manual/plan consumer suites. Preserve single legacy untyped eFTP-capable profile when no typed conflict, explicit Ride preferred, reject mixed/duplicate Ride evidence and run-only input. Do not change unrelated LTHR, pacing or TSS policy.
+
+### M1 import identity and numeric validity (review round 1)
+
+- A typed entry is a mapping with a non-empty list of string `types`. Count all list entries containing the exact case-sensitive label `Ride`, regardless of eFTPSupported or FTP value. Exactly one such entry is required; two or more are ambiguous even if values are equal or one is empty/disabled. The unique entry is accepted only when every type is a recognized cycling label: Ride, VirtualRide, MountainBike, MountainBikeRide, Gravel, GravelRide, Track, Cyclocross, EBikeRide, EMountainBikeRide. A malformed member, unknown/non-cycling label (including Run, Swim, Other) in the selected Ride group yields missing. Repeated aliases inside the same group do not create a second entry. The eFTPSupported flag is not an identity test for typed input; a valid configured FTP on exact Ride is usable even if the capability flag is false or absent.
+- A shared Ride + VirtualRide group (including the existing realistic fixture) yields its single FTP. When Ride and VirtualRide have separate entries, the unique valid Ride value is the general bike FTP, regardless of record order; never substitute VirtualRide when Ride is missing/invalid and never infer indoor FTP. VirtualRide-only, Run-only, Other-only and other typed non-Ride layouts yield missing. A unique typed Ride beats an untyped entry; an ambiguous/invalid typed Ride must not fall through. Malformed unrelated rows do not override a valid typed Ride.
+- Legacy fallback is allowed only if no mapping contains a nonempty or malformed `types` field (absent, null or [] are legacy-untyped); exactly one mapping has `eFTPSupported is True`. Two capability candidates, any explicit typed non-Ride group, or malformed identity block the fallback. No first-match behavior.
+- FTP import is a JSON int or float (excluding bool), finite, in inclusive range 1–1000 W; preserve fractional values as float (unlike the integer-only manual-entry journal). This is an explicit new import safety bound aligned with the existing manual range; not a claim about a provider-enforced range. Reject numeric strings, null, NaN, infinities, zero, negatives, sub-1, above-1000, huge integers and non-numeric objects; return None without exceptions, rounding, coercion or fallback to another candidate. Validate range before float conversion so huge integers cannot overflow. Only FTP gets this validator, not weight, LTHR or pace. No historical import repair. Future M2 read-only comparator and provenance presentation needs separate scope review; no UI styling decision here.
 
 ## Non-goals
 
@@ -50,7 +57,12 @@ Imported profile snapshot and manual journal remain separate. Existing effective
 |---|---|---|---|---|
 | exact Ride + exact Run | input order changes, same capture | each eFTP capable | not needed | bike FTP identical, independent of order |
 | exact Run only | new import | bike missing | existing resolver only | FTP None; no cross-discipline pollution |
-| duplicate / mixed sport Ride | same capture | ambiguous | existing resolver only | FTP None, never first match |
+| shared Ride + VirtualRide | same capture | one explicit Ride group | none | preserve its FTP |
+| distinct Ride + VirtualRide | same capture | explicit general vs indoor settings | none | exact Ride in either order; invalid Ride stays missing |
+| VirtualRide-only / Other-only | new import | no exact Ride | existing resolver only | FTP None |
+| duplicate Ride / cross-discipline group | same capture | ambiguous or invalid identity | existing resolver only | FTP None, never first match |
+| typed Ride + legacy capability | same capture | explicit identity dominates | none | exact Ride; invalid/duplicate Ride stays missing |
+| typed non-Ride + legacy capability | same capture | explicit conflicting identity | existing resolver only | FTP None |
 | sole untyped legacy candidate | no typed evidence | legacy compatible | explicit legacy compatibility | prior valid result remains |
 | invalid or non-finite Ride value | any | invalid | existing resolver only | missing, no invalid numeric propagation |
 | current manual FTP vs imported | current | valid/known | manual precedence | planning/TSS chosen by existing resolver, not new comparator |
@@ -65,7 +77,13 @@ Imported profile snapshot and manual journal remain separate. Existing effective
 |---|---|---|---|
 | order independence | typed Ride 200 and Run 300, both eFTP true, permutations | reversed result 300 | NOT YET: both 200 |
 | no Run leakage | Run-only eFTP 300 | returns 300 | NOT YET: None |
-| ambiguity | duplicate Ride / mixed-sport entry | returns first | NOT YET: None |
+| shared group | Ride+VirtualRide and all supported cycle aliases | existing valid control | NOT YET: unchanged, even if capability false |
+| separate groups | Ride 200, VirtualRide 250, both orders | first entry 250/200 | NOT YET: 200 both ways |
+| non-Ride only | VirtualRide/Other only | returns that FTP | NOT YET: None |
+| ambiguity | duplicate Ride, including disabled/empty duplicate; Ride+Run/Swim/Other or unknown/malformed type | returns first | NOT YET: None |
+| typed/untyped competition | exact Ride plus legacy in either order; invalid Ride plus valid legacy; typed non-Ride plus legacy; two untyped candidates | first capability wins | NOT YET: exact Ride or None per contract |
+| FTP numeric validation | True, numeric string, infinity, 1001, 0.5, huge integer; plus 0, negative, NaN, null, malformed object | coerces/accepts invalid values or raises OverflowError; some valid missing controls | NOT YET: None without exception, unchanged weight/LTHR/pace |
+| FTP numeric boundaries | integer 1/1000, fractional 200.5 | valid controls | NOT YET: exact float values |
 | legacy compatibility | sole untyped capability, existing valid fixture | characterization, not invented RED | NOT YET: unchanged |
 | scoped LTHR and pace/CSS | existing normalization tests | characterization | NOT YET: unchanged |
 | manual and history | mock sync, later import, read existing consumers | unchanged baseline; add scenario for missing bike | NOT YET: explicit fallback & unchanged history |
@@ -86,7 +104,7 @@ ASR-REL-2 (missing evidence gets explicit gap), REL-1 (no historic loss), REL-3 
 - Observed at `services/intervals_icu.py:708–714,828–875`: first eFTP entry becomes cycling FTP. Exact AST probe using pinned code: Ride-first 200 W, Run-first 300 W, Run-only 300 W, duplicate Ride first wins; four characterization assertions pass (this is NOT repair GREEN). Falsifier was permutation; result confirms wrong-sport input path, not real historical error.
 - Observed existing resolution `data/data_processor.py:59–127`; exact AST probe with synthetic data and mocked Settings: manual dominates run profile, scoped bike HR, missing swim planning None while TSS uses env fallback, bike FTP unchanged. Four assertions passed. No real DB/product imports.
 - Private activity audit: summaries over 90 calendar days and selected laps; confirmed the need to distinguish artifact candidates from diagnostic proof and missing source/sample detail. Do not publish individual numbers, dates of sessions, IDs, images or files.
-- Tests/CI: NOT YET (no product changes). Native review: 0 rounds, unreviewed. No candidate product head. No personal checkout changes (dirty unrelated work observed).
+- Tests/CI: NOT YET (no product changes). Native review: round 1 completed on `ffe0b470cf4ae93b8f4414463954506d530e5f9f`, two P2s. Owner approved review then M1; scope clarified here, pending delta verification. No candidate product head. No personal checkout changes (dirty unrelated work observed).
 - Residual risk: acquisition of precise per-source stream and threshold-date evidence varies by provider. Future comparator must state gaps; no automatic prescribing based on unfounded max HR/thresholds.
 
 ## Review Findings
@@ -99,9 +117,9 @@ ASR-REL-2 (missing evidence gets explicit gap), REL-1 (no historic loss), REL-3 
 
 | Round | Reviewed head SHA | Trigger | Findings disposition | Stop / exception decision |
 |---:|---|---|---|---|
-| 1 | NOT YET | manual | pending | continue on proof |
+| 1 | ffe0b470cf4ae93b8f4414463954506d530e5f9f | manual | two P2s (identity and numeric policy); explicit contract + matrices added | scoped delta verification |
 | 2 | NOT YET | verification | pending | cap two; no blind retrigger |
 
 ## Final Verdict
 
-BLOCK for product implementation until M0 checker and owner approve this draft and role handoff. Docs-only candidate for review. Review rounds used 0. No merge or deploy authorized; owner final gate remains. Post-merge cleanup N/A until a real PR is accepted; no personal working tree change.
+Owner approved review then bounded M1. BLOCK for product implementation until scoped reviewer verification of the two addressed P2s and role handoff. Docs-only candidate for review. Review rounds used 1. No merge or deploy authorized; owner final gate remains. Post-merge cleanup N/A until a real PR is accepted; no personal working tree change.

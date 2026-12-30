@@ -12,7 +12,8 @@ An athlete should be able to see why Garmin Connect, Intervals.icu, Blocks and A
 - [x] (2026-12-30 10:25Z) Read-only comparison of current athlete profiles and private 90-calendar-day summary; sampled laps in suspicious activities. No personal data in this repository. Summary and laps alone cannot prove physiological HRmax/LTHR; detailed sample/source evidence is incomplete.
 - [x] (2026-12-30 10:25Z) Two isolated AST characterization probes of unmodified pinned source: four assertions each. Reproduced a wrong-sport FTP import and verified existing manual/scoped LTHR resolution. No production imports, DB access, provider writes, or code edits in probes.
 - [x] (2026-12-30 10:25Z) Proposed M0 spec and bounded first implementation slice, with evidence and tests.
-- [ ] Independent checker and owner review of M0; confirm the first-slice decision, including legacy untyped compatibility. Do not mark M0 PASS before review.
+- [x] (2026-12-30 17:28Z) Owner approved the M0 review gate and bounded M1 after blockers are resolved.
+- [x] (2026-12-30 17:32Z) Independent Codex review of ffe0b470: two P2 specification gaps, no P1. This revision addresses both; scoped delta verification pending.
 - [ ] M1: implement exact cycling identity and explicit ambiguity handling, RED then GREEN; preserve the existing valid typed profile and legacy behavior as specified. Run focused/broad tests, review, report.
 - [ ] M2: after separately approved scope, add read-only normalized comparison/provenance model and synthetic boundary calculations; API/UI are separate contract/design handoffs.
 - [ ] Separately review measurement/threshold choices with owner; no automatic adoption or live changes.
@@ -44,13 +45,13 @@ This independently reproduces a wrong-sport FTP value at the normalization bound
 
 ## Decision Log
 
-- Decision: first deliverable is a reviewed docs-only M0; M1 scoped to deterministic identity for new imports, without new fields or migration. Rationale: correctness of bike FTP is a prerequisite for useful reconciliation, and #735/#887 already supply a threshold infrastructure. Date/Author: 2026-12-30 / Spec / Architecture Owner (Dot working draft); owner approval pending.
+- Decision: first deliverable is a reviewed docs-only M0; M1 scoped to deterministic identity for new imports, without new fields or migration. Rationale: correctness of bike FTP is a prerequisite for useful reconciliation, and #735/#887 already supply a threshold infrastructure. Date/Author: 2026-12-30 / Spec / Architecture Owner (Dot working draft); owner approved 2026-12-30; scoped delta review pending.
 - Decision: comparison must distinguish provider observation, configured value, report estimate, manual choice and effective value for a named consumer. Never average conflicting values, derive max HR from a transient peak, or label capture/import time as measurement time. Rationale: different observations and time windows are not interchangeable. Date/Author: 2026-12-30 / draft.
 - Decision: default future comparison is read-only and local. No new persistence, providers, secret access, polling, UI layout or write integrations in M1. M2 comparison input can be explicit sanitized snapshots/fixtures; decide durable capture and UI contracts separately. Rationale: no proof yet that supported APIs expose all values, and provider writes require owner approval. Date/Author: 2026-12-30 / draft.
 
 ## Outcomes & Retrospective
 
-Preliminary M0 audit and reproducible evidence complete; first-slice spec is awaiting checker/owner. No product code, full test run, PR-native review, activation, real data change or M0 approval yet. One previously unconfirmed identity error has been reproduced; direct comparison remains to be built. Private 90-day analysis is preliminary, not passed physiological validation; exact sensor artifacts beyond the known event need stream evidence and user/coach review.
+M0 audit and reproducible evidence complete; owner approved review then M1. Independent Codex round 1 identified two P2 specification gaps, addressed here; scoped delta verification pending. No product code, full test run, activation or real data change yet. One previously unconfirmed identity error has been reproduced; direct comparison remains to be built. Private 90-day analysis is preliminary, not passed physiological validation; exact sensor artifacts beyond the known event need stream evidence and user/coach review.
 
 ## Context and Orientation
 
@@ -58,7 +59,7 @@ Read `AGENTS.md`, `docs/AI_Feature_Development_Workflow.md`, ASR/ADR catalog and
 
 ## Plan of Work
 
-M0: review the draft, confirm scope and approval. The first slice fixes the observed import identity bug. In a separate worktree from a fresh verified main, add tests before changing `services/intervals_icu.py`. For typed profiles, require a single exact Ride entry and reject cross-sport or duplicate Ride mappings. A Run eFTP-capable entry alone must never become bike FTP. Retain the proven legacy single untyped-capability interpretation only when no typed evidence conflicts, and cover backwards compatibility. Preserve existing LTHR legacy/scoped semantics and pace conversions. Unknown/conflicting/non-finite FTP must not propagate as a valid bike number; define validity in accordance with current range and existing tests. No backfill or change to effector rules; the existing resolution may use its declared fallback after a missing import.
+M0: review the draft, confirm scope and approval. The first slice fixes the observed import identity bug. In a separate worktree from a fresh verified main, add tests before changing `services/intervals_icu.py`. Apply the explicit import identity and numeric contract in the slice spec (review round 1). In particular, preserve the shared Ride/VirtualRide case, choose exact Ride over separate VirtualRide, and reject duplicate/cross-discipline groups, malformed values and conflicting legacy evidence. Preserve existing LTHR legacy/scoped semantics and pace conversions. No backfill or change to effector rules; the existing resolution may use its declared fallback after a missing import.
 
 M1: use `tests/smoke/test_athlete_profile.py` and `tests/smoke/test_sport_lthr_import.py` for direct RED tests and compatibility. Exercise normalized inputs through mock sync into isolated DB with a manual override; validate behavior of downstream context and frozen history, using `tests/smoke/test_threshold_manual_consumers.py` and `tests/smoke/test_threshold_planning.py` as applicable. Report if the safe fallback path needs a broader design; do not extend silently. Publish an isolated branch, PR and test evidence without merge; exact code owner is Domain/API Implementer after handoff. No work on the personal checkout.
 
@@ -76,7 +77,7 @@ Run the newly added tests on base to obtain genuine RED, then run all above on c
 
 ## Validation and Acceptance
 
-The first-cycle acceptance is exact equality on reordered synthetic inputs: Ride 200 and Run 300 -> bike FTP 200 in either order. Run-only or ambiguous Ride -> missing, not 300 or first match. Single valid legacy untyped control remains recognized; explicit invalid values and mixed identity are rejected. LTHR by sport and pace/CSS remain byte-equivalent on existing valid controls. Manual FTP still wins when selected; no historical snapshot or recorded TSS/plan changes. Show a mock sync/readback and focused plus complete contributor-safe checks before handoff. The M2 comparison must expose aligned and different bounds, missing vs suggested values, date/measurement distinct from fetch time, and explicit data gap if detailed HR evidence is absent.
+The first-cycle acceptance is exact equality on reordered synthetic inputs: Ride 200 and Run 300 -> bike FTP 200 in either order. Run-only or ambiguous Ride -> missing, not 300 or first match. Single valid legacy untyped control remains recognized; shared Ride/VirtualRide, separate groups, typed/untyped competition, invalid types/values and ambiguity follow the explicit slice spec. Test inclusive 1 and 1000 W and fractional FTP, with invalid inputs producing None without exceptions. LTHR by sport and pace/CSS remain byte-equivalent on existing valid controls. Manual FTP still wins when selected; no historical snapshot or recorded TSS/plan changes. Show a mock sync/readback and focused plus complete contributor-safe checks before handoff. The M2 comparison must expose aligned and different bounds, missing vs suggested values, date/measurement distinct from fetch time, and explicit data gap if detailed HR evidence is absent.
 
 ## Idempotence and Recovery
 
@@ -91,3 +92,6 @@ Source links are pinned to 1663e4229c2a605570a1542c885fb6b8444cb437. The reprodu
 M1 retains normalize_athlete_profile(raw: Mapping[str, Any]) -> Dict[str, Any], FTP in watts or None, existing LTHR and pace keys. No new library. Existing manual journal and API remain unchanged. M2 DTO and UI layout are not approved public contracts; the proposed row identity and semantics above are input to that separate contract review.
 
 Revision note, 2026-12-30: M0 draft from verified main after #950; identified order-dependent cycling FTP import and separated the narrow repair from future multi-provider comparison.
+
+
+Revision note, 2026-12-30 17:35Z: Owner approval recorded; Codex review round 1 P2s addressed by explicit shared/distinct cycling identity and FTP validation contract in slice spec. No product implementation or final checker confirmation yet.
