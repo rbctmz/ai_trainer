@@ -705,13 +705,58 @@ def get_activity_power_curve(activity_id: str) -> List[Mapping[str, Any]]:
     return get_client().get_activity_power_curve(activity_id)
 
 
+_CYCLING_SETTING_TYPES = frozenset({
+    "Ride", "VirtualRide", "MountainBike", "MountainBikeRide", "Gravel",
+    "GravelRide", "Track", "Cyclocross", "EBikeRide", "EMountainBikeRide",
+})
+
+
 def _cycling_sport_settings(raw: Mapping[str, Any]) -> Mapping[str, Any]:
-    """Pick the cycling entry from sportSettings by capability, not by index —
-    Intervals.icu does not document index 0 as a stable "this is cycling" slot."""
-    for entry in raw.get("sportSettings") or []:
-        if isinstance(entry, dict) and entry.get("eFTPSupported"):
-            return entry
-    return {}
+    """Select general cycling FTP by exact Ride identity (#951).
+
+    Shared cycling aliases are one group, not separate settings. The
+    eFTPSupported flag is a capability, not proof of sport identity;
+    it is only a compatibility hint for an exclusively untyped profile.
+    """
+    entries = [
+        entry for entry in raw.get("sportSettings") or []
+        if isinstance(entry, Mapping)
+    ]
+    rides = [
+        entry for entry in entries
+        if isinstance(entry.get("types"), list) and "Ride" in entry["types"]
+    ]
+    if rides:
+        if len(rides) != 1:
+            return {}
+        ride = rides[0]
+        if all(
+            isinstance(kind, str) and kind in _CYCLING_SETTING_TYPES
+            for kind in ride["types"]
+        ):
+            return ride
+        return {}
+
+    # Explicit non-Ride or malformed identity blocks legacy guessing.
+    for entry in entries:
+        types = entry.get("types")
+        if types is not None and not (isinstance(types, list) and not types):
+            return {}
+    legacy = [entry for entry in entries if entry.get("eFTPSupported") is True]
+    return legacy[0] if len(legacy) == 1 else {}
+
+
+def _cycling_ftp_watts(value: Any) -> float | None:
+    """Bound imported JSON numbers without coercing strings or bools.
+
+    Range-check before float conversion to reject huge integers safely.
+    Fractional watts are kept; the manual journal has its own integer rule.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not 1 <= value <= 1000:
+        return None
+    return float(value)
 
 
 def _running_sport_settings(raw: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -856,7 +901,7 @@ def normalize_athlete_profile(raw: Mapping[str, Any]) -> Dict[str, Any]:
         return number if number > 0 else None
 
     return {
-        "ftp": _positive_number(cycling.get("ftp")),
+        "ftp": _cycling_ftp_watts(cycling.get("ftp")),
         "weight_kg": _positive_number(raw.get("icu_weight")),
         # Preserve the bike-associated legacy scalar for existing TSS
         # consumers. Sport-scoped prescription input lives in lthr_by_sport.
