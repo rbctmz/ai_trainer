@@ -10,6 +10,9 @@ from statistics import median
 from utils.product_semantics import normalize_sport_key
 
 
+HISTORY_DAYS = 90
+
+
 def _number(value: object) -> float | None:
     if type(value) not in (float, int):
         return None
@@ -146,7 +149,7 @@ def _in_window(row: dict, sport: str, as_of: date) -> bool:
         day = date.fromisoformat(row.get("date"))
     except (ValueError, TypeError):
         return False
-    return day.isoformat() == row["date"] and 1 <= (as_of - day).days <= 90
+    return day.isoformat() == row["date"] and 1 <= (as_of - day).days <= HISTORY_DAYS
 
 
 def estimate_lthr(

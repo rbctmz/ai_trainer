@@ -836,7 +836,7 @@ export type LthrEstimateReason =
 
 export interface LthrObservation {
   date: string;
-  source: "activity" | "garmin_lap" | "intervals_lap" | "garmin_test" | "intervals_test";
+  source: "activity" | "garmin_lap" | "intervals_lap" | "garmin_test";
   minutes: number;
   avg_hr: number;
   basis: "power" | "pace" | "css" | "rpe";

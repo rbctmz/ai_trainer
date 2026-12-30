@@ -265,7 +265,7 @@ def _feedback(db, key, ids, score, *, status="active", revision=1):
     db.save_session_feedback({
         "fingerprint": f"{key}-{revision}", "target_key": key, "session_id": key,
         "match_snapshot": {}, "actual_activity_ids": ids, "completion_status": "completed",
-        "session_rpe_1_10": score, "source": "user", "session_end_provenance": "observed",
+        "session_rpe_1_10": score, "source": "user_web", "session_end_provenance": "observed",
         "status": status, "rule_version": "synthetic", "submitted_at": f"{athlete_local_date()}T10:00:00Z",
     })
 

@@ -9,7 +9,7 @@ routing as every other endpoint (api/deps.py::get_database).
 from __future__ import annotations
 
 import json
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, TypeVar
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from api.briefing_settings import get_briefing_frequency, set_briefing_frequency
 from api.deps import get_database
+from api.lthr_estimates import apply_lthr_estimate, read_lthr_estimates
 from api.thresholds import change_threshold, reject_threshold
 from data.database import Database
 from data.threshold_override_store import DISCIPLINES, FIELD_RANGES
@@ -77,6 +78,11 @@ class SetLthrThresholdRequest(BaseModel):
     )
 
 
+class ApplyLthrEstimateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(strict=True, min_length=64, max_length=64, pattern="^[0-9a-f]{64}$")
+
+
 def _media_type(request: Request) -> str:
     return request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
 
@@ -103,16 +109,25 @@ def _single_field(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return dict(pairs)
 
 
+_Payload = TypeVar("_Payload", bound=BaseModel)
+
+
+def _threshold_payload(request: Request, body: bytes, model: type[_Payload]) -> _Payload | None:
+    if _media_type(request) != "application/json":
+        return None
+    try:
+        raw = json.loads(body.decode("utf-8"), object_pairs_hook=_single_field)
+        return model.model_validate(raw)
+    except (ValueError, RecursionError):
+        return None
+
+
 def _put_threshold(
     db: Database, request: Request, body: bytes, field: Literal["ftp", "lthr"], sport: str,
 ) -> dict[str, Any]:
     model = SetFtpThresholdRequest if field == "ftp" else SetLthrThresholdRequest
-    try:
-        raw = json.loads(body.decode("utf-8"), object_pairs_hook=_single_field)
-        payload = model.model_validate(raw)
-    except (ValueError, RecursionError):
-        payload = None
-    if sport not in DISCIPLINES or payload is None or _media_type(request) != "application/json":
+    payload = _threshold_payload(request, body, model)
+    if sport not in DISCIPLINES or payload is None:
         reject_threshold(db, field, sport, "set")
         message = "Проверьте значение FTP." if field == "ftp" else "Проверьте дисциплину и порог ЧСС."
         raise HTTPException(422, message)
@@ -153,6 +168,35 @@ def reset_ftp(
 LthrSport = Annotated[str, Path(json_schema_extra={"enum": list(DISCIPLINES)})]
 
 
+@router.get("/thresholds/lthr/estimates")
+def get_lthr_estimates(
+    demo: bool = False,
+    db: Database = Depends(get_database),
+) -> dict[str, Any]:
+    return read_lthr_estimates(db, demo=demo)
+
+
+@router.post(
+    "/thresholds/lthr/{sport}/apply-estimate",
+    openapi_extra=_threshold_body(ApplyLthrEstimateRequest),
+)
+def post_lthr_estimate(
+    sport: LthrSport,
+    request: Request,
+    demo: bool = False,
+    body: bytes = Depends(_request_body),
+    db: Database = Depends(get_database),
+) -> dict[str, Any]:
+    payload = _threshold_payload(request, body, ApplyLthrEstimateRequest)
+    if sport not in DISCIPLINES or payload is None:
+        reject_threshold(db, "lthr", sport, "estimate")
+        raise HTTPException(422, "Проверьте дисциплину и подтверждение оценки.")
+    result = apply_lthr_estimate(db, sport, payload.token, demo=demo)
+    if result is None:
+        raise HTTPException(409, "Оценка устарела. Обновите данные и проверьте порог ещё раз.")
+    return result
+
+
 @router.put("/thresholds/lthr/{sport}", openapi_extra=_threshold_body(SetLthrThresholdRequest))
 def put_lthr(
     sport: LthrSport,
@@ -179,6 +223,9 @@ __all__ = [
     "put_ftp",
     "reset_ftp",
     "SetLthrThresholdRequest",
+    "ApplyLthrEstimateRequest",
+    "get_lthr_estimates",
+    "post_lthr_estimate",
     "put_lthr",
     "reset_lthr",
     "BriefingFrequencyRequest",

@@ -1,7 +1,7 @@
 {
   "meta": {
     "source": "web/lib/types.ts",
-    "source_sha256": "d5354ce793b365f5e34cb0116cafa3c9b34b48d3f34fc49f7bd67f961bafc742",
+    "source_sha256": "d260db15e72e135541bd809ba4da2c32ba670f54b2b9f2fc0622ead7a34daaa2",
     "registry": "tests/contracts/registry.json",
     "registry_sha256": "126ffc888096061aefbea0e00acca9b7f7c02b271d695dde25f33321b8986c2a"
   },
@@ -18599,8 +18599,7 @@
               "activity",
               "garmin_lap",
               "garmin_test",
-              "intervals_lap",
-              "intervals_test"
+              "intervals_lap"
             ],
             "widened": false,
             "items": null,
