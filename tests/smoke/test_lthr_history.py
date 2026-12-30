@@ -310,3 +310,31 @@ def test_internal_identity_detects_changed_proof_even_when_public_values_match()
     ):
         assert result == public
         assert identity != original
+
+
+def test_malformed_measurement_is_not_an_absent_measurement_for_rpe():
+    for measured in (False, "200", [200], float("inf"), float("nan"), 10**400):
+        _reject([_row(avg_power=measured, rpe=10)], "no_intensity")
+    rows = [_row(sport="swim", minutes=30, rpe=9, distance_km=10**307)]
+    _reject(rows, "no_intensity", sport="swim", reference=None)
+    rows[0]["intervals"] = _icu(_icu_lap(1800))
+    rows[0]["intervals"]["intervals"][0]["distance_meters"] = 10**307
+    _reject(rows, "no_intensity", sport="swim", reference=10**307)
+
+
+def test_decimal_values_at_inclusive_bounds_are_accepted():
+    rows = [_row(1, sport="run", minutes=45.015, distance_km=8.55285),
+            _row(2, sport="run", minutes=50, moving_duration_minutes=49, distance_km=9.8)]
+    accepted = _estimate(rows, sport="run", reference=300)[0]
+    assert accepted["value"] == 162
+    assert accepted["evidence"][0]["intensity"] == pytest.approx(95)
+
+
+def test_summary_preserves_source_fields_for_freshness_and_decimal_hr_limits():
+    rows = [_row(1, 122.3, max_hr=147.3, sport="run"), _row(2, 128.3, sport="run")]
+    slot, identity = _estimate(rows, sport="run", reference=300)
+    assert slot["spread_bpm"] == 6 and slot["value"] == 125
+    assert identity[0]["distance_km"] == 10 and identity[0]["moving_duration_minutes"] == 50
+    rows[0]["max_hr"] = 147
+    unchanged, changed = _estimate(rows, sport="run", reference=300)
+    assert unchanged == slot and changed != identity
