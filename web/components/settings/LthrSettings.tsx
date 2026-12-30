@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { KeyedMutator } from "swr";
-import { postJSON, putJSON } from "@/lib/api";
+import useSWR, { type KeyedMutator } from "swr";
+import { LthrHistoryEstimateView } from "./LthrHistoryEstimate";
+import { fetcher, postJSON, putJSON } from "@/lib/api";
 import { thresholdSourceLabel } from "@/lib/thresholdLabels";
 import type {
   AthleteProfileResponse, EffectiveLthrThreshold, LthrSport,
-  SetLthrThresholdRequest, ThresholdValue,
+  SetLthrThresholdRequest, ThresholdValue, LthrEstimatesResponse,
 } from "@/lib/types";
 
 const sports: [LthrSport, string][] = [
@@ -29,9 +30,11 @@ interface EditorProps {
   busy: boolean;
   acquire: () => boolean;
   release: () => void;
+  estimates: LthrEstimatesResponse | undefined;
+  refreshEstimates: () => void;
 }
 
-function SportEditor({ sport, label, value, update, busy, acquire, release }: EditorProps) {
+function SportEditor({ sport, label, value, update, busy, acquire, release, estimates, refreshEstimates }: EditorProps) {
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState<"save" | "reset" | null>(null);
   const [message, setMessage] = useState("");
@@ -118,6 +121,7 @@ function SportEditor({ sport, label, value, update, busy, acquire, release }: Ed
           </button>
         </div>
       )}
+      {estimates?.[sport] && <LthrHistoryEstimateView sport={sport} estimate={estimates[sport]} period={`${estimates.from_date} — ${estimates.to_date}`} busy={busy} acquire={acquire} release={release} update={update} refresh={refreshEstimates} />}
       {message && <p role={failed ? "alert" : "status"} className="mt-2 text-sm text-ink">{message}</p>}
     </fieldset>
   );
@@ -128,6 +132,7 @@ export function LthrSettings({ data, mutate }: {
   mutate: KeyedMutator<AthleteProfileResponse>;
 }) {
   const values = data.effective_thresholds?.lthr_by_sport;
+  const { data: estimates, error: estimateError, isLoading: estimatesLoading, mutate: refreshEstimates } = useSWR<LthrEstimatesResponse>("/api/settings/thresholds/lthr/estimates", fetcher);
   const hasValues = Boolean(values);
   useEffect(() => {
     // The late profile can move coverage below the viewport. Respect a user
@@ -168,10 +173,13 @@ export function LthrSettings({ data, mutate }: {
         Синхронизация сохраняет ручной выбор. История и готовые планы не меняются.
         Intervals.icu рассчитывает цели по пульсу от своего порога.
       </p>
+      <p className="mt-2 text-sm text-ink-soft">LTHR — приблизительная частота пульса около лактатного порога. Оценка по истории не является точным измерением.</p>
+      {estimatesLoading && <p role="status">Загружаем оценки…</p>}
+      {estimateError && <p role="alert">Не удалось загрузить оценки. <button type="button" className="underline" onClick={() => void refreshEstimates()}>Повторить</button></p>}
       <div className="mt-3 grid gap-3 lg:grid-cols-3">
         {sports.map(([sport, label]) => values[sport] && (
           <SportEditor key={sport} sport={sport} label={label} value={values[sport]}
-            update={v => update(sport, v)} busy={busy} acquire={acquire} release={release} />
+            update={v => update(sport, v)} busy={busy} acquire={acquire} release={release} estimates={estimates} refreshEstimates={() => void refreshEstimates()} />
         ))}
       </div>
     </section>
