@@ -115,3 +115,80 @@ def test_keyboard_reset_and_dashboard_empty_profile(web_stack):
             expect(card).to_contain_text(number + " уд/мин")
     finally:
         page.close()
+
+
+def test_dashboard_shows_manual_and_import_without_duplicate_block(web_stack):
+    page = web_stack.page.context.new_page()
+    state = _profile_payload()
+    state["has_data"] = True
+    state["profile"] = {"lthr": 155, "lthr_by_sport": None, "source": "intervals_icu"}
+    run = state["effective_thresholds"]["lthr_by_sport"]["run"]
+    run.update(profile_value=180, profile_status="valid")
+    page.route("**/api/athlete-profile*", lambda route: route.fulfill(json=state))
+    try:
+        page.set_viewport_size({"width": 320, "height": 844})
+        page.goto(web_stack.web_base + "/dashboard")
+        block = page.get_by_text("Порог ЧСС для нагрузки (LTHR)", exact=True).locator("..")
+        expect(block).to_contain_text("175 уд/мин · Ручное значение")
+        expect(block).to_contain_text("Из профиля: 180 уд/мин")
+        expect(page.get_by_text("Порог ЧСС (LTHR)", exact=True)).to_have_count(0)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    finally:
+        page.close()
+
+
+def test_save_retry_keeps_other_drafts_and_locks_pending_commands(web_stack):
+    page = web_stack.page.context.new_page()
+    state = _profile_payload()
+    values = state["effective_thresholds"]["lthr_by_sport"]
+    for sport in ("bike", "swim"):
+        values[sport]["planning_usage"] = "not_used"
+    pending = []
+    failed_refresh = False
+
+    def profile(route):
+        if failed_refresh:
+            route.fulfill(status=503, json={"detail": "unavailable"})
+        else:
+            route.fulfill(json=state)
+
+    page.route("**/api/athlete-profile*", profile)
+    page.route("**/api/settings/thresholds/lthr/**", lambda route: pending.append(route))
+    try:
+        page.goto(web_stack.web_base + "/settings#thresholds")
+        bike = page.get_by_role("group", name="Велосипед", exact=True)
+        other = bike.get_by_label("LTHR, уд/мин")
+        other.fill("160")
+        group = page.get_by_role("group", name="Бег", exact=True)
+        field = group.get_by_label("LTHR, уд/мин")
+        field.fill("185")
+        save = group.get_by_role("button", name="Сохранить LTHR")
+        with page.expect_request("**/thresholds/lthr/run?demo=1"):
+            save.evaluate("el => { el.click(); el.click() }")
+        expect(field).to_be_disabled()
+        expect(other).to_be_disabled()
+        expect(group.get_by_role("button", name="Вернуть автоматический выбор")).to_be_disabled()
+        assert len(pending) == 1
+        pending[0].fulfill(status=503, json={"detail": "unavailable"})
+        expect(group.get_by_role("alert")).to_be_visible()
+        expect(field).to_have_value("185")
+        expect(other).to_have_value("160")
+        with page.expect_request("**/thresholds/lthr/run?demo=1"):
+            save.click()
+        assert len(pending) == 2
+        assert all(r.request.post_data_json == {"value": 185} for r in pending)
+        result = {"source": "manual", "value": 185}
+        values["run"].update(manual_value=185, tss=result, planning=result)
+        failed_refresh = True
+        pending[1].fulfill(json=values["run"])
+        expect(group.get_by_text("Порог сохранён.")).to_be_visible()
+        expect(page.get_by_text("Не удалось обновить пороги.", exact=False)).to_be_visible()
+        expect(other).to_have_value("160")
+        expect(field).to_have_value("")
+        expect(group).to_contain_text("185 уд/мин")
+        failed_refresh = False
+        page.get_by_role("button", name="Обновить пороги").click()
+        expect(page.get_by_text("Не удалось обновить пороги.", exact=False)).to_have_count(0)
+        expect(other).to_have_value("160")
+    finally:
+        page.close()

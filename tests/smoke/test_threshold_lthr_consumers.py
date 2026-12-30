@@ -243,3 +243,31 @@ def test_lthr_does_not_displace_power_zones_css_or_provider_and_repairs_pairs(tm
         for sport, _, method in cases:
             assert _activity_load(reopened, sport)[1] == method
         assert _activity_load(reopened, "cycling")[0] == 64.0
+
+
+@pytest.mark.parametrize("start, expected", [
+    ("2026-07-10T00:00:00Z", 57.3), ("2026-07-10", 64.0), (None, 64.0),
+])
+def test_intervals_provider_value_survives_local_lthr_repair(tmp_path, start, expected):
+    from services.activity_ingest import ingest_provider_activity, normalize_provider_activity
+
+    path = str(tmp_path / "intervals.db")
+    db = Database(path)
+    _profile(db)
+    _manual_event(db, "run", "set", 185, "2026-07-10 00:00:00")
+    _manual_event(db, "run", "reset", None, "2026-07-11 00:00:00")
+    candidate = normalize_provider_activity({
+        "id": "i770", "type": "Run", "start_date": start,
+        "start_date_local": "2026-07-10T11:00:00", "moving_time": 3600,
+        "average_heartrate": 140, "icu_training_load": 90,
+    }, "intervals")
+    key = ingest_provider_activity(db, candidate, primary_source="intervals")["canonical_activity_id"]
+    assert _activity_load(db, key) == (90, "intervals_icu_provider_fallback")
+    for _ in range(2):
+        reopened = Database(path)
+        assert _activity_load(reopened, key) == (expected, "hr_tss_run")
+        with closing(reopened._connect()) as conn:
+            assert conn.execute(
+                "SELECT provider_tss FROM activity_provider_links WHERE canonical_activity_id = ?",
+                (key,),
+            ).fetchone() == (90,)
