@@ -128,7 +128,15 @@ function SportEditor({ sport, label, value, update, busy, acquire, release, esti
           </button>
         </div>
       )}
-      {estimates?.[sport] && <LthrHistoryEstimateView sport={sport} estimate={estimates[sport]} period={`${estimates.from_date} — ${estimates.to_date}`} busy={busy || estimateUnavailable} acquire={acquire} release={release} update={update} refresh={refreshEstimates} refreshProfile={refreshProfile} revision={revision} manualRevision={manualRevision} />}
+      {estimates?.[sport] && (
+        <LthrHistoryEstimateView
+          sport={sport} estimate={estimates[sport]}
+          fromDate={estimates.from_date} toDate={estimates.to_date}
+          busy={busy || estimateUnavailable} acquire={acquire} release={release}
+          update={update} refresh={refreshEstimates} refreshProfile={refreshProfile}
+          revision={revision} manualRevision={manualRevision}
+        />
+      )}
       {message && <p role={failed ? "alert" : "status"} className="mt-2 text-sm text-ink">{message}</p>}
     </fieldset>
   );
