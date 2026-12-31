@@ -32,13 +32,17 @@ interface EditorProps {
   release: () => void;
   estimates: LthrEstimatesResponse | undefined;
   refreshEstimates: () => void;
+  refreshProfile: () => void;
+  revision: number;
+  estimateUnavailable: boolean;
 }
 
-function SportEditor({ sport, label, value, update, busy, acquire, release, estimates, refreshEstimates }: EditorProps) {
+function SportEditor({ sport, label, value, update, busy, acquire, release, estimates, refreshEstimates, refreshProfile, revision, estimateUnavailable }: EditorProps) {
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState<"save" | "reset" | null>(null);
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
+  useEffect(() => { setMessage(""); setFailed(false); }, [revision]);
   const valid = /^\d+$/.test(draft) && Number(draft) >= 1 && Number(draft) <= 250;
   const already = valid && value.manual_value === Number(draft);
   const id = `lthr-${sport}`;
@@ -57,6 +61,7 @@ function SportEditor({ sport, label, value, update, busy, acquire, release, esti
         ? await postJSON<EffectiveLthrThreshold>(`/api/settings/thresholds/lthr/${sport}/reset`, undefined)
         : await putJSON<EffectiveLthrThreshold>(`/api/settings/thresholds/lthr/${sport}`, payload);
       await update(next);
+      refreshEstimates();
       setDraft("");
       setMessage(reset ? "Автоматический выбор восстановлен." : "Порог сохранён.");
     } catch {
@@ -121,7 +126,7 @@ function SportEditor({ sport, label, value, update, busy, acquire, release, esti
           </button>
         </div>
       )}
-      {estimates?.[sport] && <LthrHistoryEstimateView sport={sport} estimate={estimates[sport]} period={`${estimates.from_date} — ${estimates.to_date}`} busy={busy} acquire={acquire} release={release} update={update} refresh={refreshEstimates} />}
+      {estimates?.[sport] && <LthrHistoryEstimateView sport={sport} estimate={estimates[sport]} period={`${estimates.from_date} — ${estimates.to_date}`} busy={busy || estimateUnavailable} acquire={acquire} release={release} update={update} refresh={refreshEstimates} refreshProfile={refreshProfile} revision={revision} />}
       {message && <p role={failed ? "alert" : "status"} className="mt-2 text-sm text-ink">{message}</p>}
     </fieldset>
   );
@@ -134,6 +139,7 @@ export function LthrSettings({ data, mutate }: {
   const values = data.effective_thresholds?.lthr_by_sport;
   const { data: estimates, error: estimateError, isLoading: estimatesLoading, mutate: refreshEstimates } = useSWR<LthrEstimatesResponse>("/api/settings/thresholds/lthr/estimates", fetcher);
   const hasValues = Boolean(values);
+  const hasEstimates = Boolean(estimates);
   useEffect(() => {
     // The late profile can move coverage below the viewport. Respect a user
     // who has since moved focus to a different setting.
@@ -141,12 +147,14 @@ export function LthrSettings({ data, mutate }: {
       (document.activeElement?.id === "coverage-heading" || document.activeElement === document.body)) {
       document.getElementById("coverage")?.scrollIntoView();
     }
-  }, [hasValues]);
+  }, [hasValues, hasEstimates]);
   const lock = useRef(false);
   const [busy, setBusy] = useState(false);
+  const [revision, setRevision] = useState(0);
   function acquire() {
     if (lock.current) return false;
     lock.current = true;
+    setRevision(current => current + 1);
     setBusy(true);
     return true;
   }
@@ -179,7 +187,7 @@ export function LthrSettings({ data, mutate }: {
       <div className="mt-3 grid gap-3 lg:grid-cols-3">
         {sports.map(([sport, label]) => values[sport] && (
           <SportEditor key={sport} sport={sport} label={label} value={values[sport]}
-            update={v => update(sport, v)} busy={busy} acquire={acquire} release={release} estimates={estimates} refreshEstimates={() => void refreshEstimates()} />
+            update={v => update(sport, v)} busy={busy} acquire={acquire} release={release} estimates={estimates} refreshEstimates={() => void refreshEstimates()} refreshProfile={() => void mutate()} revision={revision} estimateUnavailable={Boolean(estimateError)} />
         ))}
       </div>
     </section>
