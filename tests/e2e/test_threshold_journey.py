@@ -19,7 +19,7 @@ def test_manual_ftp_survives_import_then_resets_from_dashboard(web_stack):
     writes = []
 
     def track(request):
-        if "/api/settings/thresholds/" in request.url:
+        if "/api/settings/thresholds/" in request.url and request.method != "GET":
             writes.append((request.method, request.url, request.post_data))
 
     page.on("request", track)

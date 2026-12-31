@@ -323,3 +323,70 @@ def test_read_profile_history_and_journal_in_one_snapshot(api, monkeypatch):
     latest = _read(client)["run"]
     assert latest["reason"] == "no_history"
     assert latest["current"] == {"source": "manual", "value": 189}
+
+
+@pytest.mark.parametrize("primary", ["intervals", "garmin"])
+def test_real_provider_normalization_merge_and_adoption_preserve_provider_facts(api, primary):
+    from services.activity_ingest import ingest_provider_activity, normalize_provider_activity
+
+    client, db = api
+    db.save_athlete_profile(profile())
+    bike = [row for row in efforts(athlete_local_date()) if row["sport"] == "cycling"]
+    for index, row in enumerate(bike):
+        key = str(333 + index)
+        native = normalize_provider_activity({**row, "activity_id": key, "source_tss": 81}, "garmin")
+        copy = normalize_provider_activity({
+            "id": f"i{key}", "type": "Ride", "external_id": key, "source": "GARMIN_CONNECT",
+            "start_date_local": row["started_at_utc"], "start_date": row["started_at_utc"],
+            "moving_time": 3000, "elapsed_time": 3000, "icu_average_watts": 240,
+            "average_heartrate": row["avg_hr"], "max_heartrate": row["max_hr"],
+            "icu_training_load": 90, "distance": 25000,
+        }, "intervals")
+        # The two days arrive in opposite orders, each with a duplicate import.
+        for candidate in ((native, copy, native) if index else (copy, native, copy)):
+            ingest_provider_activity(db, candidate, primary_source=primary)
+        if not index:
+            first = _read(client)["bike"]
+            assert first["reason"] == "one_day" and first["activity_count"] == 1
+    shown = _read(client)["bike"]
+    assert shown["value"] == 153 and shown["activity_count"] == 2
+    links = _sql(db, "SELECT * FROM activity_provider_links ORDER BY id")
+    facts = _sql(db, "SELECT * FROM activities ORDER BY activity_id")
+    assert len(links) == 4 and len(facts) == 2
+    assert _apply(client, "bike", shown["token"]).status_code == 200
+    assert links == _sql(db, "SELECT * FROM activity_provider_links ORDER BY id")
+    assert facts == _sql(db, "SELECT * FROM activities ORDER BY activity_id")
+
+
+def test_only_attributed_athlete_feedback_can_fill_a_missing_reference(api):
+    client, db = api
+    rows = [r for r in efforts(athlete_local_date()) if r["sport"] == "running"]
+    db.save_activities(rows)
+    for index, row in enumerate(rows):
+        _feedback(db, f"rating-{index}", [row["activity_id"]], 9)
+    assert _read(client)["run"]["value"] == 164
+    for clause in (
+        "source='admin_resolve'", "completion_status='partial'", "actual_activity_ids_json='{'",
+    ):
+        _sql(db, f"UPDATE session_feedback SET {clause} WHERE target_key='rating-0'")
+        assert _read(client)["run"]["reason"] == "one_day"
+        _sql(db, """UPDATE session_feedback SET source='user_web', completion_status='completed',
+                  actual_activity_ids_json=json_array(?) WHERE target_key='rating-0'""",
+             (rows[0]["activity_id"],))
+    _feedback(db, "conflict", [rows[0]["activity_id"]], 5)
+    assert _read(client)["run"]["reason"] == "one_day"
+
+
+@pytest.mark.parametrize("sport", EXPECTED)
+def test_high_hr_on_easy_days_and_an_isolated_peak_do_not_recommend_a_threshold(api, sport):
+    client, db = api
+    db.save_athlete_profile(profile())
+    rows = efforts(athlete_local_date())
+    db.save_activities([{
+        **row, "avg_hr": 179, "max_hr": 195 if index % 2 else 215,
+        "avg_power": 120, "distance_km": row["distance_km"] * .6,
+    } for index, row in enumerate(rows)])
+    slot = _read(client)[sport]
+    assert slot["activity_count"] == 2 and slot["reason"] == "no_intensity"
+    assert slot["value"] is slot["quality"] is slot["token"] is None
+    assert not _events(db, sport)
