@@ -1,22 +1,22 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, postJSON } from "@/lib/api";
 import { thresholdSourceLabel } from "@/lib/thresholdLabels";
 import type { EffectiveLthrThreshold, LthrHistoryEstimate, LthrSport } from "@/lib/types";
 
 const reasons = {
   no_history: "Нет подходящей истории тренировок.",
-  no_heart_rate: "Недостаточно данных о пульсе.",
-  no_continuous_effort: "Не найдено подходящее непрерывное усилие.",
-  no_intensity: "Не удалось подтвердить интенсивность усилия.",
-  one_day: "Нужны подходящие усилия в разные дни.",
+  no_heart_rate: "Нужны подходящие тренировки с данными среднего и максимального пульса.",
+  no_continuous_effort: "Нужны непрерывные усилия подходящей длительности с данными о движении.",
+  no_intensity: "Не хватает данных мощности или темпа относительно порога либо оценки усилия всей тренировки.",
+  one_day: "Нужны подходящие усилия в разные дни, минимум за два дня.",
   too_old: "Последнее подходящее усилие устарело.",
   disagreement: "Результаты усилий слишком различаются.",
   already_manual: "Это значение уже установлено вручную.",
 };
 
-export function LthrHistoryEstimateView({ sport, estimate, period, busy, acquire, release, update, refresh, refreshProfile, revision }: {
+export function LthrHistoryEstimateView({ sport, estimate, period, busy, acquire, release, update, refresh, refreshProfile, revision, manualRevision }: {
   sport: LthrSport;
   estimate: LthrHistoryEstimate;
   period: string;
@@ -27,9 +27,13 @@ export function LthrHistoryEstimateView({ sport, estimate, period, busy, acquire
   refresh: () => void;
   refreshProfile: () => void;
   revision: number;
+  manualRevision: number;
 }) {
   const [preview, setPreview] = useState<LthrHistoryEstimate | null>(null);
   const [message, setMessage] = useState("");
+  const previewRef = useRef<HTMLDivElement>(null);
+  const applyRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => { setPreview(null); }, [manualRevision]);
   useEffect(() => { setMessage(""); }, [revision]);
   async function apply() {
     if (!preview?.token || !acquire()) return;
@@ -61,34 +65,37 @@ export function LthrHistoryEstimateView({ sport, estimate, period, busy, acquire
   return (
     <div className="mt-4 border-t border-surface-border pt-3 text-sm text-ink">
       <h4 className="font-semibold">Оценка по истории</h4>
+      {estimate.status === "available" && estimate.value != null ? (
+        <>
+          <p className="mt-2 text-xl font-bold tabular-nums">{estimate.value} уд/мин</p>
+          <p className="text-ink-soft">{estimate.quality === "consistent" ? "Согласованные наблюдения" : "Ограниченные данные"}{estimate.spread_bpm != null && ` · размах ${number(estimate.spread_bpm)} уд/мин`}</p>
+        </>
+      ) : <p className="mt-2">{estimate.reason ? reasons[estimate.reason] : "Оценка недоступна."}</p>}
+      {estimate.reason === "already_manual" && <p>{reasons.already_manual}</p>}
       <p className="mt-1 text-ink-soft">{period.split(" — ").map(date).join(" — ")} · просмотрено тренировок — {estimate.activity_count}</p>
       <p className="text-ink-soft">Отобрано наблюдений — {estimate.evidence.length}</p>
-      {estimate.status === "available" && estimate.value != null
-        ? <p className="mt-1 font-semibold">{estimate.value} уд/мин · {estimate.quality === "consistent" ? "согласованные наблюдения" : "ограниченные данные"}</p>
-        : <p className="mt-1">{estimate.reason ? reasons[estimate.reason] : "Оценка недоступна."}</p>}
-      {estimate.reason === "already_manual" && <p>{reasons.already_manual}</p>}
-      {estimate.spread_bpm != null && <p className="text-ink-soft">Размах — {estimate.spread_bpm} уд/мин</p>}
       <details className="mt-2 text-ink-soft">
         <summary className="cursor-pointer font-medium text-ink">Основания и ограничения</summary>
-        <p>Для оценки нужны подходящие усилия в разные дни, последнее не старше 30 дней. Размах показывает различие между наблюдениями, а не точность измерения. Оценка приблизительна, условия и погрешность датчика могут повлиять на результат. {sport === "swim" && "Измерение пульса в воде особенно ограничено."}</p>
-        <ul className="mt-1 list-inside list-disc">
+        <p>Оценка основана на медиане средней ЧСС за 2–5 разных дней. Последнее усилие должно быть за 30 дней, размах не более 6 уд/мин. Для бега и велосипеда нужны 45–60 минут либо соседние отрезки 10 и 20 минут. Для плавания нужны 30–60 минут или около километра за 10–30 минут. Интенсивность подтверждается мощностью или скоростью этого спорта, для всей тренировки может использоваться субъективная оценка усилия.</p>
+        <p className="mt-2">Сводные данные не раскрывают каждую паузу и качество каждого измерения. Условия и погрешность датчика влияют на результат. {sport === "swim" && "Измерение пульса в воде особенно ограничено."}</p>
+        <ul className="mt-3 space-y-2 border-t border-surface-border pt-2">
           {estimate.evidence.map((item, index) => {
             let source = "Тренировка";
             if (item.source === "garmin_lap" || item.source === "intervals_lap") source = "Круг";
             if (item.source === "garmin_test") source = "Отрезки 10 и 20 минут, пульс последних 20 минут";
             const basis = { power: "% от FTP", pace: "% пороговой скорости бега", css: "% пороговой скорости плавания", rpe: "из 10 по оценке усилия" }[item.basis];
-            return <li key={`${item.date}-${index}`}>{date(item.date)} · {source} · {number(item.minutes)} мин · {number(item.avg_hr)} уд/мин · {number(item.intensity)} {basis}</li>;
+            return <li className="rounded-lg bg-surface-muted p-2" key={`${item.date}-${index}`}>{date(item.date)} · {source} · {number(item.minutes)} мин · {number(item.avg_hr)} уд/мин · {number(item.intensity)} {basis}</li>;
           })}
         </ul>
       </details>
       {estimate.status === "available" && estimate.token && !preview && (
-        <button type="button" disabled={busy} onClick={() => { setPreview({ ...estimate }); setMessage(""); }} className="mt-2 min-h-11 rounded-lg border border-surface-border px-3 font-semibold disabled:opacity-60">Применить оценку</button>
+        <button ref={applyRef} type="button" disabled={busy} onClick={() => { setPreview({ ...estimate }); setMessage(""); requestAnimationFrame(() => previewRef.current?.focus()); }} className="mt-2 min-h-11 rounded-lg border border-surface-border px-3 font-semibold disabled:opacity-60">Применить оценку</button>
       )}
-      {preview && <div className="mt-2 rounded-lg border border-tone-warning/30 bg-tone-warning/10 p-3">
+      {preview && <div ref={previewRef} tabIndex={-1} className="mt-2 rounded-lg border border-tone-warning/30 bg-tone-warning/10 p-3">
         <p>Для {sportLabel}. Было — {preview.current.value == null ? "нет значения" : `${preview.current.value} уд/мин · ${thresholdSourceLabel(preview.current.source)}`}. Станет — {preview.value} уд/мин вручную.</p>
-        <p>Подтверждение закрепит ручной приоритет. История и готовые планы не изменятся.</p>
+        <p>После подтверждения это будет ручное значение до сброса. История и готовые планы не изменятся.</p>
         <button type="button" disabled={busy} onClick={apply} className="mt-2 min-h-11 rounded-lg bg-accent px-3 font-semibold text-accent-foreground disabled:opacity-60">Подтвердить оценку</button>{" "}
-        <button type="button" disabled={busy} onClick={() => setPreview(null)} className="min-h-11 px-3 underline">Отмена</button>
+        <button type="button" disabled={busy} onClick={() => { setPreview(null); requestAnimationFrame(() => applyRef.current?.focus()); }} className="min-h-11 px-3 underline">Отмена</button>
       </div>}
       {message && <p role="status" className="mt-2">{message}</p>}
     </div>

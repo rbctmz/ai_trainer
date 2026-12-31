@@ -18,6 +18,11 @@ def test_estimate_requires_explicit_confirmation(web_stack):
         page.keyboard.press("Enter")
         assert writes == []
         expect(group).to_contain_text("Было")
+        expect(group.locator("[tabindex='-1']")).to_be_focused()
+        group.get_by_role("button", name="Отмена").click()
+        expect(group.get_by_role("button", name="Применить оценку")).to_be_focused()
+        assert writes == []
+        group.get_by_role("button", name="Применить оценку").click()
         group.get_by_role("button", name="Подтвердить оценку").focus()
         page.keyboard.press("Enter")
         assert writes == [{"token": "sample-token"}]
@@ -133,5 +138,23 @@ def test_manual_save_and_reset_refresh_estimates(web_stack):
         group.get_by_role("button", name="Вернуть автоматический выбор").click()
         expect(group.get_by_text("Автоматический выбор восстановлен.")).to_be_visible()
         assert len(calls) >= 3
+    finally:
+        page.close()
+
+
+def test_manual_save_closes_previous_estimate_preview(web_stack):
+    page = web_stack.page.context.new_page()
+    entry = {"status": "available", "reason": None, "quality": "consistent", "value": 175, "activity_count": 3, "evidence": [], "spread_bpm": 3, "current": {"value": 160, "source": "profile"}, "token": "old-token"}
+    response = {"method": "history_v1", "from_date": "2026-09-01", "to_date": "2026-11-30", "bike": entry, "run": entry, "swim": entry}
+    page.route("**/api/settings/thresholds/lthr/estimates*", lambda route: route.fulfill(json=response))
+    page.route("**/api/settings/thresholds/lthr/run*", lambda route: route.fulfill(status=503, json={}))
+    try:
+        page.goto(web_stack.web_base + "/settings#thresholds")
+        group = page.get_by_role("group", name="Бег")
+        group.get_by_role("button", name="Применить оценку").click()
+        group.get_by_label("LTHR, уд/мин").fill("185")
+        group.get_by_role("button", name="Сохранить LTHR").click()
+        expect(group.get_by_role("button", name="Подтвердить оценку")).to_have_count(0)
+        expect(group.get_by_label("LTHR, уд/мин")).to_have_value("185")
     finally:
         page.close()
