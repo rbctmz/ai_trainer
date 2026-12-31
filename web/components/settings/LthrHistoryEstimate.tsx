@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, postJSON } from "@/lib/api";
 import { thresholdSourceLabel } from "@/lib/thresholdLabels";
-import type { EffectiveLthrThreshold, LthrHistoryEstimate, LthrSport } from "@/lib/types";
+import type {
+  ApplyLthrEstimateRequest, EffectiveLthrThreshold, LthrHistoryEstimate, LthrSport,
+} from "@/lib/types";
 
 const reasons = {
   no_history: "Нет подходящей истории тренировок.",
@@ -43,7 +45,8 @@ export function LthrHistoryEstimateView({
     if (!preview?.token || !acquire()) return;
     try {
       const result = await postJSON<EffectiveLthrThreshold>(
-        `/api/settings/thresholds/lthr/${sport}/apply-estimate`, { token: preview.token },
+        `/api/settings/thresholds/lthr/${sport}/apply-estimate`,
+        { token: preview.token } satisfies ApplyLthrEstimateRequest,
       );
       await update(result);
       setPreview(null);
