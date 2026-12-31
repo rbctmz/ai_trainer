@@ -35,6 +35,7 @@ from api.routers.system import _seed_demo_plan  # noqa: E402
 from data.database import Database  # noqa: E402
 from services.demo_mode import activate_demo_mode  # noqa: E402
 from tests.contracts.conformance import find_extra_fields, validate  # noqa: E402
+from tests.smoke._lthr_estimate_fixtures import EXPECTED as ESTIMATES, seed_estimates  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS_DIR = REPO_ROOT / "tests" / "contracts"
@@ -289,6 +290,10 @@ def test_endpoint_scenario(path: str, interface: str, scenario: dict, network_gu
         if sport_lthr == "manual" or method == "POST":
             db.record_manual_threshold("lthr", scenario.get("path_params", {}).get("sport", "run"), 185)
         client = TestClient(app)
+    elif scenario.get("lthr_history"):
+        db = _build_state(scenario["state"], suffix=f"-history-{uuid4()}")
+        seed_estimates(db)
+        client = TestClient(app)
     elif threshold_fixture:
         from config.settings import Settings
 
@@ -314,6 +319,11 @@ def test_endpoint_scenario(path: str, interface: str, scenario: dict, network_gu
         url = url.replace(f"{{{name}}}", _resolve_param(db, client, source))
 
     body = scenario.get("json")
+    if scenario.get("lthr_history") and method == "POST":
+        preview = client.get("/api/settings/thresholds/lthr/estimates")
+        assert preview.status_code == 200
+        body = {"token": preview.json()[scenario["path_params"]["sport"]]["token"]}
+
     def cycle_build_body(value):
         context = client.get("/api/planning/cycles/current").json()
         return {**value, "action": "start_new", "start_date": context["athlete_day"],
@@ -362,11 +372,16 @@ def test_endpoint_scenario(path: str, interface: str, scenario: dict, network_gu
         ftp = payload["effective_thresholds"]["ftp"]
         assert ftp["tss"] == ftp["planning"] == {"value": 255, "source": "manual"}
         assert ftp["after_reset"] == scenario["after_reset"]
-    if interface == "EffectiveLthrThreshold":
+    if interface == "LthrEstimatesResponse":
+        for key, value in ESTIMATES.items():
+            assert payload[key]["value"] == (value if scenario.get("lthr_history") else None)
+    elif interface == "EffectiveLthrThreshold":
         sport = scenario["path_params"]["sport"]
         slots = client.get("/api/athlete-profile").json()["effective_thresholds"]["lthr_by_sport"]
         assert payload == slots[sport]
-        if method == "PUT":
+        if scenario.get("lthr_history"):
+            assert payload["manual_value"] == ESTIMATES[sport]
+        elif method == "PUT":
             assert payload["tss"] == payload["planning"] == {"value": body["value"], "source": "manual"}
         else:
             assert payload["manual_value"] is None

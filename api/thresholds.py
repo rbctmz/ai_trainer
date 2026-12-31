@@ -78,11 +78,14 @@ def read_thresholds(
     )
 
 
+ThresholdAction = Literal["set", "reset", "estimate"]
+
+
 def _audit(
     db: Database,
     field: Literal["ftp", "lthr"],
     sport: str,
-    action: Literal["set", "reset"],
+    action: ThresholdAction,
     outcome: str,
     *,
     transaction: sqlite3.Connection | None = None,
@@ -91,7 +94,7 @@ def _audit(
     token = str(uuid4())
     sport = sport if sport in DISCIPLINES else "unknown"
     names = {"bike": "велосипеда", "run": "бега", "swim": "плавания", "unknown": "неизвестной дисциплины"}
-    command = "Установка" if action == "set" else "Сброс"
+    command = {"set": "Установка", "reset": "Сброс", "estimate": "Принятие оценки"}[action]
     label = "FTP" if field == "ftp" else "порога ЧСС"
     record_agent_decision(
         db,
@@ -111,9 +114,34 @@ def reject_threshold(
     db: Database,
     field: Literal["ftp", "lthr"],
     sport: str,
-    action: Literal["set", "reset"],
+    action: ThresholdAction,
+    *,
+    transaction: sqlite3.Connection | None = None,
 ) -> None:
-    _audit(db, field, sport, action, "rejected")
+    _audit(db, field, sport, action, "rejected", transaction=transaction)
+
+
+def change_threshold_in_transaction(
+    db: Database,
+    conn: sqlite3.Connection,
+    field: Literal["ftp", "lthr"],
+    sport: str,
+    *,
+    value: int | None,
+    from_estimate: bool = False,
+) -> dict[str, Any]:
+    """Append and audit a decision under the caller's write lock."""
+    journal = ThresholdOverrideStore(conn)
+    action: ThresholdAction
+    if value is None:
+        action = "reset"
+        changed = journal.record_reset(field, sport)
+    else:
+        action = "estimate" if from_estimate else "set"
+        changed = journal.record_set(field, sport, value)
+    _, result = _read_threshold(db, conn, db._get_athlete_profile(conn), field, sport)
+    _audit(db, field, sport, action, "applied" if changed else "no_change", transaction=conn)
+    return result
 
 
 @backup_boundary("user_command")
@@ -123,13 +151,4 @@ def change_threshold(
     """Only explicit reset routes pass None. Commit before backup runs."""
     with closing(db._connect()) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
-        journal = ThresholdOverrideStore(conn)
-        if value is None:
-            action = "reset"
-            changed = journal.record_reset(field, sport)
-        else:
-            action = "set"
-            changed = journal.record_set(field, sport, value)
-        _, result = _read_threshold(db, conn, db._get_athlete_profile(conn), field, sport)
-        _audit(db, field, sport, action, "applied" if changed else "no_change", transaction=conn)
-        return result
+        return change_threshold_in_transaction(db, conn, field, sport, value=value)

@@ -829,6 +829,46 @@ export interface SetLthrThresholdRequest {
   value: number;
 }
 
+/** #953. Estimates describe past efforts. Only the server can authorize adoption. */
+export type LthrEstimateReason =
+  | "no_history" | "no_heart_rate" | "no_continuous_effort" | "no_intensity"
+  | "one_day" | "too_old" | "disagreement" | "already_manual";
+
+export interface LthrObservation {
+  date: string;
+  source: "activity" | "garmin_lap" | "intervals_lap" | "garmin_test";
+  minutes: number;
+  avg_hr: number;
+  basis: "power" | "pace" | "css" | "rpe";
+  /** Percent of reference power or speed, or the athlete's effort score out of 10. */
+  intensity: number;
+}
+
+export interface LthrHistoryEstimate {
+  status: "available" | "insufficient" | "stale" | "inconsistent";
+  reason: LthrEstimateReason | null;
+  quality: "limited" | "consistent" | null;
+  value: number | null;
+  activity_count: number;
+  evidence: LthrObservation[];
+  spread_bpm: number | null;
+  current: ThresholdValue;
+  token: string | null;
+}
+
+export interface LthrEstimatesResponse {
+  method: "history_v1";
+  from_date: string;
+  to_date: string;
+  bike: LthrHistoryEstimate;
+  run: LthrHistoryEstimate;
+  swim: LthrHistoryEstimate;
+}
+
+export interface ApplyLthrEstimateRequest {
+  token: string;
+}
+
 export interface EffectiveThresholds {
   ftp: EffectiveFtpThreshold;
   /** Compatibility only. Sport-specific clients should read lthr_by_sport. */

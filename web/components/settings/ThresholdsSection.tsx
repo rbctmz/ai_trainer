@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { LthrSettings } from "@/components/settings/LthrSettings";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { fetcher, postJSON, putJSON } from "@/lib/api";
 import { formatWatts, thresholdSourceLabel } from "@/lib/thresholdLabels";
 import type { AthleteProfileResponse, EffectiveFtpThreshold, ThresholdContexts, ThresholdValue } from "@/lib/types";
@@ -40,6 +40,7 @@ function ResetPreview({ tss, planning }: ThresholdContexts) {
 }
 
 export function ThresholdsSection() {
+  const { mutate: mutateCache } = useSWRConfig();
   const { data, error, isLoading, mutate } = useSWR<AthleteProfileResponse>("/api/athlete-profile", fetcher);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState<"save" | "reset" | null>(null);
@@ -74,6 +75,7 @@ export function ThresholdsSection() {
       setDraft("");
       setMessage(action === "reset" ? "Автоматический выбор восстановлен." : "FTP сохранён.");
       void mutate();
+      void mutateCache("/api/settings/thresholds/lthr/estimates");
     } catch {
       setFailure(true);
       setMessage("Не удалось сохранить изменение. Попробуйте ещё раз.");

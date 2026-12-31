@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { KeyedMutator } from "swr";
-import { postJSON, putJSON } from "@/lib/api";
+import useSWR, { type KeyedMutator } from "swr";
+import { LthrHistoryEstimateView } from "./LthrHistoryEstimate";
+import { fetcher, postJSON, putJSON } from "@/lib/api";
 import { thresholdSourceLabel } from "@/lib/thresholdLabels";
 import type {
   AthleteProfileResponse, EffectiveLthrThreshold, LthrSport,
-  SetLthrThresholdRequest, ThresholdValue,
+  SetLthrThresholdRequest, ThresholdValue, LthrEstimatesResponse,
 } from "@/lib/types";
 
 const sports: [LthrSport, string][] = [
@@ -29,13 +30,20 @@ interface EditorProps {
   busy: boolean;
   acquire: () => boolean;
   release: () => void;
+  estimates: LthrEstimatesResponse | undefined;
+  refreshEstimates: () => void;
+  refreshProfile: () => void;
+  revision: number;
+  estimateUnavailable: boolean;
 }
 
-function SportEditor({ sport, label, value, update, busy, acquire, release }: EditorProps) {
+function SportEditor({ sport, label, value, update, busy, acquire, release, estimates, refreshEstimates, refreshProfile, revision, estimateUnavailable }: EditorProps) {
   const [draft, setDraft] = useState("");
+  const [manualRevision, setManualRevision] = useState(0);
   const [pending, setPending] = useState<"save" | "reset" | null>(null);
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
+  useEffect(() => { setMessage(""); setFailed(false); }, [revision]);
   const valid = /^\d+$/.test(draft) && Number(draft) >= 1 && Number(draft) <= 250;
   const already = valid && value.manual_value === Number(draft);
   const id = `lthr-${sport}`;
@@ -45,6 +53,7 @@ function SportEditor({ sport, label, value, update, busy, acquire, release }: Ed
 
   async function change(reset: boolean) {
     if ((!reset && (!valid || already)) || !acquire()) return;
+    setManualRevision(current => current + 1);
     setPending(reset ? "reset" : "save");
     setMessage("");
     setFailed(false);
@@ -54,6 +63,7 @@ function SportEditor({ sport, label, value, update, busy, acquire, release }: Ed
         ? await postJSON<EffectiveLthrThreshold>(`/api/settings/thresholds/lthr/${sport}/reset`, undefined)
         : await putJSON<EffectiveLthrThreshold>(`/api/settings/thresholds/lthr/${sport}`, payload);
       await update(next);
+      refreshEstimates();
       setDraft("");
       setMessage(reset ? "Автоматический выбор восстановлен." : "Порог сохранён.");
     } catch {
@@ -118,6 +128,15 @@ function SportEditor({ sport, label, value, update, busy, acquire, release }: Ed
           </button>
         </div>
       )}
+      {estimates?.[sport] && (
+        <LthrHistoryEstimateView
+          sport={sport} estimate={estimates[sport]}
+          fromDate={estimates.from_date} toDate={estimates.to_date}
+          busy={busy || estimateUnavailable} acquire={acquire} release={release}
+          update={update} refresh={refreshEstimates} refreshProfile={refreshProfile}
+          revision={revision} manualRevision={manualRevision}
+        />
+      )}
       {message && <p role={failed ? "alert" : "status"} className="mt-2 text-sm text-ink">{message}</p>}
     </fieldset>
   );
@@ -128,7 +147,9 @@ export function LthrSettings({ data, mutate }: {
   mutate: KeyedMutator<AthleteProfileResponse>;
 }) {
   const values = data.effective_thresholds?.lthr_by_sport;
+  const { data: estimates, error: estimateError, isLoading: estimatesLoading, mutate: refreshEstimates } = useSWR<LthrEstimatesResponse>("/api/settings/thresholds/lthr/estimates", fetcher);
   const hasValues = Boolean(values);
+  const hasEstimates = Boolean(estimates);
   useEffect(() => {
     // The late profile can move coverage below the viewport. Respect a user
     // who has since moved focus to a different setting.
@@ -136,12 +157,14 @@ export function LthrSettings({ data, mutate }: {
       (document.activeElement?.id === "coverage-heading" || document.activeElement === document.body)) {
       document.getElementById("coverage")?.scrollIntoView();
     }
-  }, [hasValues]);
+  }, [hasValues, hasEstimates]);
   const lock = useRef(false);
   const [busy, setBusy] = useState(false);
+  const [revision, setRevision] = useState(0);
   function acquire() {
     if (lock.current) return false;
     lock.current = true;
+    setRevision(current => current + 1);
     setBusy(true);
     return true;
   }
@@ -168,10 +191,13 @@ export function LthrSettings({ data, mutate }: {
         Синхронизация сохраняет ручной выбор. История и готовые планы не меняются.
         Intervals.icu рассчитывает цели по пульсу от своего порога.
       </p>
+      <p className="mt-2 text-sm text-ink-soft">LTHR — приблизительная частота пульса около лактатного порога. Оценка по истории не является точным измерением.</p>
+      {estimatesLoading && <p role="status">Загружаем оценки…</p>}
+      {estimateError && <p role="alert">Не удалось загрузить оценки. <button type="button" className="underline" onClick={() => void refreshEstimates()}>Повторить</button></p>}
       <div className="mt-3 grid gap-3 lg:grid-cols-3">
         {sports.map(([sport, label]) => values[sport] && (
           <SportEditor key={sport} sport={sport} label={label} value={values[sport]}
-            update={v => update(sport, v)} busy={busy} acquire={acquire} release={release} />
+            update={v => update(sport, v)} busy={busy} acquire={acquire} release={release} estimates={estimates} refreshEstimates={() => void refreshEstimates()} refreshProfile={() => void mutate()} revision={revision} estimateUnavailable={Boolean(estimateError)} />
         ))}
       </div>
     </section>

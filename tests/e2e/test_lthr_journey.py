@@ -40,7 +40,7 @@ def test_manual_run_survives_import_and_resets_to_latest(web_stack, width, theme
     page.on("response", lambda r: errors.append(r.status) if r.status >= 400 else None)
 
     def record(req):
-        if "/settings/thresholds/" in req.url:
+        if "/settings/thresholds/" in req.url and req.method != "GET":
             writes.append((req.method, req.url, req.post_data))
 
     page.on("request", record)

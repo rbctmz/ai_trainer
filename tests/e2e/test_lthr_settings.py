@@ -153,7 +153,10 @@ def test_save_retry_keeps_other_drafts_and_locks_pending_commands(web_stack):
             route.fulfill(json=state)
 
     page.route("**/api/athlete-profile*", profile)
-    page.route("**/api/settings/thresholds/lthr/**", lambda route: pending.append(route))
+    page.route(
+        "**/api/settings/thresholds/lthr/**",
+        lambda route: route.continue_() if route.request.method == "GET" else pending.append(route),
+    )
     try:
         page.goto(web_stack.web_base + "/settings#thresholds")
         bike = page.get_by_role("group", name="Велосипед", exact=True)
