@@ -39,6 +39,7 @@ interface EditorProps {
 
 function SportEditor({ sport, label, value, update, busy, acquire, release, estimates, refreshEstimates, refreshProfile, revision, estimateUnavailable }: EditorProps) {
   const [draft, setDraft] = useState("");
+  const [manualRevision, setManualRevision] = useState(0);
   const [pending, setPending] = useState<"save" | "reset" | null>(null);
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
@@ -52,6 +53,7 @@ function SportEditor({ sport, label, value, update, busy, acquire, release, esti
 
   async function change(reset: boolean) {
     if ((!reset && (!valid || already)) || !acquire()) return;
+    setManualRevision(current => current + 1);
     setPending(reset ? "reset" : "save");
     setMessage("");
     setFailed(false);
@@ -126,7 +128,7 @@ function SportEditor({ sport, label, value, update, busy, acquire, release, esti
           </button>
         </div>
       )}
-      {estimates?.[sport] && <LthrHistoryEstimateView sport={sport} estimate={estimates[sport]} period={`${estimates.from_date} — ${estimates.to_date}`} busy={busy || estimateUnavailable} acquire={acquire} release={release} update={update} refresh={refreshEstimates} refreshProfile={refreshProfile} revision={revision} />}
+      {estimates?.[sport] && <LthrHistoryEstimateView sport={sport} estimate={estimates[sport]} period={`${estimates.from_date} — ${estimates.to_date}`} busy={busy || estimateUnavailable} acquire={acquire} release={release} update={update} refresh={refreshEstimates} refreshProfile={refreshProfile} revision={revision} manualRevision={manualRevision} />}
       {message && <p role={failed ? "alert" : "status"} className="mt-2 text-sm text-ink">{message}</p>}
     </fieldset>
   );
