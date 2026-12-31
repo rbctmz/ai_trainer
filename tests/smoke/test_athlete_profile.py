@@ -115,7 +115,7 @@ def test_database_athlete_profile_round_trips_and_reads_latest(tmp_path):
     assert latest["swim_threshold_pace_synced_at"] == "2026-08-03 06:00:00"
 
 
-def test_normalize_athlete_profile_picks_cycling_entry_by_capability_not_index():
+def test_normalize_athlete_profile_preserves_shared_cycling_group():
     normalized = intervals_icu.normalize_athlete_profile(_REAL_SHAPE_PROFILE)
 
     assert normalized == {
@@ -511,3 +511,157 @@ def test_sync_athlete_profile_request_failure_leaves_database_untouched(monkeypa
     assert result["synced"] is False
     assert "timeout" in result["reason"]
     assert db.get_athlete_profile() is None
+
+
+def _ftp_setting(types, ftp, capability=True):
+    return {"types": types, "ftp": ftp, "eFTPSupported": capability}
+
+
+@pytest.mark.parametrize(
+    "settings,expected",
+    [
+        ([_ftp_setting(["Ride"], 200), _ftp_setting(["Run"], 300)], 200.0),
+        ([_ftp_setting(["Ride", "VirtualRide", "MountainBike", "Gravel", "Track",
+                        "Cyclocross"], 200)], 200.0),
+        ([_ftp_setting(["Ride", "VirtualRide"], 200, False)], 200.0),
+        ([{"types": ["Ride"], "ftp": 200}], 200.0),
+        ([_ftp_setting(["Ride"], 200), _ftp_setting(["VirtualRide"], 250)], 200.0),
+        ([_ftp_setting(["Ride"], None), _ftp_setting(["VirtualRide"], 250)], None),
+        ([_ftp_setting(["Run"], 300)], None),
+        ([_ftp_setting(["VirtualRide"], 250)], None),
+        ([_ftp_setting(["Other"], 250)], None),
+        ([_ftp_setting(["Ride"], 200), _ftp_setting(["Ride"], 250)], None),
+        ([_ftp_setting(["Ride"], 200), _ftp_setting(["Ride"], 200)], None),
+        ([_ftp_setting(["Ride"], 200), _ftp_setting(["Ride"], None, False)], None),
+        ([_ftp_setting(["Ride", "Run"], 200)], None),
+        ([_ftp_setting(["Ride", "Swim"], 200)], None),
+        ([_ftp_setting(["Ride", "Other"], 200)], None),
+        ([_ftp_setting(["Ride", "Unknown"], 200)], None),
+        ([_ftp_setting(["Ride", {}], 200)], None),
+        ([_ftp_setting(["Ride", "Ride", "VirtualRide"], 200)], 200.0),
+        ([{"ftp": 200, "eFTPSupported": True}], 200.0),
+        ([_ftp_setting([], 200)], 200.0),
+        ([_ftp_setting(None, 200)], 200.0),
+        ([_ftp_setting(None, 250), _ftp_setting(["Ride"], 200)], 200.0),
+        ([_ftp_setting(None, 250), _ftp_setting(["Ride"], None)], None),
+        ([_ftp_setting(None, 250), _ftp_setting(["Run"], 300)], None),
+        ([_ftp_setting(None, 250), _ftp_setting(["Run"], None, False)], None),
+        ([_ftp_setting(None, 250), _ftp_setting([], 200)], None),
+        ([_ftp_setting(None, 250), _ftp_setting("Ride", 200)], None),
+        ([_ftp_setting("Ride", 200)], None),
+        ([_ftp_setting(None, 200, "true")], None),
+        ([42, None, _ftp_setting(["Ride"], 200)], 200.0),
+    ],
+    ids=[
+        "ride-run", "full-shared-cycling", "capability-false", "capability-absent",
+        "separate-virtual", "invalid-ride-virtual", "run-only", "virtual-only",
+        "other-only", "duplicate-ride", "duplicate-equal", "duplicate-disabled",
+        "ride-run-group", "ride-swim-group", "ride-other-group", "unknown-alias",
+        "malformed-alias", "repeated-labels", "legacy-absent", "legacy-empty",
+        "legacy-null", "typed-beats-legacy", "invalid-typed-no-fallback",
+        "run-blocks-legacy", "disabled-typed-blocks-legacy", "ambiguous-legacy",
+        "malformed-blocks-legacy", "malformed-only", "legacy-nonbool-capability",
+        "ignore-malformed-unrelated-rows",
+    ],
+)
+def test_cycling_ftp_identity_contract(settings, expected):
+    for ordered in (settings, list(reversed(settings))):
+        assert intervals_icu.normalize_athlete_profile({"sportSettings": ordered})["ftp"] == expected
+
+
+@pytest.mark.parametrize(
+    "raw_value",
+    [True, False, "200", 0, -1, 0.5, 1001, float("nan"), float("inf"),
+     -float("inf"), None, 10**10000, {}, []],
+    ids=["true", "false", "string", "zero", "negative", "below", "above",
+         "nan", "inf", "negative-inf", "null", "huge-int", "object", "list"],
+)
+def test_cycling_ftp_invalid_numeric_input_preserves_other_signals(raw_value):
+    profile = deepcopy(_REAL_SHAPE_PROFILE)
+    expected = intervals_icu.normalize_athlete_profile(profile)
+    profile["sportSettings"][0]["ftp"] = raw_value
+    observed = intervals_icu.normalize_athlete_profile(profile)
+    assert observed == {**expected, "ftp": None}
+
+
+@pytest.mark.parametrize("value", [1, 1000, 200.5])
+def test_cycling_ftp_numeric_bounds_and_fraction(value):
+    for setting in (_ftp_setting(["Ride"], value), _ftp_setting(None, value)):
+        result = intervals_icu.normalize_athlete_profile({"sportSettings": [setting]})
+        assert result["ftp"] == float(value)
+        assert isinstance(result["ftp"], float)
+
+
+def test_cycling_ftp_mock_sync_preserves_manual_history_and_fallback(monkeypatch, tmp_path):
+    from api.thresholds import read_thresholds
+
+    monkeypatch.setattr(Settings, "INTERVALS_ICU_API_KEY", "synthetic-key")
+    monkeypatch.setattr(Settings, "INTERVALS_ICU_ATHLETE_ID", "0")
+    monkeypatch.setattr(Settings, "INTERVALS_ICU_BASE_URL", "https://intervals.icu")
+    monkeypatch.setattr(Settings, "USER_FTP", 180)
+    monkeypatch.setattr(Settings, "USER_FTP_EXPLICIT", True)
+
+    raw = {"sportSettings": [_ftp_setting(["Run"], 300), _ftp_setting(["Ride"], 200)]}
+    monkeypatch.setattr(
+        intervals_icu.urlrequest, "urlopen",
+        lambda *_args, **_kwargs: _FakeResponse(raw),
+    )
+
+    db = Database(str(tmp_path / "ftp_sync.db"))
+    db.save_athlete_profile({"ftp": 240, "source": "synthetic"})
+    db.save_activities([{
+        "activity_id": "ftp-history-1", "sport": "cycling", "date": "2026-07-10",
+        "started_at_utc": "2026-07-10T10:00:00Z", "duration_minutes": 60,
+        "moving_duration_minutes": 60, "normalized_power": 200.0,
+        "avg_power": 200.0, "tss": 69.4, "tss_method": "power_np_ftp",
+        "tss_ftp_used": 240.0,
+    }])
+    checkpoint = seed_checkpoint(db, {
+        "goal_type": "bike", "distance": "olympic", "weeks_to_race": 8,
+        "immutable_marker": {"ftp": 240},
+    })
+    db.record_manual_threshold("ftp", "bike", 255)
+    journal = db.get_manual_threshold_history("ftp", "bike")
+
+    def snapshot():
+        conn = db._connect()
+        try:
+            return (
+                conn.execute("SELECT * FROM athlete_profile ORDER BY id").fetchall(),
+                conn.execute("SELECT * FROM activities ORDER BY activity_id").fetchall(),
+            )
+        finally:
+            conn.close()
+
+    def read_ftp():
+        conn = db._connect()
+        try:
+            return read_thresholds(db, conn)[2]["ftp"]
+        finally:
+            conn.close()
+
+    old_profiles, old_activities = snapshot()
+    assert old_profiles and old_activities
+    assert intervals_icu.sync_athlete_profile(db)["profile"]["ftp"] == 200.0
+    first = read_ftp()
+    assert first["profile_value"] == 200.0
+    assert first["planning"] == first["tss"] == {"value": 255.0, "source": "manual"}
+
+    # A subsequent missing cycling identity must not substitute running power.
+    raw["sportSettings"] = [_ftp_setting(["Run"], 300)]
+    for _ in range(2):
+        assert intervals_icu.sync_athlete_profile(db)["profile"]["ftp"] is None
+        current = read_ftp()
+        assert current["profile_value"] is None
+        assert current["planning"] == current["tss"] == {"value": 255.0, "source": "manual"}
+        assert current["after_reset"] == {
+            "tss": {"value": 180, "source": "env"},
+            "planning": {"value": None, "source": None},
+        }
+
+    current_profiles, current_activities = snapshot()
+    assert current_profiles[:len(old_profiles)] == old_profiles
+    assert len(current_profiles) == len(old_profiles) + 3
+    assert current_activities == old_activities
+    assert db.get_latest_planning_checkpoint() == checkpoint
+    assert db.get_manual_threshold_history("ftp", "bike") == journal
