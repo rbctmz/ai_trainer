@@ -122,3 +122,97 @@ def test_changed_profile_while_confirming_requires_fresh_decision(web_stack, ath
     expect(group).to_contain_text("177 уд/мин")
     expect(group.get_by_role("button", name="Подтвердить оценку")).to_have_count(0)
     assert db.get_manual_threshold_history("lthr", "run") == before
+
+
+def test_stale_disagreeing_and_missing_evidence_each_explain_their_refusal(web_stack, athlete):
+    db, page = athlete
+    today = athlete_local_date()
+    rows = efforts(today)
+    for index, row in enumerate(rows):
+        if row["sport"] == "cycling":
+            day = today - timedelta(days=40 + index)
+            row.update(date=day.isoformat(), started_at_utc=f"{day}T08:10:00Z")
+        elif row["sport"] == "running":
+            row.update(avg_hr=180, max_hr=187)
+        else:
+            row.update(avg_hr=None, max_hr=None)
+    db.save_activities(rows)
+    before = {key: db.get_manual_threshold_history("lthr", key) for key in LABEL}
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.add_init_script("localStorage.setItem('theme', 'dark')")
+    with page.expect_response(f"**{ROOT}/estimates") as response:
+        page.goto(web_stack.web_base + "/settings#thresholds", wait_until="domcontentloaded")
+    slots = response.value.json()
+    reasons = {"bike": "too_old", "run": "disagreement", "swim": "no_heart_rate"}
+    for key, reason in reasons.items():
+        group = _group(page, key)
+        assert slots[key]["reason"] == reason
+        assert slots[key]["token"] is slots[key]["value"] is None
+        expect(group.get_by_text("Основания и ограничения", exact=True)).to_be_visible()
+        expect(group.get_by_role("button", name="Применить оценку")).to_have_count(0)
+        expect(group.get_by_label("LTHR, уд/мин")).to_be_enabled()
+    expect(_group(page, "bike")).to_contain_text("4 уд/мин")
+    expect(_group(page, "run")).to_contain_text("16 уд/мин")
+    expect(_group(page, "swim")).to_contain_text("пульс")
+    _capture(page.locator('section[aria-labelledby="lthr-heading"]'), "refusal-1280-dark")
+    assert before == {key: db.get_manual_threshold_history("lthr", key) for key in LABEL}
+
+
+def test_read_failure_allows_manual_draft_and_retry_of_real_estimates(web_stack, athlete):
+    _, page = athlete
+    path = f"**{ROOT}/estimates"
+    page.route(path, lambda route: route.fulfill(status=503, json={"detail": "unavailable"}), times=1)
+    page.goto(web_stack.web_base + "/settings#thresholds", wait_until="domcontentloaded")
+    alert = page.get_by_role("alert").filter(has_text="Не удалось загрузить оценки")
+    expect(alert).to_be_visible()
+    group = _group(page, "swim")
+    field = group.get_by_label("LTHR, уд/мин")
+    field.fill("151")
+    expect(group.get_by_role("button", name="Сохранить LTHR")).to_be_enabled()
+    with page.expect_response(path) as reply:
+        alert.get_by_role("button", name="Повторить").click()
+    assert reply.value.status == 200
+    expect(group.get_by_role("button", name="Применить оценку")).to_be_enabled()
+    expect(field).to_have_value("151")
+    expect(alert).to_have_count(0)
+
+
+def test_late_estimates_keep_coverage_visible(web_stack, athlete):
+    _, page = athlete
+    page.set_viewport_size({"width": 320, "height": 700})
+    pending = []
+    path = f"**{ROOT}/estimates"
+    page.route(path, lambda route: pending.append(route))
+    with page.expect_request(path):
+        page.goto(web_stack.web_base + "/settings#coverage", wait_until="domcontentloaded")
+    heading = page.locator("#coverage-heading")
+    expect(heading).to_be_focused()
+    expect(heading).to_be_in_viewport()
+    pending[0].continue_()
+    expect(_group(page, "swim")).to_contain_text("141 уд/мин")
+    expect(heading).to_be_focused()
+    expect(heading).to_be_in_viewport()
+
+
+def test_changing_ftp_recalculates_bike_without_touching_other_disciplines(web_stack, athlete):
+    db, page = athlete
+    page.goto(web_stack.web_base + "/settings#thresholds", wait_until="domcontentloaded")
+    section = page.locator("#thresholds")
+    bike = _group(page, "bike")
+    button = bike.get_by_role("button", name="Применить оценку")
+    expect(button).to_be_enabled()
+    history = db.get_manual_threshold_history("lthr", "bike")
+    section.get_by_label("FTP, Вт").fill("300")
+    with page.expect_response(f"**{ROOT}/estimates") as refresh:
+        section.get_by_role("button", name="Сохранить FTP").click()
+    slots = refresh.value.json()
+    assert slots["bike"]["reason"] == "no_intensity"
+    expect(button).to_have_count(0)
+    for sport in ("run", "swim"):
+        assert slots[sport]["value"] == EXPECTED[sport]
+        expect(_group(page, sport).get_by_role("button", name="Применить оценку")).to_be_enabled()
+    with page.expect_response(f"**{ROOT}/estimates") as restored:
+        section.get_by_role("button", name="Вернуть автоматический выбор").click()
+    assert restored.value.json()["bike"]["value"] == 153
+    expect(button).to_be_enabled()
+    assert db.get_manual_threshold_history("lthr", "bike") == history

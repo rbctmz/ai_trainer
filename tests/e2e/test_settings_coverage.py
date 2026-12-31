@@ -43,16 +43,18 @@ def test_dashboard_link_opens_single_coverage_card_and_period_toggle(web_stack) 
     expect(heading).to_have_count(1)
     expect(heading).to_be_visible()
     expect(heading).to_be_focused()
-    expect(page.get_by_text("Покрытие ежедневных сигналов", exact=True)).to_be_visible()
-    expect(page.get_by_text(re.compile(r"за 30 дней"))).to_be_visible()
+    # Other settings can also describe their own 30-day observation window.
+    coverage = page.get_by_role("region", name="Покрытие данных", exact=True)
+    expect(coverage.get_by_text("Покрытие ежедневных сигналов", exact=True)).to_be_visible()
+    expect(coverage.get_by_text(re.compile(r"за 30 дней"))).to_be_visible()
     # P1/D1: демо-режим читает покрытие из демо-базы (?demo=1).
-    expect(page.get_by_text(re.compile(r"за 90 дней"))).to_have_count(0)
+    expect(coverage.get_by_text(re.compile(r"за 90 дней"))).to_have_count(0)
 
     # Переключение периода 30↔90 обращается к тому же эндпоинту с новым окном.
-    page.get_by_role("button", name="90 дней").click()
-    expect(page.get_by_text(re.compile(r"за 90 дней"))).to_be_visible()
-    page.get_by_role("button", name="30 дней").click()
-    expect(page.get_by_text(re.compile(r"за 30 дней"))).to_be_visible()
+    coverage.get_by_role("button", name="90 дней").click()
+    expect(coverage.get_by_text(re.compile(r"за 90 дней"))).to_be_visible()
+    coverage.get_by_role("button", name="30 дней").click()
+    expect(coverage.get_by_text(re.compile(r"за 30 дней"))).to_be_visible()
     assert any("days=90" in u and "demo=1" in u for u in coverage_requests), coverage_requests
     assert any("days=30" in u and "demo=1" in u for u in coverage_requests), coverage_requests
 

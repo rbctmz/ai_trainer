@@ -11,13 +11,12 @@ EXPECTED = {"bike": 153, "run": 164, "swim": 141}
 def profile(run: int = 170) -> dict:
     imported = normalize_athlete_profile({"sportSettings": [
         {"types": ["Ride"], "eFTPSupported": True, "ftp": 240, "lthr": 158},
-        {"types": ["Run"], "lthr": run},
-        {"types": ["Swim"], "lthr": 145},
+        {"types": ["Run"], "lthr": run, "threshold_pace": 1000 / 300},
+        {"types": ["Swim"], "lthr": 145, "threshold_pace": 100 / 120},
     ]})
     return {
         **imported, "source": "intervals_icu",
-        "threshold_pace_seconds_per_km": 300, "threshold_pace_source": "intervals_icu",
-        "swim_threshold_pace_seconds_per_100m": 120, "swim_threshold_pace_source": "intervals_icu",
+        "threshold_pace_source": "intervals_icu", "swim_threshold_pace_source": "intervals_icu",
     }
 
 
