@@ -208,8 +208,18 @@ def test_unlink_preview_matches_returned_copy_projection(tmp_path, monkeypatch):
     assert result['after'] == p['after']
 
 
-def test_api_totals_count_one_activity_after_link(tmp_path):
+def test_api_totals_count_one_activity_after_link(tmp_path, monkeypatch):
+    from datetime import datetime
+
     from api.routers.activities import list_activities
+
+    # Keep both seeded rides inside the real 365-day query window.
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 1, 2, 12, tzinfo=tz)
+
+    monkeypatch.setattr("data.database.datetime", Clock)
     path = tmp_path / "db.sqlite"
     db, _, _ = seed(path)
     assert list_activities(days=365, db=db)['count'] == 2
