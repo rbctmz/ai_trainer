@@ -90,6 +90,8 @@ def test_estimate_requires_explicit_confirmation(web_stack, settings):
         page.keyboard.press("Enter")
     assert writes == [{"token": TOKEN}]
     expect(group).to_contain_text("Данные изменились")
+    expect(apply).to_be_visible()
+    expect(apply).not_to_be_focused()
 
 
 def test_refusal_explains_reason_and_manual_remains_available(web_stack, settings):
@@ -111,6 +113,8 @@ def test_revalidation_does_not_replace_confirmation_token(web_stack, settings):
     page.route(APPLY, lambda route: route.fulfill(status=409, json={}))
     group = _open(page, web_stack)
     group.get_by_role("button", name="Применить оценку").click()
+    confirm = group.get_by_role("button", name="Подтвердить оценку")
+    confirm.focus()
     state["run"] = _entry(value=185, token="b" * 64)
     # Pass SWR's focus throttle without waiting on the wall clock.
     page.clock.fast_forward(6000)
@@ -118,8 +122,9 @@ def test_revalidation_does_not_replace_confirmation_token(web_stack, settings):
         page.evaluate("window.dispatchEvent(new Event('focus'))")
     expect(group).to_contain_text("185 уд/мин")
     expect(group).to_contain_text("Станет — 175")
+    expect(confirm).to_be_focused()
     with page.expect_response(APPLY) as captured:
-        group.get_by_role("button", name="Подтвердить оценку").click()
+        confirm.click()
     assert captured.value.request.post_data_json == {"token": TOKEN}
 
 
@@ -183,3 +188,36 @@ def test_manual_save_closes_previous_estimate_preview(web_stack, settings):
     expect(group.get_by_role("alert")).to_be_visible()
     expect(group.get_by_role("button", name="Подтвердить оценку")).to_have_count(0)
     expect(group.get_by_label("LTHR, уд/мин")).to_have_value("185")
+
+
+@pytest.mark.parametrize("cancel", [False, True], ids=["confirm", "cancel"])
+def test_preview_preserves_the_next_keyboard_target(web_stack, settings, cancel):
+    page, _, _ = settings
+    page.clock.install()
+    writes = []
+
+    def reject(route):
+        writes.append(route.request.post_data_json)
+        route.fulfill(status=409, json={})
+
+    page.route(APPLY, reject)
+    group = _open(page, web_stack)
+    apply = group.get_by_role("button", name="Применить оценку")
+    expect(apply).to_be_enabled()
+    expect(apply).not_to_be_focused()
+    # Make the next keyboard choice before the next paint, then let two frames pass.
+    page.clock.pause_at(page.evaluate("Date.now() / 1000") + 1)
+    apply.click()
+    target = group.get_by_role("button", name="Подтвердить оценку")
+    if cancel:
+        page.clock.run_for(32)
+        group.get_by_role("button", name="Отмена").click()
+        target = group.get_by_label("LTHR, уд/мин")
+    target.focus()
+    page.clock.run_for(32)
+    expect(target).to_be_focused()
+    assert not writes
+    if not cancel:
+        with page.expect_response(APPLY):
+            page.keyboard.press("Enter")
+        assert writes == [{"token": TOKEN}]

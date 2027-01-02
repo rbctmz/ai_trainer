@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, postJSON } from "@/lib/api";
 import { thresholdSourceLabel } from "@/lib/thresholdLabels";
 import type {
@@ -39,6 +39,16 @@ export function LthrHistoryEstimateView({
   const [message, setMessage] = useState("");
   const previewRef = useRef<HTMLDivElement>(null);
   const applyRef = useRef<HTMLButtonElement>(null);
+  const focusTransition = useRef<"open" | "cancel" | null>(null);
+  useLayoutEffect(() => {
+    if (focusTransition.current === "open" && preview) {
+      previewRef.current?.focus();
+      focusTransition.current = null;
+    } else if (focusTransition.current === "cancel" && !preview) {
+      applyRef.current?.focus();
+      focusTransition.current = null;
+    }
+  }, [preview]);
   useEffect(() => { setPreview(null); }, [manualRevision]);
   useEffect(() => { setMessage(""); }, [revision]);
   async function apply() {
@@ -125,9 +135,9 @@ export function LthrHistoryEstimateView({
       {estimate.status === "available" && estimate.token && !preview && (
         <button ref={applyRef} type="button" disabled={busy}
           onClick={() => {
+            focusTransition.current = "open";
             setPreview({ ...estimate });
             setMessage("");
-            requestAnimationFrame(() => previewRef.current?.focus());
           }}
           className="mt-2 min-h-11 rounded-lg border border-surface-border px-3 font-semibold disabled:opacity-60">
           Применить оценку
@@ -144,7 +154,7 @@ export function LthrHistoryEstimateView({
           Подтвердить оценку
         </button>{" "}
         <button type="button" disabled={busy}
-          onClick={() => { setPreview(null); requestAnimationFrame(() => applyRef.current?.focus()); }}
+          onClick={() => { focusTransition.current = "cancel"; setPreview(null); }}
           className="min-h-11 px-3 underline">
           Отмена
         </button>
