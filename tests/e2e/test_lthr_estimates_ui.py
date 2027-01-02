@@ -183,3 +183,29 @@ def test_manual_save_closes_previous_estimate_preview(web_stack, settings):
     expect(group.get_by_role("alert")).to_be_visible()
     expect(group.get_by_role("button", name="Подтвердить оценку")).to_have_count(0)
     expect(group.get_by_label("LTHR, уд/мин")).to_have_value("185")
+
+
+def test_preview_focus_does_not_override_later_keyboard_focus(web_stack, settings):
+    page, _, _ = settings
+    group = _open(page, web_stack)
+    apply = group.get_by_role("button", name="Применить оценку")
+    expect(apply).to_be_visible()
+    page.evaluate("""() => {
+      window.__focusFrames = [];
+      window.__oldRaf = window.requestAnimationFrame;
+      window.requestAnimationFrame = cb => (window.__focusFrames.push(cb), 1);
+    }""")
+    try:
+        apply.click()
+        confirm = group.get_by_role("button", name="Подтвердить оценку")
+        expect(confirm).to_be_visible()
+        confirm.focus()
+        page.evaluate("() => { const frames = window.__focusFrames.splice(0); frames.forEach(cb => cb(performance.now())); }")
+        expect(confirm).to_be_focused()
+        group.get_by_role("button", name="Отмена").click()
+        field = group.get_by_label("LTHR, уд/мин")
+        field.focus()
+        page.evaluate("() => { const frames = window.__focusFrames.splice(0); frames.forEach(cb => cb(performance.now())); }")
+        expect(field).to_be_focused()
+    finally:
+        page.evaluate("() => { window.requestAnimationFrame = window.__oldRaf; }")
