@@ -39,6 +39,7 @@ from api.routers import (  # noqa: E402  (after env setup)
     planning,
     planning_cycles,
     recovery_analytics,
+    run_prescriptions,
     session_feedback,
     session_quality,
     settings,
@@ -106,6 +107,7 @@ app.include_router(activities.router)
 app.include_router(athlete_profile.router)
 app.include_router(onboarding.router)
 app.include_router(planning.router)
+app.include_router(run_prescriptions.router)
 app.include_router(swim_programs.router)
 app.include_router(swim_exercises.router)
 app.include_router(swim_imports.router)

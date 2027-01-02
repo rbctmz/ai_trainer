@@ -3635,3 +3635,63 @@ export interface GarminSwimRead {
 export interface GarminSwimDateVerification {
   status: "confirmed" | "original" | "unconfirmed" | "unavailable" | "stale";
 }
+
+// Standalone run prescription v1. Numeric fields are safe integers.
+// Stops, pace, repeats, estimates and revisions are positive. Base is 0..MAX_SAFE_INTEGER-1.
+export interface RunStep {
+  id: string;
+  name: string;
+  segment_kind: "warmup" | "work" | "recovery" | "cooldown";
+  repeat_index: number | null;
+  stop:
+    | { kind: "time"; value: number; unit: "s" }
+    | { kind: "distance"; value: number; unit: "m" };
+  target: { type: "pace"; fast: number; slow: number; unit: "seconds_per_km" };
+  estimated_duration: { seconds: number; source: "provided" } | null;
+}
+
+export interface RunPrescriptionDocument {
+  schema_version: 1;
+  id: string;
+  sport: "run";
+  title: string;
+  steps: RunStep[];
+}
+
+export interface RunPrescriptionPreviewRequest {
+  document: Omit<RunPrescriptionDocument, "steps"> & {
+    steps: (Omit<RunStep, "estimated_duration"> & {
+      estimated_duration?: RunStep["estimated_duration"];
+    })[];
+  };
+  base_revision: number;
+}
+
+export interface RunPrescriptionConfirmRequest {
+  preview_id: string;
+  confirm: true;
+}
+
+export interface RunPrescriptionPreviewResponse {
+  preview_id: string;
+  document: RunPrescriptionDocument;
+  fingerprint: string;
+  base_revision: number;
+  expires_at: string;
+}
+
+export interface RunPrescriptionVersion {
+  id: string;
+  revision: number;
+  preview_id: string;
+  document: RunPrescriptionDocument;
+  fingerprint: string;
+  confirmed_at: string;
+}
+
+export interface RunPrescriptionIntervals {
+  format: "intervals_workout_text_v1";
+  type: "Run";
+  description: string;
+  fingerprint: string;
+}

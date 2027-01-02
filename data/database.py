@@ -862,6 +862,8 @@ class Database:
             WHERE external_id IS NOT NULL
         ''')
         activity_manual_links.initialize(conn)
+        from data.run_prescription_store import initialize as initialize_run_prescriptions
+        initialize_run_prescriptions(conn)
         from data.swim_program_store import initialize as initialize_swim_programs
         initialize_swim_programs(conn)
         from data.swim_exercise_store import initialize as initialize_swim_exercises
@@ -5931,6 +5933,12 @@ class Database:
             conn.execute('BEGIN IMMEDIATE')
             protected_reset = prepare_reset(self)
             self._clear_all_data(conn)
+            # RAISE(IGNORE) может пропустить DELETE без исключения.
+            if conn.execute(
+                "SELECT EXISTS(SELECT 1 FROM run_prescription_versions) "
+                "OR EXISTS(SELECT 1 FROM run_prescription_previews)"
+            ).fetchone()[0]:
+                raise sqlite3.IntegrityError("Incomplete run prescription reset")
             conn.commit()
         except Exception:
             conn.rollback()
@@ -5957,6 +5965,8 @@ class Database:
         cursor.execute('DELETE FROM swim_import_sources')
         cursor.execute('DELETE FROM swim_program_previews')
         cursor.execute('DELETE FROM swim_program_versions')
+        cursor.execute('DELETE FROM run_prescription_versions')
+        cursor.execute('DELETE FROM run_prescription_previews')
         cursor.execute('DELETE FROM swim_exercise_versions')
         reset_cycle_store(conn)
         

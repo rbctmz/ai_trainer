@@ -261,6 +261,23 @@ def _prepare_swim_delivery_body(db, client, action, monkeypatch):
     return {"preview_id": shown.json()["preview_id"], "confirm": True}
 
 
+def _prepare_run(client: TestClient, path: str, stage: str) -> tuple[str, dict | None]:
+    from tests.smoke._run_prescription_fixture import document
+
+    body = {"document": document(270), "base_revision": 0}
+    if stage == "preview":
+        return path, body
+    preview = client.post("/api/run-prescriptions/preview", json=body)
+    assert preview.status_code == 200, preview.text
+    command = {"preview_id": preview.json()["preview_id"], "confirm": True}
+    if stage == "confirm":
+        return path, command
+    assert stage == "version"
+    saved = client.post("/api/run-prescriptions/confirm", json=command)
+    assert saved.status_code == 200, saved.text
+    return path.format(**saved.json()), None
+
+
 def _cases():
     cases = []
     for path, entry in sorted(REGISTRY["endpoints"].items()):
@@ -306,7 +323,7 @@ def test_endpoint_scenario(path: str, interface: str, scenario: dict, network_gu
         manual_value = 250 if method == "PUT" else 255
         db.record_manual_threshold("ftp", "bike", manual_value)
         client = TestClient(app)
-    elif method != "GET":
+    elif method != "GET" or scenario.get("prepare_run"):
         # A contract write must not turn the cached "empty" read fixture into a plan.
         db = _build_state(scenario["state"], suffix=f"-{interface}-{uuid4()}")
         client = TestClient(app)
@@ -323,6 +340,8 @@ def test_endpoint_scenario(path: str, interface: str, scenario: dict, network_gu
         preview = client.get("/api/settings/thresholds/lthr/estimates")
         assert preview.status_code == 200
         body = {"token": preview.json()[scenario["path_params"]["sport"]]["token"]}
+    if scenario.get("prepare_run"):
+        url, body = _prepare_run(client, path, scenario["prepare_run"])
 
     def cycle_build_body(value):
         context = client.get("/api/planning/cycles/current").json()

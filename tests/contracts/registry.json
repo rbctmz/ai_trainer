@@ -1,5 +1,23 @@
 {
   "endpoints": {
+    "/api/run-prescriptions/preview": {
+      "interface": "RunPrescriptionPreviewResponse",
+      "method": "POST",
+      "scenarios": [{"state": "empty", "expect": 200, "prepare_run": "preview"}]
+    },
+    "/api/run-prescriptions/confirm": {
+      "interface": "RunPrescriptionVersion",
+      "method": "POST",
+      "scenarios": [{"state": "empty", "expect": 200, "prepare_run": "confirm"}]
+    },
+    "/api/run-prescriptions/{id}/versions/{revision}": {
+      "interface": "RunPrescriptionVersion",
+      "scenarios": [{"state": "empty", "expect": 200, "prepare_run": "version"}]
+    },
+    "/api/run-prescriptions/{id}/versions/{revision}/intervals": {
+      "interface": "RunPrescriptionIntervals",
+      "scenarios": [{"state": "empty", "expect": 200, "prepare_run": "version"}]
+    },
     "/api/settings/thresholds/ftp": {
       "interface": "EffectiveFtpThreshold",
       "method": "PUT",
