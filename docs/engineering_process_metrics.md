@@ -1688,3 +1688,36 @@ confirmed `status: review accepted` and added `status: ready to merge` before
 the merge. No P0, P1, blocking P2 or follow-up P2 remained. No test-job
 reruns or flakes occurred. No escaped defect was observed through the
 post-merge check. Observation remains open.
+
+## Class A Post-Merge Record — PR #955 / issue #953 (2026-12-31)
+
+[PR #955](https://github.com/rbctmz/ai_trainer/pull/955) merged at 13:24:54 UTC as
+[`ab608bc`](https://github.com/rbctmz/ai_trainer/commit/ab608bca9ead374ed4af17d9b3a7d85a149a5867),
+1h 16m 20s after opening. [Issue #953](https://github.com/rbctmz/ai_trainer/issues/953)
+closed one second later, 19h 56m 47s after creation. Active work and agent wait
+times were not captured separately. The merge tree matches the reviewed head
+`075cf73`.
+
+The local baseline had 374 passing checks. After implementation, 474 focused
+checks, 5,446 contributor-safe tests and 109 settings and backup browser tests
+passed. Integration caught stale previews after a reset and a profile conflict.
+Both were fixed in `02b2de1`. The [PR run](https://github.com/rbctmz/ai_trainer/actions/runs/52961877948)
+passed on the first attempt with 5,441 contributor-safe and 281 browser tests.
+[One native review round](https://github.com/rbctmz/ai_trainer/pull/955#issuecomment-8253949739)
+reported no findings, no open threads and no changes requested. No P0, P1 or
+blocking P2 remained before merge. The [automatic readiness run](https://github.com/rbctmz/ai_trainer/actions/runs/52972365574)
+failed to start. A [scoped manual run](https://github.com/rbctmz/ai_trainer/actions/runs/52972569321)
+confirmed the linked issue, accepted review and green checks before merge.
+
+**Observed** — the [first main run](https://github.com/rbctmz/ai_trainer/actions/runs/52972647562/job/164012138097)
+passed 5,441 contributor-safe tests and 280 of 281 browser tests. The running
+LTHR case timed out waiting for a response. The test API log contained no
+matching POST. **Inferred** — a delayed focus transfer could consume Enter.
+**Verified by** — on the merged tree, local Chromium delivered Enter to the
+preview container in two of 24 trials. The control delivered Enter to the
+button and sent one request. The original CI run did not record focus events.
+Track one escaped keyboard defect in [#956](https://github.com/rbctmz/ai_trainer/issues/956).
+The single [rerun of the failed job](https://github.com/rbctmz/ai_trainer/actions/runs/52972647562/job/165126611549)
+passed all 281 browser tests on the same commit on 2027-01-02. This made the
+main check green but did not change the behavior on that commit. Observation
+remains open.
